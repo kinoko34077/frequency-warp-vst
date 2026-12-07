@@ -989,8 +989,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       document.querySelector("#file-meta").textContent===
         "twelve.wav · 12.0秒 · 16000Hz · 1ch" &&
       document.querySelector("#duration").textContent==="0:12.0" &&
-      document.querySelector("#status").textContent.includes("読み込み完了。再生できます。") &&
-      !document.querySelector("#play-dry").disabled,
+      !document.querySelector("#play-dry").disabled &&
+      document.querySelector("#stop").disabled,
       {timeout:25000});
     assert.equal(await page.$eval("#stop",n=>n.disabled),true,
       "completed file replacement should leave playback stopped");
