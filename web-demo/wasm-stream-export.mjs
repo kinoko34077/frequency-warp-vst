@@ -7,7 +7,18 @@
  */
 const BLOCK=128, CACHE=8192;
 const valid=(status,label)=>{if(status!==0)throw Error(label+" rejected by Rust Stream: "+status);};
-const mode=s=>s==="blend"?1:s==="fold-l"?2:s==="reciprocal"?3:0;
+const mode=s=>{
+  switch(s){
+    case "fold-h":return 0;
+    case "blend":return 1;
+    case "fold-l":return 2;
+    case "reciprocal":return 3;
+    default:throw Error("反転進行の種類が現行DSPに非対応です");
+  }
+};
+const abortIfNeeded=signal=>{
+  if(signal?.aborted)throw Error("逐次DSPを中断しました");
+};
 export function createWasmStreamedRenderSource(e,source,settings,{wet=1}={}){
   const info=source?.info||{},total=info.frames,channels=info.channels,rate=info.sampleRate;
   if(!Number.isSafeInteger(total)||total<1||![1,2].includes(channels)||
@@ -52,12 +63,14 @@ export function createWasmStreamedRenderSource(e,source,settings,{wet=1}={}){
     dispose();throw Error("Rust Streamの遅延値が不正です");
   }
   let cursor=0,produced=0,pending=null,pendingOffset=0,cache=null,cacheStart=0;
-  async function readInput(t,len){
+  async function readInput(t,len,signal){
+    abortIfNeeded(signal);
     const count=Math.max(0,Math.min(len,total-t));
     if(count===0)return Array.from({length:channels},()=>new Float32Array(len));
     if(!cache||t<cacheStart||t+count>cacheStart+cache[0].length){
       cacheStart=t;
-      cache=await source.readFrames(t,Math.min(CACHE,total-t));
+      cache=await source.readFrames(t,Math.min(CACHE,total-t),{signal});
+      abortIfNeeded(signal);
       if(!Array.isArray(cache)||cache.length!==channels||
         cache.some(a=>a.length!==Math.min(CACHE,total-t)))
         throw Error("音源チャンクが不整合です");
@@ -68,11 +81,13 @@ export function createWasmStreamedRenderSource(e,source,settings,{wet=1}={}){
       return result;
     });
   }
-  async function processNext(){
+  async function processNext(signal){
+    abortIfNeeded(signal);
     if(cursor>=total+latency)throw Error("逐次DSPで出力可能なサンプルがありません");
     const len=Math.min(BLOCK,total+latency-cursor);
-    const input=await readInput(cursor,len);
+    const input=await readInput(cursor,len,signal);
     if(disposed)throw Error("逐次DSPは終了しています");
+    abortIfNeeded(signal);
     // Take fresh views each time: WebAssembly memory can grow between calls.
     const x=new Float32Array(e.memory.buffer,src,BLOCK*channels);
     for(let c=0;c<channels;c++)x.set(input[c],c*len);
@@ -93,9 +108,9 @@ export function createWasmStreamedRenderSource(e,source,settings,{wet=1}={}){
     let written=0;
     try{
       while(written<count){
-        if(signal?.aborted)throw Error("逐次DSPを中断しました");
+        abortIfNeeded(signal);
         if(!pending||pendingOffset===pending[0].length){
-          pending=await processNext();pendingOffset=0;
+          pending=await processNext(signal);pendingOffset=0;
           if(!pending[0].length)continue;
         }
         const n=Math.min(count-written,pending[0].length-pendingOffset);
@@ -106,6 +121,7 @@ export function createWasmStreamedRenderSource(e,source,settings,{wet=1}={}){
       if(wet!==1){
         const dry=await source.readFrames(start,count,{signal});
         if(disposed)throw Error("逐次DSPは終了しています");
+        abortIfNeeded(signal);
         for(let c=0;c<channels;c++)
           for(let i=0;i<count;i++)out[c][i]=dry[c][i]*(1-wet)+out[c][i]*wet;
       }
