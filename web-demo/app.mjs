@@ -25,7 +25,6 @@ import {axisShiftUnits,axisShiftCanonical,axisShiftView} from "./axis-shift-view
 
 const $=id=>document.querySelector(id);
 let graphMax=2000;
-let graphAlphaBeforeZoom=0;
 const controls={
   dry:$("#play-dry"),wet:$("#play-wet"),stop:$("#stop"),
   render:$("#render"),download:$("#download")
@@ -371,9 +370,11 @@ function captureCurrentConfiguration(){
   return createSoundConfiguration({
     sourceToken:state.sourceGeneration,sampleRate:state.decoded.sampleRate,
     harmonic:h,audio:p,
+    transport:{mode:state.player?.mode??"stopped",
+      position:clamp(playPosition(),0,duration()),duration:duration()},
     view:{virtualRoot:virtualRootWorkbench.captureView(),
       interface:captureComparisonView($(".workspace-grid"),{
-        graphMax,graphAlphaBeforeZoom,sineFrequency:sineUnitControl.value,
+        graphMax,sineFrequency:sineUnitControl.value,
         snaps:captureInterfaceSnaps()})},
     values:{
       low:p.low,high:p.high,curvature:p.curvature,invert:p.invert,
@@ -433,7 +434,7 @@ function applyConfigurationSilently(c){
   refreshInvertView(true);
   linkFeedback("");
   if(c.view?.interface)restoreComparisonView($(".workspace-grid"),c.view.interface,{
-    setGraph:(max,previousAlpha)=>{graphMax=max;graphAlphaBeforeZoom=previousAlpha;drawCurve();},
+    setGraph:max=>{graphMax=max;drawCurve();},
     showTab,
     restoreSnaps:restoreInterfaceSnaps,
     restoreSine:monitor=>{
@@ -449,6 +450,33 @@ function applyConfigurationSilently(c){
       }
     }
   });
+}
+async function restoreComparisonTransport(saved,sourceToken,operation){
+  if(!saved||sourceToken!==state.sourceGeneration||comparisonPending!==operation)return false;
+  if(Math.abs(duration()-saved.duration)>1e-6)
+    throw Error("保存時の音源の長さと現在の音源が一致しません");
+  const position=clamp(saved.position,0,Math.max(0,duration()-.001));
+  if(saved.mode==="stopped"){
+    // Always fence pending async play launches, even when no player exists yet.
+    const expectedEpoch=state.transportEpoch+1;
+    await stop();
+    if(sourceToken!==state.sourceGeneration||comparisonPending!==operation||
+      state.transportEpoch!==expectedEpoch)return false;
+    state.seek=position;
+    refreshStatusSeek();
+    return true;
+  }
+  if(state.player?.mode===saved.mode){
+    seek(position);
+    refreshStatusSeek();
+    return true;
+  }
+  await play(saved.mode,position);
+  if(sourceToken!==state.sourceGeneration||comparisonPending!==operation)return false;
+  if(state.player?.mode!==saved.mode)
+    throw Error("保存された再生モードの復帰に失敗しました");
+  refreshStatusSeek();
+  return true;
 }
 function switchSoundConfiguration(slot){
   const saved=comparisonSlots[slot];
@@ -479,7 +507,38 @@ function switchSoundConfiguration(slot){
     }finally{applyingConfiguration=false;}
     document.dispatchEvent(new Event("fw:virtual-root-external-change"));
     comparisonCurrent=null;
-    if(state.player&&!state.player.directDry&&state.player.mode==="wet"&&settings().wet>0){
+    if(saved.transport){
+      const operation={slot,revision:null};
+      comparisonPending=operation;
+      const token=state.sourceGeneration;
+      if(state.player&&!state.player.directDry&&state.player.mode==="wet"&&settings().wet>0){
+        const f=state.player.feedback.current;
+        operation.revision=f.phase==="pending"?f.requestedRevision:null;
+      }
+      comparisonMessage("設定"+slot+"：再生状態を復帰中","pending");
+      void restoreComparisonTransport(saved.transport,token,operation).then(restored=>{
+        if(!restored||comparisonPending!==operation)return;
+        const p=state.player;
+        if(p&&!p.directDry&&p.mode==="wet"&&settings().wet>0){
+          const f=p.feedback.current;
+          if(operation.revision===null&&f.phase==="pending")
+            operation.revision=f.requestedRevision;
+          if(operation.revision===null){
+            comparisonPending=null;comparisonCurrent=slot;
+            comparisonMessage("設定"+slot+"：DSP最新設定の受理を確認","applied");
+          }
+          return;
+        }
+        comparisonPending=null;
+        const mode=p?.mode??"stopped";
+        const label=mode==="dry"?"原音再生中":mode==="wet"?"変換再生中":"停止中";
+        comparisonMessage("設定"+slot+"を復帰 · "+label,"ready");
+      }).catch(error=>{
+        if(comparisonPending!==operation)return;
+        comparisonPending=null;
+        comparisonMessage("再生状態の復帰失敗："+error.message,"error");
+      });
+    }else if(state.player&&!state.player.directDry&&state.player.mode==="wet"&&settings().wet>0){
       const f=state.player.feedback.current;
       comparisonPending={slot,revision:f.phase==="pending"?f.requestedRevision:null};
       comparisonMessage("設定"+slot+"：DSP反映確認中","pending");
@@ -549,10 +608,11 @@ function labels(id=""){
   const fxActive=p.crusherBits>0||p.ringEnabled;
   $("#fx-wave-preview").hidden=!fxActive;
   if(fxActive){
+    const syntheticCaption="（合成モデル・読み込み音源の実測ではありません）";
     $("#fx-wave-caption").textContent=p.ringEnabled&&p.crusherBits>0?
-      "リング変調 → ビットクラッシャー（合成単音モデル）":
-      p.ringEnabled?"リング変調：入力×搬送波（合成単音モデル）":
-      "ビットクラッシャー：標本保持・量子化（合成単音モデル）";
+      "リング変調 → ビットクラッシャー"+syntheticCaption:
+      p.ringEnabled?"リング変調：入力×搬送波"+syntheticCaption:
+      "ビットクラッシャー"+syntheticCaption;
     drawCrusherPreview($("#crusher-preview"),{
       bits:p.crusherBits,hold:p.crusherHold,sampleRate:p.sampleRate,
       ringEnabled:p.ringEnabled,carrierHz:resolvedCarrierHz(foldPoint)
@@ -983,11 +1043,13 @@ async function stop(){
   const p=state.player;
   if(!p){
     controls.stop.disabled=true;mediaStatus(false);
+    controls.dry.disabled=!state.dry;controls.wet.disabled=!state.dry;
     indicator("停止中");
     return;
   }
   state.seek=playPosition();
   state.player=null;
+  p.cancelStartup?.();
   try{p.source?.stop();}catch{}
   try{p.source?.disconnect();p.worklet?.disconnect();p.wet?.disconnect();
     p.dry.disconnect();p.master.disconnect();p.directRoute.disconnect();
@@ -997,6 +1059,7 @@ async function stop(){
   mediaStatus(false);
   if(p.worklet)p.worklet.port.onmessage=null;
   controls.stop.disabled=true;
+  controls.dry.disabled=!state.dry;controls.wet.disabled=!state.dry;
   $("#rt-telemetry").textContent="";
   indicator("停止中 · Rust / WASM AudioWorklet");
   refreshStatusSeek();
@@ -1026,6 +1089,10 @@ async function play(mode="wet",offset=null){
   }
   const launchEpoch=++state.transportEpoch;
   controls.dry.disabled=true;controls.wet.disabled=true;
+  // A source section can be collapsed while Core/AudioWorklet startup awaits.
+  // Make Stop available immediately so the only transport controls stay in
+  // view and the user can cancel the pending launch.
+  controls.stop.disabled=false;
   if(mode==="dry"){
     indicator("原音を起動中…");
     try{
@@ -1091,11 +1158,22 @@ async function play(mode="wet",offset=null){
     worklet.port.onmessage=playerMessage(worklet,player);
     worklet.addEventListener("processorerror",()=>message("AudioWorklet処理エラーが発生しました。再度再生してください。","error"));
     const ready=new Promise((resolve,reject)=>{
-      const timeout=setTimeout(()=>reject(Error("AudioWorkletの起動が時間切れです。")),10000);
+      let settled=false;
       const handler=worklet.port.onmessage;
+      const finish=(callback,value)=>{
+        if(settled)return;
+        settled=true;clearTimeout(timeout);worklet.port.onmessage=handler;
+        player.cancelStartup=null;callback(value);
+      };
+      const timeout=setTimeout(()=>finish(reject,Error("AudioWorkletの起動が時間切れです。")),10000);
+      player.cancelStartup=()=>{
+        if(settled)return;
+        settled=true;clearTimeout(timeout);worklet.port.onmessage=null;
+        player.cancelStartup=null;reject(Error("AudioWorklet起動を停止しました。"));
+      };
       worklet.port.onmessage=event=>{
-        if(event.data.type==="ready"){clearTimeout(timeout);worklet.port.onmessage=handler;resolve(event.data);}
-        else if(event.data.type==="error"){clearTimeout(timeout);reject(Error(event.data.message));}
+        if(event.data.type==="ready")finish(resolve,event.data);
+        else if(event.data.type==="error")finish(reject,Error(event.data.message));
       };
     });
     // AudioWorklet may remain unscheduled without an active connected input.
@@ -1444,13 +1522,6 @@ dualControls.shape=mountDualThumb($("#shape-dual"),
   ]);
 function cycleGraphView(){
   const next=graphMax===2000?20000:graphMax===20000?20:2000;
-  const scale=$("#graph-log");
-  if(next===20){
-    graphAlphaBeforeZoom=Number(scale.value);
-    scale.value="100"; // 0.001Hz to 20Hz requires logarithmic visual resolution.
-  }else if(graphMax===20){
-    scale.value=String(graphAlphaBeforeZoom);
-  }
   graphMax=next;drawCurve();
 }
 $("#curve").addEventListener("click",()=>{cycleGraphView();});
@@ -1540,8 +1611,8 @@ for(const id of ["crusher-enabled","crusher-bits"]){
   });
 }
 
-controls.dry.addEventListener("click",()=>play("dry"));
-controls.wet.addEventListener("click",()=>play("wet"));
+controls.dry.addEventListener("click",()=>{comparisonPending=null;void play("dry");});
+controls.wet.addEventListener("click",()=>{comparisonPending=null;void play("wet");});
 controls.stop.addEventListener("click",()=>{
   if(comparisonPending){
     comparisonPending=null;

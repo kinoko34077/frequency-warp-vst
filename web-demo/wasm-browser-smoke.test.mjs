@@ -34,9 +34,14 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     // #240: independently observe the real AudioContext clock in the Chrome
     // page; do not mistake a stalled UI label for stopped source playback.
     await page.evaluateOnNewDocument(()=>{
+      // This smoke measures the AudioContext clock and waveform timeline only.
+      // Native MediaSession actions are outside this check; a separate browser
+      // test covers the hidden-document HTMLMediaElement pause fallback.
+      Object.defineProperty(navigator,"mediaSession",{configurable:true,value:undefined});
       const Native=window.AudioContext;
       if(!Native)return;
       window.__originalPlaybackAuditContexts=[];
+      window.__originalPlaybackAuditNextSourceId=0;
       window.AudioContext=class extends Native{
         constructor(...args){
           super(...args);
@@ -45,14 +50,29 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
         }
         createBufferSource(...args){
           const source=super.createBufferSource(...args);
+          const sourceId=++window.__originalPlaybackAuditNextSourceId;
           const start=source.start.bind(source);
+          const stop=source.stop.bind(source);
           source.start=(...inputs)=>{
             this.__auditSourceStarts.push({
+              sourceId,
               when:inputs[0],offset:inputs[1]??0,duration:source.buffer?.duration??null,
+              length:source.buffer?.length??null,sampleRate:source.buffer?.sampleRate??null,
+              loop:source.loop,loopStart:source.loopStart,loopEnd:source.loopEnd,
               activeAtStart:this.currentTime,stateAtStart:this.state
             });
             return start(...inputs);
           };
+          source.stop=(...inputs)=>{
+            window.__timelineEvents?.push({
+              type:"source-stop",sourceId,audioTime:this.currentTime,args:inputs,
+              callStack:new Error("AudioBufferSourceNode.stop caller").stack
+            });
+            return stop(...inputs);
+          };
+          source.addEventListener("ended",()=>window.__timelineEvents?.push({
+            type:"source-ended",sourceId,audioTime:this.currentTime
+          }));
           return source;
         }
       };
@@ -68,6 +88,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       await new Promise(r=>setTimeout(r,250));
     }
     assert.ok(okay,"page not served");
+    assert.equal(await page.evaluate(()=>navigator.mediaSession),undefined,
+      "timeline smoke must isolate native MediaSession actions");
     await page.waitForFunction(()=>document.querySelector("#curve").width===document.querySelector("#curve").height&&
       document.querySelectorAll("#math-results math").length>=5 && document.querySelector("#mini-fundamental")?.textContent.includes("→"),{timeout:16000})
       .catch(async err=>{throw Error("UI boot failed: "+JSON.stringify(await page.evaluate(()=>({
@@ -269,7 +291,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       }));
       assert.equal(shape.sources,2,root+" must preserve both native Rust parameters");
       assert.equal(shape.thumbs,2,root+" must have TWO accessible thumbs");
-      assert.ok(shape.track>=40&&shape.inner>=40,root+" must have one useable track");
+      assert.ok(shape.track>=30&&shape.track<=32&&shape.inner>=30&&shape.inner<=32,
+        root+" must keep a compact 30px track while preserving both 28px touch targets");
     }
     const dragDual=async(root,which,from,to)=>{
       await page.$eval("#"+root,el=>el.scrollIntoView({block:"center"}));
@@ -320,7 +343,7 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     // A21: FX visualization is not a permanent placeholder. The HUD has
     // keyboard-accessible fold and restore controls independent of DSP.
     assert.equal(await page.$eval("#fx-wave-preview",el=>el.hidden),true);
-    assert.equal(await page.$eval("#runtime-hud",el=>getComputedStyle(el).position),"fixed");
+    assert.equal(await page.$eval("#runtime-hud",el=>getComputedStyle(el).position),"static");
     await page.click("#runtime-hud-collapse");
     assert.equal(await page.$eval("#runtime-hud-body",el=>getComputedStyle(el).display),"none");
     await page.click("#runtime-hud-collapse");
@@ -435,13 +458,25 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     await page.$eval("#graph-log",el=>{el.value="100";el.dispatchEvent(new Event("input",{bubbles:true}));});
     const afterLog=await page.$eval("#curve",el=>el.toDataURL());
     assert.notEqual(beforeLog,afterLog,"display-axis slider must redraw the graph");
+    await page.$eval("#graph-log",el=>{el.value="0";el.dispatchEvent(new Event("input",{bubbles:true}));});
     await page.click("#curve");
     assert.match(await page.$eval("#graph-title",el=>el.textContent),/20kHz/);
     await page.$eval("#curve",el=>el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true})));
     assert.match(await page.$eval("#graph-title",el=>el.textContent),/0.001〜20Hz/);
-    assert.equal(await page.$eval("#graph-log",el=>el.value),"100","subbass zoom uses logarithmic octave spacing");
+    assert.equal(await page.$eval("#graph-log",el=>el.value),"0",
+      "20Hz view must preserve the user's linear axis selection");
     await page.$eval("#curve",el=>el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true})));
     assert.match(await page.$eval("#graph-title",el=>el.textContent),/2kHz/);
+    assert.equal(await page.$eval("#graph-log",el=>el.value),"0",
+      "leaving the 20Hz view must preserve the user's linear axis selection");
+    await page.$eval("#graph-log",el=>{el.value="75";el.dispatchEvent(new Event("input",{bubbles:true}));});
+    await page.$eval("#curve",el=>el.dispatchEvent(new MouseEvent("click",{bubbles:true})));
+    await page.$eval("#curve",el=>el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true})));
+    assert.equal(await page.$eval("#graph-log",el=>el.value),"75",
+      "entering the 20Hz view must preserve a selected logarithmic blend");
+    await page.$eval("#curve",el=>el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true})));
+    assert.equal(await page.$eval("#graph-log",el=>el.value),"75",
+      "leaving the 20Hz view must preserve a selected logarithmic blend");
     await page.$eval("#axis-pivot",el=>{
       el.value="500";el.dispatchEvent(new Event("input",{bubbles:true}));
     });
@@ -558,8 +593,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       const b=el.getBoundingClientRect(),parent=el.closest(".quick-panel").getBoundingClientRect();
       return {x:b.x,right:b.right,parentRight:parent.right,height:b.height};
     });
-    assert.ok(mobileRail.right<=mobileRail.parentRight+2 && mobileRail.height>=42,
-      "iOS-sized dual-thumb must fit in controls "+JSON.stringify(mobileRail));
+    assert.ok(mobileRail.right<=mobileRail.parentRight+2&&mobileRail.height>=30&&mobileRail.height<=32,
+      "iOS-sized dual-thumb must fit in controls with a compact 30px track "+JSON.stringify(mobileRail));
     await page.$eval("#zero-decay",el=>{el.value="0";el.dispatchEvent(new Event("input",{bubbles:true}));});
     assert.equal(await page.$eval("#view-map",el=>el.hidden),false);
     await page.click("#settings-open");
@@ -671,22 +706,41 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
 
     // U4: compare whole canonical configurations, not rounded input strings.
     assert.equal(await page.$eval("#compare-save-a",el=>el.disabled),false);
+    await page.$eval("#graph-log",el=>{el.value="25";el.dispatchEvent(new Event("input",{bubbles:true}));});
+    await page.click("#curve");
+    assert.match(await page.$eval("#graph-title",el=>el.textContent),/20kHz/);
     await page.click("#compare-save-a");
     const savedA=await page.evaluate(()=>({
       low:document.querySelector("#low-value").dataset.fwCanonical,
       fundamental:document.querySelector("#fundamental").dataset.fwCanonical,
-      move:document.querySelector("#axis-shift").value
+      move:document.querySelector("#axis-shift").value,
+      graphTitle:document.querySelector("#graph-title").textContent,
+      graphLog:document.querySelector("#graph-log").value
     }));
     await page.$eval("#axis-shift-value",el=>{
       el.value=".123";el.dispatchEvent(new Event("change",{bubbles:true}));
     });
+    await page.$eval("#graph-log",el=>{el.value="75";el.dispatchEvent(new Event("input",{bubbles:true}));});
+    await page.click("#curve");
+    assert.match(await page.$eval("#graph-title",el=>el.textContent),/0.001〜20Hz/);
+    assert.equal(await page.$eval("#graph-log",el=>el.value),"75",
+      "the low graph view must keep the selected logarithmic blend before saving B");
+    await page.click("#curve");
+    assert.match(await page.$eval("#graph-title",el=>el.textContent),/2kHz/);
     await page.click("#compare-save-b");
     assert.equal(await page.$eval("#compare-load-a",el=>el.disabled),false);
     await page.click("#compare-load-a");
     assert.match(await page.$eval("#comparison-status",el=>el.textContent),/設定Aを復帰/);
     assert.equal(await page.$eval("#low-value",el=>el.dataset.fwCanonical),savedA.low);
     assert.equal(await page.$eval("#fundamental",el=>el.dataset.fwCanonical),savedA.fundamental);
+    assert.equal(await page.$eval("#graph-title",el=>el.textContent),savedA.graphTitle,
+      "A/B restore must include the saved graph range");
+    assert.equal(await page.$eval("#graph-log",el=>el.value),savedA.graphLog,
+      "A/B restore must include the chosen graph axis");
     await page.click("#compare-load-b");
+    assert.match(await page.$eval("#graph-title",el=>el.textContent),/2kHz/);
+    assert.equal(await page.$eval("#graph-log",el=>el.value),"75",
+      "B restores its independent logarithmic graph-axis selection");
     assert.equal(await page.$eval("#axis-shift-value",el=>Number(el.value)),.1);
     assert.equal(Number(await page.$eval("#axis-shift-value",el=>el.dataset.fwCanonical)),.123);
     await page.click("#compare-load-a");
@@ -696,6 +750,9 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       "A/B restores while stopped must never silently launch audio");
     const desktopViewport=page.viewport();
     for(const width of [320,390]){
+      // This end-to-end page retains a live audio source. The dedicated
+      // default-entry Browser test opens fresh mobile contexts and checks
+      // coarse-pointer layout; here only the CSS viewport width changes.
       await page.setViewport({width,height:844,deviceScaleFactor:1});
       const geometry=await page.evaluate(()=>{
         const left=document.querySelector(".workspace-left").getBoundingClientRect();
@@ -705,17 +762,21 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
           const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
           return {width:r.width,height:r.height,reachable:hit===el||el.contains(hit)};
         });
-        return {leftEdge:left.right,rightEdge:right.left,graphW:graph.width,
-          graphH:graph.height,overflow:document.documentElement.scrollWidth>innerWidth,
+        return {sourceBottom:left.bottom,graphPanelTop:right.top,graphLeft:graph.left,
+          graphRight:graph.right,graphW:graph.width,graphH:graph.height,
+          overflow:document.documentElement.scrollWidth>innerWidth,
           buttons};
       });
-      assert.ok(geometry.leftEdge<=geometry.rightEdge+1&&
+      assert.ok(geometry.sourceBottom<=geometry.graphPanelTop+1&&
+        geometry.graphW>=width*.5&&geometry.graphLeft>=0&&geometry.graphRight<=width+1&&
         Math.abs(geometry.graphW-geometry.graphH)<2&&!geometry.overflow,
-        "A/B compare must retain left controls / right square graph at "+width+": "+JSON.stringify(geometry));
+        "A/B compare must retain the source-first layout and a responsive square graph at "+width+": "+JSON.stringify(geometry));
       assert.ok(geometry.buttons.every(v=>v.height>=40&&v.reachable),
         "A/B actual touch hit targets at "+width+": "+JSON.stringify(geometry));
     }
     await page.setViewport(desktopViewport);
+    assert.match(await page.$eval("#file-meta",el=>el.textContent),/12\.0秒/,
+      "mobile-width layout checks must retain the loaded real WAV source");
 
     // U5: short real WAV render belongs to one source+DSP+Wet configuration.
     // Prepare exactly-zero u before rendering: pressing zero again later
@@ -723,11 +784,19 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     await page.$eval("#axis-shift-value",el=>{
       el.value="0";el.dispatchEvent(new Event("input",{bubbles:true}));
     });
-    await page.click("#export-jump");
+    await page.click("#export-toggle");
     assert.equal(await page.$eval(".offline-tool",el=>el.open),true,
       "Source → WAV action must expand the offline tool directly");
-    assert.equal(await page.evaluate(()=>document.activeElement?.id),"render",
-      "Navigation must land on the next enabled export action");
+    const exportFocus=await page.evaluate(()=>({
+      activeId:document.activeElement?.id||"",
+      activeTag:document.activeElement?.tagName||"",
+      renderDisabled:document.querySelector("#render").disabled,
+      summaryFocused:document.activeElement===document.querySelector(".offline-tool summary"),
+      sourceReady:Boolean(document.querySelector("#file-meta").textContent),
+      offlineOpen:document.querySelector(".offline-tool").open
+    }));
+    assert.equal(exportFocus.summaryFocused,true,
+      "The nearby real export disclosure should retain focus when it opens: "+JSON.stringify(exportFocus));
     await page.click("#render");
     await page.waitForFunction(()=>!document.querySelector("#download").disabled,
       {timeout:45000});
@@ -787,7 +856,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     await (await resetPage.$("#audio-file")).uploadFile(wavPath);
     await resetPage.waitForFunction(()=>!document.querySelector("#play-dry").disabled,{timeout:20000});
     await resetPage.click("#play-dry");
-    await resetPage.waitForFunction(()=>!document.querySelector("#stop").disabled,{timeout:12000});
+    await resetPage.waitForFunction(()=>!document.querySelector("#stop").disabled&&
+      document.querySelector("#rt-indicator").textContent.includes("原音再生中"),{timeout:15000});
     assert.equal(await resetPage.$eval("#harmonic-apply-evidence",el=>el.dataset.phase),"dry",
       "Original audio must not look like acknowledged processed playback near the graph");
     await resetPage.click("#settings-open");
@@ -916,11 +986,14 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     });
     await (await page.$("#audio-file")).uploadFile(wavPath);
     await page.waitForFunction(()=>
-      document.querySelector("#file-meta").textContent.includes("twelve.wav") &&
+      document.querySelector("#file-meta").textContent===
+        "twelve.wav · 12.0秒 · 16000Hz · 1ch" &&
+      document.querySelector("#duration").textContent==="0:12.0" &&
       document.querySelector("#status").textContent.includes("読み込み完了。再生できます。") &&
       !document.querySelector("#play-dry").disabled,
       {timeout:25000});
-    assert.equal(await page.$eval("#stop",n=>n.disabled),true);
+    assert.equal(await page.$eval("#stop",n=>n.disabled),true,
+      "completed file replacement should leave playback stopped");
 
     // A16: stopped→original audio must bypass invalid wet DSP settings.
     // Count real AudioWorklet constructions so that accidentally starting
@@ -943,6 +1016,26 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       for(const ctx of window.__originalPlaybackAuditContexts??[])
         ctx.__auditSourceStarts.length=0;
     });
+    // A second tab was opened and closed above; keep this transport check in
+    // the foreground so Chrome's hidden-page media pause policy is irrelevant.
+    await page.bringToFront();
+    await page.evaluate(()=>{
+      window.__timelineEvents=[];
+      const record=(type,details={})=>window.__timelineEvents.push({
+        type,time:performance.now(),visibility:document.visibilityState,
+        mediaSession:navigator.mediaSession?.playbackState??"unavailable",
+        stopDisabled:document.querySelector("#stop")?.disabled,
+        ...details
+      });
+      document.addEventListener("visibilitychange",()=>record("visibilitychange"));
+      window.addEventListener("pagehide",event=>record("pagehide",{persisted:event.persisted}));
+      window.addEventListener("pageshow",event=>record("pageshow",{persisted:event.persisted}));
+      const output=document.querySelector("#background-output");
+      for(const type of ["pause","playing","waiting","stalled","error"])
+        output.addEventListener(type,()=>record("media-"+type,{
+          paused:output.paused,readyState:output.readyState,hasStream:Boolean(output.srcObject)
+        }));
+    });
     await page.click("#play-dry");
     await page.waitForFunction(()=>
       !document.querySelector("#stop").disabled&&
@@ -952,7 +1045,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       "original-audio transport must not instantiate a wet AudioWorklet");
 
     const timeline=[];
-    for(let attempt=0;attempt<12;attempt++){
+    const observationStarted=Date.now();
+    while(Date.now()-observationStarted<1800){
       const snapshot=await page.evaluate(()=>{
         const contexts=window.__originalPlaybackAuditContexts??[];
         const owner=[...contexts].reverse().find(ctx=>ctx.__auditSourceStarts.length>0);
@@ -961,6 +1055,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
           uiSeconds:Number(document.querySelector("#elapsed")?.textContent?.split(":")[1]??0),
           audioTime:owner?.currentTime??null,
           audioState:owner?.state??"missing",
+          visibility:document.visibilityState,
+          mediaPlaybackState:navigator.mediaSession?.playbackState??"unavailable",
           starts:owner?.__auditSourceStarts??[],
           trackedContexts:contexts.length,
           otherContexts:contexts.filter(ctx=>ctx!==owner).map(ctx=>({time:ctx.currentTime,state:ctx.state,starts:ctx.__auditSourceStarts.length})),
@@ -968,17 +1064,22 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
         };
       });
       timeline.push(snapshot);
-      const first=timeline[0];
-      if(snapshot.starts.length>=1&&snapshot.audioState==="running"&&
-          Number.isFinite(snapshot.audioTime)&&
-          snapshot.audioTime-first.audioTime>.2&&snapshot.uiSeconds>.1)break;
       await new Promise(resolve=>setTimeout(resolve,140));
     }
     const firstAudio=timeline[0],lastAudio=timeline.at(-1);
-    const evidence=JSON.stringify({first:firstAudio,last:lastAudio,samples:timeline.length});
-    assert.ok(lastAudio.starts.length>=1 &&
-      lastAudio.starts.some(source=>source.duration>0),
-      "direct original-audio buffer must schedule its own source: "+evidence);
+    const diagnostic=await page.evaluate(()=>({
+      fileMeta:document.querySelector("#file-meta")?.textContent??"",
+      duration:document.querySelector("#duration")?.textContent??"",
+      indicator:document.querySelector("#rt-indicator")?.textContent??"",
+      stopDisabled:document.querySelector("#stop")?.disabled,
+      events:window.__timelineEvents??[]
+    }));
+    const evidence=JSON.stringify({first:firstAudio,last:lastAudio,samples:timeline.length,diagnostic});
+    assert.equal(diagnostic.events.some(event=>event.type==="source-stop"),false,
+      "looping original-audio source must not receive stop() during observation: "+evidence);
+    assert.ok(lastAudio.starts.some(source=>source.duration===12&&source.length===192000&&
+      source.sampleRate===16000),
+      "direct original-audio buffer must use the fully committed 12-second WAV: "+evidence);
     assert.equal(lastAudio.audioState,"running",
       "direct original-audio context must remain active: "+evidence);
     assert.ok(Number.isFinite(lastAudio.audioTime) &&
@@ -1085,7 +1186,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
 
     // #321: 0.001Hz source F remains exact in the effective DSP request;
     // no hidden conversion to an arbitrary 1Hz reference is allowed.
-    // Floating HUD changes also must NOT move the player buttons.
+    // The status panel stays in normal flow unless the user explicitly drags
+    // it. Its changing text must not move the transport controls.
     const priorButtons=await page.$eval("#play-wet",node=>{
       const r=node.getBoundingClientRect();
       return {x:r.x,y:r.y,width:r.width,height:r.height};
@@ -1106,7 +1208,7 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     assert.match(await page.$eval("#rt-indicator",el=>el.textContent),/稼働中/);
     assert.equal(await page.$eval("#stop",el=>el.disabled),false);
     assert.equal(await page.$eval("#runtime-hud",el=>
-      getComputedStyle(el).position),"fixed");
+      getComputedStyle(el).position),"static");
     const afterButtons=await page.$eval("#play-wet",node=>{
       const r=node.getBoundingClientRect();
       return {x:r.x,y:r.y,width:r.width,height:r.height};
@@ -1190,7 +1292,10 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       document.querySelector("#rt-indicator").textContent.includes("操作反映済み"),
       {timeout:15000});
     // Switch actual Rust DSP engines via the discoverable SETTINGS dialog.
-    await page.click(".fx-more summary");
+    assert.equal(await page.$eval("#rational-enabled",el=>el.closest("label")?.parentElement?.id),
+      "virtual-root-workbench");
+    assert.equal(await page.$eval("#virtual-root-workbench",el=>
+      Boolean(el.querySelector("#harmonic-placement-details"))),false);
     await page.click("#rational-enabled");
     await page.click("#settings-open");
     // Ring and rational layout are *effects*, not synthesis engines.
@@ -1253,23 +1358,32 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     await page.click("#stop");
     assert.equal(await page.$eval("#stop",n=>n.disabled),true);
     // Check mobile layout without overriding current application state.
-    await page.setViewport({width:390,height:844,deviceScaleFactor:1});
+    await page.setViewport({width:390,height:844,deviceScaleFactor:1,isMobile:true,hasTouch:true});
     await page.waitForFunction(()=>document.querySelector("#curve").width===document.querySelector("#curve").height);
+    await page.evaluate(async()=>{
+      document.querySelector("#axis-shift").scrollIntoView({block:"center",inline:"nearest"});
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
     const layout=await page.evaluate(()=>({
       overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
       settingsRect:((r)=>({x:r.x,width:r.width,right:r.right}))(document.querySelector("#settings-open").getBoundingClientRect()),
       curve:((r)=>({x:r.x,width:r.width,right:r.right}))(document.querySelector("#curve").getBoundingClientRect()),
-      leftPanel:((r)=>({x:r.x,width:r.width,right:r.right,top:r.top}))(document.querySelector(".quick-panel").getBoundingClientRect()),
-      rightPanel:((r)=>({x:r.x,width:r.width,right:r.right,top:r.top}))(document.querySelector(".workspace-right").getBoundingClientRect()),
+      axis:((r)=>({x:r.x,width:r.width,left:r.left,right:r.right,top:r.top,bottom:r.bottom}))(document.querySelector("#axis-shift").getBoundingClientRect()),
+      graphVisible:(()=>{const r=document.querySelector("#curve").getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})(),
+      axisVisible:(()=>{const r=document.querySelector("#axis-shift").getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})(),
+      overlap:(()=>{const a=document.querySelector("#axis-shift").getBoundingClientRect(),g=document.querySelector("#curve").getBoundingClientRect();return a.top<g.bottom&&a.bottom>g.top&&a.left<g.right&&a.right>g.left})(),
+      graphHit:(()=>{const g=document.querySelector("#curve"),r=g.getBoundingClientRect();return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===g})(),
+      axisHit:(()=>{const a=document.querySelector("#axis-shift"),r=a.getBoundingClientRect();return document.elementFromPoint(r.left+r.width*.75,r.top+r.height/2)===a})(),
 
       viewHidden:document.querySelector("#view-map").hidden,
       tabState:document.querySelector("#tab-map").getAttribute("aria-selected"),
       canvasSize:[document.querySelector("#curve").width,document.querySelector("#curve").height]
     }));
     assert.ok(layout.overflow<=2,"Mobile horizontal overflow "+layout.overflow);
-    assert.ok(layout.curve.width>115,"Mobile graph should fit in right column "+JSON.stringify(layout));
-    assert.ok(layout.leftPanel.right<=layout.rightPanel.x+3,"Controls must be LEFT of graph "+JSON.stringify(layout));
-    assert.ok(Math.abs(layout.leftPanel.top-layout.rightPanel.top)<12,"Controls and graph must SHARE ROW "+JSON.stringify(layout));
+    assert.ok(layout.curve.width>=195&&layout.curve.x>=0&&layout.curve.right<=391,
+      "Mobile graph must remain large enough to inspect "+JSON.stringify(layout));
+    assert.ok(layout.graphVisible&&layout.axisVisible&&!layout.overlap&&layout.graphHit&&layout.axisHit,
+      "Mobile graph and active rail must remain simultaneously visible and reachable "+JSON.stringify(layout));
     assert.ok(layout.settingsRect.right<=390);
     // Contextual help must remain on-screen when opened in the narrow graph column.
     await page.click(".graph-scale .info-tip summary");
@@ -1280,7 +1394,7 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     assert.ok(popoverBounds.left>=-1 && popoverBounds.right<=popoverBounds.screen+1,
       "mobile help panel escaped viewport "+JSON.stringify(popoverBounds));
     await page.click(".graph-scale .info-tip summary");
-    assert.ok(layout.curve.width<=210,"Mobile graph should use freed space for sliders "+JSON.stringify(layout));
+    assert.ok(layout.curve.width>=195,"Mobile help layout must preserve the responsive graph "+JSON.stringify(layout));
     assert.equal(await page.$eval("#view-map",el=>el.hidden),false);
     assert.match(await page.$eval("#mini-harmonics",el=>el.textContent),/3：/);
     await page.click("#settings-open");
@@ -1385,7 +1499,8 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
     assert.ok(Math.abs(keyboardPosition-pausedPosition-2)<.2,"ArrowRight adds two seconds");
     // The deliberate transport choice owns playback mode and retains seek.
     await page.click("#play-wet");
-    await page.waitForFunction(()=>!document.querySelector("#stop").disabled,{timeout:25000})
+    await page.waitForFunction(()=>!document.querySelector("#stop").disabled&&
+      document.querySelector("#rt-indicator").textContent.includes("稼働中"),{timeout:25000})
       .catch(async err=>{
         const state=await page.evaluate(()=>({
           status:document.querySelector("#status").textContent,

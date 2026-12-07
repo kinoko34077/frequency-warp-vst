@@ -3,118 +3,8 @@
  * Reusable for later frequency controls, without rewriting old DOM listeners.
  */
 import {createParameterBinding} from "./parameter-binding.mjs";
-
-// Modifier bypass is gesture-scoped; it never changes the saved ON/OFF state.
-const held={alt:false,ctrl:false};
-if(typeof window!=="undefined"){
-  window.addEventListener("keydown",event=>{held.alt=event.altKey;held.ctrl=event.ctrlKey;},true);
-  window.addEventListener("keyup",event=>{held.alt=event.altKey;held.ctrl=event.ctrlKey;},true);
-  window.addEventListener("blur",()=>{held.alt=false;held.ctrl=false;});
-}
-// One lightweight transient menu shared by all parameter controls. No HTML
-// cloning, state persistence or interference with the actual DSP parameters.
-function getSnapMenu(doc){
-  let menu=doc.getElementById("fw-unit-snap-menu");
-  if(menu)return menu;
-  menu=doc.createElement("div");
-  menu.id="fw-unit-snap-menu";menu.hidden=true;menu.setAttribute("role","menu");
-  const button=doc.createElement("button");
-  button.type="button";button.setAttribute("role","menuitemcheckbox");
-  menu.append(button);doc.body.append(menu);
-  menu._button=button;
-  button.addEventListener("click",()=>{
-    menu._toggle?.();menu.hidden=true;
-  });
-  doc.addEventListener("pointerdown",event=>{
-    if(!menu.hidden&&!menu.contains(event.target))menu.hidden=true;
-  },true);
-  doc.addEventListener("keydown",event=>{
-    if(event.key==="Escape"&&!menu.hidden){
-      menu.hidden=true;event.preventDefault();
-    }
-  },true);
-  return menu;
-}
-function placeMenu(menu,x,y){
-  menu.hidden=false;
-  const width=menu.offsetWidth||180,height=menu.offsetHeight||48;
-  menu.style.left=Math.max(8,Math.min(window.innerWidth-width-8,x))+"px";
-  menu.style.top=Math.max(8,Math.min(window.innerHeight-height-8,y))+"px";
-}
-
-
-/** Shared preference UI used by standard and specialized numeric inputs.
- * The parameter owner supplies targets; one menu owns all toggle interactions.
- */
-export function attachParameterSnapControls({doc,targets,defaultEnabled=true}){
-  if(!doc||!Array.isArray(targets)||!targets.length)
-    throw new TypeError("snap controls require a document and targets");
-  let snapEnabled=Boolean(defaultEnabled);
-  const menu=getSnapMenu(doc);
-  const updateHints=()=>{
-    for(const node of targets){
-      node.dataset.fwSnap=snapEnabled?"on":"off";
-      node.setAttribute("data-fw-snap-control","");
-      const hint="吸着: "+(snapEnabled?"ON":"OFF")+
-        "。長押し／右クリックで切替。AltまたはCtrlを押しながら操作すると一時OFF";
-      // Unit icon buttons already carry their meaningful unit/interval
-      // tooltip. Do not overwrite it with the snap gesture instructions.
-      if(!node.matches("button[data-unit]"))node.title=hint;
-      node.setAttribute("aria-description",hint);
-    }
-  };
-  const setSnapEnabled=enabled=>{snapEnabled=Boolean(enabled);updateHints();};
-  const showMenu=(x,y)=>{
-    // Modal dialog is in the top layer; attach this transient menu there.
-    const container=targets[0].closest("dialog[open]")||doc.body;
-    if(menu.parentNode!==container)container.append(menu);
-    menu._toggle=()=>setSnapEnabled(!snapEnabled);
-    menu._button.textContent=snapEnabled?"吸着をオフにする":"吸着をオンにする";
-    menu._button.setAttribute("aria-checked",String(snapEnabled));
-    placeMenu(menu,x,y);
-  };
-  for(const node of targets){
-    node.addEventListener("contextmenu",event=>{
-      event.preventDefault();event.stopPropagation();
-      showMenu(event.clientX,event.clientY);
-    });
-    node.addEventListener("keydown",event=>{
-      if(event.key!=="ContextMenu"&&!(event.shiftKey&&event.key==="F10"))return;
-      event.preventDefault();
-      const r=node.getBoundingClientRect();showMenu(r.left+12,r.bottom+4);
-      menu._button.focus();
-    });
-    let timer=null,point=null;
-    const cancel=()=>{if(timer!==null)clearTimeout(timer);timer=null;point=null;};
-    node.addEventListener("pointerdown",event=>{
-      if(event.pointerType!=="touch"&&event.pointerType!=="pen")return;
-      if(event.button!==0)return;
-      cancel();point={id:event.pointerId,x:event.clientX,y:event.clientY};
-      timer=setTimeout(()=>{
-        timer=null;
-        if(!point)return;
-        const {x,y}=point;point=null;showMenu(x,y);
-      },550);
-    });
-    doc.addEventListener("pointermove",event=>{
-      if(point&&point.id===event.pointerId&&
-        Math.hypot(event.clientX-point.x,event.clientY-point.y)>10)cancel();
-    },true);
-    doc.addEventListener("pointerup",event=>{
-      if(point?.id===event.pointerId)cancel();
-    },true);
-    doc.addEventListener("pointercancel",event=>{
-      if(point?.id===event.pointerId)cancel();
-    },true);
-    doc.addEventListener("scroll",cancel,true);
-  }
-  updateHints();
-  return Object.freeze({
-    get enabled(){return snapEnabled;},
-    setEnabled:setSnapEnabled,
-    gestureEnabled:event=>snapEnabled&&!(held.alt||held.ctrl||event?.altKey||event?.ctrlKey)
-  });
-}
+import {attachParameterSnapControls} from "./parameter-context-menu.mjs";
+export {attachParameterSnapControls} from "./parameter-context-menu.mjs";
 
 /** Shared unit-icons component for both canonical parameter fields and specialized
  * consumers (e.g. virtual-root's integer gesture rail). One semantic/visual UI
@@ -197,6 +87,55 @@ export function mountPercentParameterField({field,binding,refresh,onChanged=()=>
   return Object.freeze({
     commit,
     dispose:()=>{for(const [type,listener] of listeners)field.removeEventListener(type,listener);}
+  });
+}
+
+/** #355 G3 / #79 owner: typed field lifecycle for an EXISTING canonical binding.
+ * The consumer retains its dimension-specific parse constraints, display text,
+ * specialized gesture rail and audio callback. This adapter exclusively owns
+ * focus/input/change/blur/Enter/cleanup; it never creates parallel Hz state.
+ */
+export function mountCanonicalTypedField({field,binding,parseCanonical,displayValue,
+  focusValue=()=>null,onValueChange=()=>{}}){
+  if(!field||!binding||typeof binding.setCanonical!=="function"||
+      typeof parseCanonical!=="function"||typeof displayValue!=="function"||
+      typeof focusValue!=="function"||typeof onValueChange!=="function")
+    throw new TypeError("typed canonical field requires field, binding, parser and view");
+  const commit=()=>{
+    let next;
+    try{next=parseCanonical(field.value);}
+    catch{next=null;}
+    if(typeof next!=="number"||!Number.isFinite(next)){
+      field.setAttribute("aria-invalid","true");return false;
+    }
+    const previous=binding.value;
+    try{binding.setCanonical(next,{origin:"typed",notify:false,overflow:"reject"});}
+    catch{field.setAttribute("aria-invalid","true");return false;}
+    field.setAttribute("aria-invalid","false");
+    if(!Object.is(previous,binding.value))onValueChange(binding.value,previous);
+    return true;
+  };
+  const onFocus=()=>{
+    const expanded=focusValue();
+    if(expanded!==null&&expanded!==undefined){
+      field.value=String(expanded);
+      field.select?.();
+    }
+  };
+  const onChange=()=>{
+    commit();
+    if(field.ownerDocument?.activeElement!==field)field.value=String(displayValue());
+  };
+  const onBlur=()=>{
+    field.value=String(displayValue());
+    field.setAttribute("aria-invalid","false");
+  };
+  const onKey=event=>{if(event.key==="Enter")field.blur?.();};
+  const listeners=[["focus",onFocus],["input",commit],
+    ["change",onChange],["blur",onBlur],["keydown",onKey]];
+  for(const [event,fn]of listeners)field.addEventListener(event,fn);
+  return Object.freeze({
+    commit,dispose:()=>{for(const [event,fn]of listeners)field.removeEventListener(event,fn);}
   });
 }
 

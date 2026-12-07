@@ -1,7 +1,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {fullReferenceQuality,stereoImageQuality,toneComponentQuality,
-  qualityGate,baselineNeutralContract,transientEnvelopeQuality} from "./acoustic-quality.mjs";
+  qualityGate,baselineNeutralContract,transientEnvelopeQuality,
+  interauralDelayQuality} from "./acoustic-quality.mjs";
 
 const N=4096,rate=8192;
 const clean=Float32Array.from({length:N},(_,i)=>
@@ -48,6 +49,62 @@ test("stereo collapse and left/right gain change are visible independently",()=>
   const lowRight=Float32Array.from(inputR,v=>v*.5);
   const imbalance=stereoImageQuality(clean,inputR,clean,lowRight);
   assert.ok(Math.abs(imbalance.ildErrorDb+6.0205999)<.002);
+});
+test("known broadband interaural delay detects shifts and marks ambiguous output unknown",()=>{
+  const frames=4096,delay=4;
+  let seed=29904;
+  const noise=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/0x80000000-1;};
+  const left=Float32Array.from({length:frames},()=>.25*noise());
+  const delayed=(samples,polarity=1)=>Float32Array.from({length:frames},(_,i)=>
+    i>=samples?polarity*.6*left[i-samples]:0);
+  const right=delayed(delay);
+  const measure=(outRight,maxLagSamples=12)=>interauralDelayQuality(
+    left,right,left,outRight,{sampleRate:rate,start:32,end:frames-32,maxLagSamples});
+
+  const exact=measure(right);
+  assert.equal(exact.source.delaySamples,delay);
+  assert.equal(exact.output.delaySamples,delay);
+  assert.equal(exact.delayChangeSamples,0);
+  assert.equal(exact.delayChangeMs,0);
+  assert.equal(exact.source.delayMs,delay*1000/rate);
+  assert.equal(exact.output.delayMs,delay*1000/rate);
+  assert.ok(exact.source.peakCorrelation>.999);
+
+  const removed=measure(Float32Array.from(left,v=>.6*v));
+  assert.equal(removed.output.delaySamples,0);
+  assert.equal(removed.delayChangeSamples,-delay,
+    "removing a known right-channel delay must be measurable");
+
+  const inverted=measure(delayed(delay,-1));
+  assert.equal(inverted.output.delaySamples,delay);
+  assert.ok(inverted.output.peakCorrelation<-.999,
+    "delay alone must not hide opposite channel polarity");
+
+  const boundary=measure(delayed(8),8);
+  assert.equal(boundary.output.available,false);
+  assert.equal(boundary.output.delaySamples,null);
+  assert.equal(boundary.output.unavailableReason,"search-boundary");
+  assert.equal(boundary.delayChangeSamples,null,
+    "a bounded candidate lag is not an exact delay measurement");
+
+  const silent=measure(new Float32Array(frames));
+  assert.equal(silent.output.delaySamples,null);
+  assert.equal(silent.output.unavailableReason,"silent-channel");
+  assert.equal(silent.delayChangeSamples,null,
+    "silent output is unknown, never zero-delay success");
+
+  let otherSeed=12991;
+  const unrelated=Float32Array.from({length:frames},()=>{
+    otherSeed=(Math.imul(otherSeed,1664525)+1013904223)>>>0;
+    return .25*(otherSeed/0x80000000-1);
+  });
+  const weak=measure(unrelated);
+  assert.equal(weak.output.delaySamples,null);
+  assert.equal(weak.output.unavailableReason,"low-correlation");
+  assert.equal(weak.delayChangeSamples,null);
+  assert.throws(()=>interauralDelayQuality(left,right,left,
+    Float32Array.from(right,(v,i)=>i===100?NaN:v),{sampleRate:rate}),/non-finite/);
 });
 test("tone oracle identifies deliberate target and old-frequency ghosts",()=>{
   const shifted=Float32Array.from({length:N},(_,i)=>

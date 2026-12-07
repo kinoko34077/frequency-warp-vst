@@ -167,6 +167,136 @@ test("low Hz / note+cents / true rail% / optional snap / invalid and reset",asyn
     assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false);
     await page.$eval("#fw-unit-snap-menu button",el=>el.click());
     assert.equal(await page.$eval("#low",el=>el.dataset.fwSnap),"on");
+    // The same singleton now serves radio choices without replacing the snap
+    // adapter. The caller owns its value, and holding never invokes its tap.
+    await page.evaluate(async()=>{
+      const {attachParameterContextMenu}=await import("./parameter-context-menu.mjs");
+      const target=document.createElement("button");target.id="shared-menu-probe";
+      target.textContent="Range probe";target.style.cssText="position:fixed;top:8px;left:8px;z-index:2999";
+      document.body.append(target);
+      const probe={range:2,taps:0,target};
+      target.addEventListener("click",()=>probe.taps++);
+      probe.control=attachParameterContextMenu({doc:document,targets:[target],
+        suppressClickAfterHold:true,getItems:()=>[1,2,4,8].map(value=>({
+          label:"±"+value+"倍",role:"menuitemradio",checked:probe.range===value,
+          onSelect:()=>{probe.range=value;}
+        }))});
+      window.__sharedMenuProbe=probe;
+    });
+    await page.click("#shared-menu-probe",{button:"right"});
+    assert.equal(await page.evaluate(()=>document.querySelectorAll("#fw-unit-snap-menu").length),1);
+    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll("#fw-unit-snap-menu button")].map(e=>[e.textContent,e.getAttribute("aria-checked")])),
+      [["±1倍","false"],["±2倍","true"],["±4倍","false"],["±8倍","false"]]);
+    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll("#fw-unit-snap-menu button")].map(e=>e.tabIndex)),
+      [0,0,0,0],"pointer-open menus retain tab stops for keyboard handoff");
+    await page.click("#fw-unit-snap-menu button:nth-child(4)");
+    assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),8);
+    await page.focus("#shared-menu-probe");
+    await page.keyboard.down("Shift");await page.keyboard.press("F10");await page.keyboard.up("Shift");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false,
+      "focus moving between menu items keeps the menu open");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),2);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),"shared-menu-probe");
+    for(const [key,boundary,expected] of [["Tab","End","±8倍"],["Shift+Tab","Home","±1倍"]]){
+      await page.focus("#shared-menu-probe");
+      await page.keyboard.down("Shift");await page.keyboard.press("F10");await page.keyboard.up("Shift");
+      assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false,
+        "keyboard invocation opens the shared menu before "+key);
+      await page.keyboard.press(boundary);
+      assert.equal(await page.evaluate(()=>document.activeElement.textContent),expected,
+        boundary+" moves focus to the menu boundary before "+key);
+      if(key==="Shift+Tab"){
+        await page.keyboard.down("Shift");await page.keyboard.press("Tab");await page.keyboard.up("Shift");
+      }else await page.keyboard.press(key);
+      assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true,
+        key+" moving focus outside closes the shared menu");
+      assert.equal(await page.evaluate(()=>!document.activeElement.closest("#fw-unit-snap-menu")),true,
+        key+" keeps focus outside the dismissed menu");
+    }
+    // A moving gesture cancels; a held one opens and suppresses the subsequent tap.
+    await page.$eval("#shared-menu-probe",el=>{
+      el.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerId:850,pointerType:"touch",button:0,clientX:20,clientY:20}));
+      el.dispatchEvent(new PointerEvent("pointermove",{bubbles:true,pointerId:850,pointerType:"touch",clientX:50,clientY:20}));
+    });
+    await sleep(610);
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true);
+    await page.$eval("#shared-menu-probe",el=>el.dispatchEvent(new PointerEvent("pointerdown",{
+      bubbles:true,pointerId:851,pointerType:"touch",button:0,clientX:20,clientY:20
+    })));
+    await sleep(610);
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false);
+    await page.$eval("#shared-menu-probe",el=>{
+      el.dispatchEvent(new PointerEvent("pointerup",{bubbles:true,pointerId:851,pointerType:"touch",button:0}));
+      el.click();
+    });
+    assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.taps),0);
+    assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),2);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true);
+    // The menu may be retargeted at release on a narrow touch viewport.
+    // Recreate that click at a menu button without a new pointerdown.
+    await page.evaluate(()=>{
+      const {target}=window.__sharedMenuProbe;
+      target.style.cssText="position:fixed;right:8px;bottom:8px;z-index:2999";
+      const r=target.getBoundingClientRect();
+      const point={bubbles:true,pointerId:852,pointerType:"touch",button:0,
+        clientX:r.x+r.width/2,clientY:r.y+r.height/2};
+      window.__menuHoldPoint=point;
+      target.dispatchEvent(new PointerEvent("pointerdown",point));
+    });
+    await sleep(610);
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false);
+    assert.ok(await page.evaluate(()=>{
+      const r=document.querySelector("#fw-unit-snap-menu").getBoundingClientRect();
+      return r.bottom<window.__menuHoldPoint.clientY;
+    }),"near-bottom touch menu opens above the finger");
+    await page.evaluate(()=>{
+      const {target}=window.__sharedMenuProbe;
+      target.dispatchEvent(new PointerEvent("pointerup",window.__menuHoldPoint));
+      document.querySelector("#fw-unit-snap-menu button:last-child").dispatchEvent(
+        new MouseEvent("click",{bubbles:true,cancelable:true,detail:1}));
+    });
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false);
+    assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),2);
+    await page.click("#fw-unit-snap-menu button:last-child");
+    assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),8,
+      "a deliberate fresh click still selects a menu item");
+    // Actual CDP touch on the same lower-edge target must keep the menu
+    // open through release; a fresh tap remains the selection action.
+    const menuTouch=await page.createCDPSession();
+    await menuTouch.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+    try{
+      const point=await page.$eval("#shared-menu-probe",el=>{
+        const r=el.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),id:1};
+      });
+      await menuTouch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point]});
+      await page.waitForSelector("#fw-unit-snap-menu:not([hidden])",{timeout:2500});
+      await menuTouch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      await sleep(100);
+      assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false);
+      assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),8);
+      assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.taps),0);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true);
+    }finally{
+      await menuTouch.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+      await menuTouch.detach();
+    }
+    console.log("U07_SHARED_MENU_RELEASE retargetRejected=true realTouch=true freshSelection=true");
+    await page.click("#shared-menu-probe");
+    assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.taps),1);
+    await page.click("#shared-menu-probe",{button:"right"});
+    await page.evaluate(()=>{const p=window.__sharedMenuProbe;p.control.dispose();p.control.dispose();p.target.remove();delete window.__sharedMenuProbe;});
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true);
+    await page.$eval("#low-thumb",el=>el.dispatchEvent(new MouseEvent("contextmenu",{
+      bubbles:true,cancelable:true,clientX:60,clientY:120
+    })));
+    assert.equal(await page.evaluate(()=>document.querySelectorAll("#fw-unit-snap-menu button").length),1);
+    assert.equal(await page.$eval("#fw-unit-snap-menu button",el=>el.getAttribute("role")),"menuitemcheckbox");
+    await page.keyboard.press("Escape");
+    console.log("U05_SHARED_CONTEXT_MENU radio/right-click/keyboard/focus-exit/hold/cancel/dispose/snap singleton PASS");
     // Holding either Ctrl or Alt bypasses snapping for that gesture only.
     for(const modifier of ["Alt","Control"]){
       await page.keyboard.down(modifier);

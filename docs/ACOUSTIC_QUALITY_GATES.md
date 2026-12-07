@@ -1,6 +1,6 @@
 # Automated acoustic quality evidence (Issue #299)
 
-**Status:** M1 test-only calibration / source-under-review. These measurements do not certify human preference, identity at arbitrary host sample rates, or realtime CPU deadlines.
+**Status:** M1 test-only calibration is released. Bounded M3 evidence includes the matched tonal/transient metrics in PRs #303/#304 and one linked seeded-noise ITD diagnostic in #383. Broader M3 multi-source/stereo/CPU evidence and the full R2 comparison remain OPEN. These measurements do not certify human preference, identity at arbitrary host sample rates, or realtime CPU deadlines.
 
 ## Higher purpose and measurement applicability
 
@@ -20,6 +20,7 @@ Frequency Warp deliberately changes frequencies nonlinearly. A single full-refer
 Reusable test helper: `web-demo/acoustic-quality.mjs`.
 - `fullReferenceQuality` rejects silent reference and nonfinite PCM; reports raw amplitude, normalized waveform error, correlation and time-block RMS without independent gain-normalizing away errors.
 - `stereoImageQuality` reports ILD (R/L level), L/R correlation and side-vs-mid energy. Stereo collapse is a **hard** adverse control.
+- `interauralDelayQuality` measures the strongest absolute normalized cross-correlation lag for an explicitly linked broadband stereo fixture. Its default 0.1 peak-correlation floor is only an estimator-availability check, not a product threshold; weak, silent, or search-boundary results have no delay value. Current coverage is one seeded-noise case with a four-sample right-channel delay, not room/reverb, moving-source, or general stereo acceptance.
 - `toneComponentQuality` measures Hann-windowed continuous-Hz target projection and unwanted original-frequency ghost. It is not a general musical pitch estimator and can have leakage; construct separated tones with enough sample duration.
 - `qualityGate` returns **separate failures per named axis**, not an invented average or MOS. `baselineNeutralContract` currently uses NRMSE≤0.08, gain 0.93–1.07, correlation≥0.995, no >1.0-sample clips. These are **engineering regression thresholds**, not literature-derived human audibility limits or universal product targets. Calibrate against several objective clean/known-bad controls and, in M3, an external human-rated benchmark.
 - The calibration tests inject mute, gain changes, clipping, time shifts, dropout, stereo collapse and wrong-frequency output. Each should be detected under the appropriate task-class oracle; a clean signal should pass.

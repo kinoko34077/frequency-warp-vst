@@ -1,0 +1,20 @@
+{
+  "publicBaseUrl": "https://kinoko34077.github.io/frequency-warp-vst/",
+  "apps": [
+    {
+      "entry": "index.html",
+      "svg": "icon.svg",
+      "touch": "apple-touch-icon.png",
+      "png192": "icon-192.png",
+      "png512": "icon-512.png",
+      "manifest": "manifest.json",
+      "createManifest": {
+        "name": "Frequency Warp",
+        "short_name": "Frequency Warp",
+        "start_url": "./index.html",
+        "scope": "./",
+        "display": "standalone"
+      }
+    }
+  ]
+}

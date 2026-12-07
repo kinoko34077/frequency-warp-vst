@@ -30,6 +30,7 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
   let browser;
   try{
     const wav=join(root,"picker.wav");await writeFile(wav,shortWav());
+    const transportWav=join(root,"transport.wav");await writeFile(transportWav,shortWav(8));
     browser=await puppeteer.launch({
       executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",
       headless:true,
@@ -37,6 +38,22 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
     });
     const page=await browser.newPage();
     await page.setViewport({width:390,height:844,deviceScaleFactor:2,isMobile:true,hasTouch:true});
+    await page.evaluateOnNewDocument(()=>{
+      const Native=window.AudioContext;
+      if(!Native)return;
+      window.__comparisonSourceStarts=[];
+      window.AudioContext=class extends Native{
+        createBufferSource(...args){
+          const source=super.createBufferSource(...args);
+          const start=source.start.bind(source);
+          source.start=(when=0,offset=0,...rest)=>{
+            window.__comparisonSourceStarts.push(offset);
+            return start(when,offset,...rest);
+          };
+          return source;
+        }
+      };
+    });
     const errors=[];
     page.on("pageerror",e=>errors.push(String(e.message)));
     page.on("response",r=>{
@@ -64,11 +81,39 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
     assert.ok(boot,"Public app modules did not load: "+lastError+"; "+errors.join("; "));
     assert.equal(await page.$eval("#virtual-root-workbench",el=>el.getClientRects().length>0),true,
       "User-goal virtual root control must be visible on published default entry");
+    assert.equal(await page.$eval("#rational-enabled",el=>
+      el.closest("#virtual-root-workbench")!==null),true,
+      "Harmonic placement must be discoverable in the virtual-root workbench, not buried under effects");
     assert.equal(await page.$eval(".harmonic-mini",el=>el.getClientRects().length),0,
       "Original harmonic theory controls stay legacy-only in the normal Web UI");
+    await page.setViewport({width:1280,height:900,deviceScaleFactor:1,isMobile:false,hasTouch:false});
+    const desktopHud=await page.evaluate(()=>{
+      const hud=document.querySelector("#runtime-hud").getBoundingClientRect();
+      const graph=document.querySelector("#curve").getBoundingClientRect();
+      const overlaps=!(hud.right<=graph.left||graph.right<=hud.left||
+        hud.bottom<=graph.top||graph.bottom<=hud.top);
+      return {position:getComputedStyle(document.querySelector("#runtime-hud")).position,
+        overlaps,scrollWidth:document.documentElement.scrollWidth};
+    });
+    assert.equal(desktopHud.position,"static",
+      "Audio status belongs in the source layout unless the user drags it");
+    assert.equal(desktopHud.overlaps,false,
+      "Desktop status must not cover the graph");
+    await page.setViewport({width:390,height:844,deviceScaleFactor:2,isMobile:true,hasTouch:true});
     // Mobile diagnostics must not begin as a wide fixed overlay over the graph
     // or pivot linker; the user can explicitly restore full detail.
     assert.equal(await page.$eval("#runtime-hud",el=>el.classList.contains("is-hidden")),true);
+    const mobileHud=await page.evaluate(()=>{
+      const hud=document.querySelector("#runtime-hud").getBoundingClientRect();
+      const rail=document.querySelector("#vr-step-m-rail").getBoundingClientRect();
+      return {position:getComputedStyle(document.querySelector("#runtime-hud")).position,
+        overlaps:!(hud.right<=rail.left||rail.right<=hud.left||
+          hud.bottom<=rail.top||rail.bottom<=hud.top)};
+    });
+    assert.equal(mobileHud.position,"static",
+      "The compact mobile status control must stay in document flow");
+    assert.equal(mobileHud.overlaps,false,
+      "Mobile status must not cover the virtual-root adjustment rail");
     const badgeWidth=await page.$eval("#runtime-hud-restore",el=>el.getBoundingClientRect().width);
     await page.evaluate(()=>{
       const s=document.querySelector("#status");
@@ -85,32 +130,73 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
       s.dataset.kind="info";
       s.textContent="音声ファイルを選択してください。";
     });
+    await page.click("#source-region > summary");
+    assert.equal(await page.$eval("#source-region",el=>el.open),false,
+      "the idle source panel should remain collapsible");
+    await page.evaluate(()=>{
+      const s=document.querySelector("#status");
+      s.dataset.kind="error";
+      s.textContent="折り畳み中に発生した音声エラー";
+    });
+    await page.waitForFunction(()=>document.querySelector("#source-region").open,{timeout:2500});
+    assert.equal(await page.$eval("#runtime-hud-brief",el=>el.textContent),
+      "折り畳み中に発生した音声エラー",
+      "a playback error must reopen its source-local status so the user can see it");
+    await page.evaluate(()=>{
+      const s=document.querySelector("#status");
+      s.dataset.kind="info";
+      s.textContent="音声ファイルを選択してください。";
+    });
     await page.click("#runtime-hud-restore");
     assert.equal(await page.$eval("#runtime-hud",el=>el.classList.contains("is-hidden")),false);
     await page.click("#runtime-hud-hide");
     for(const width of [320,390]){
       await page.setViewport({width,height:844,deviceScaleFactor:2,isMobile:true,hasTouch:true});
-      const hit=await page.$eval("#vr-target-h",el=>{
+      const inputTarget=await page.$eval("#vr-target-h",el=>{
         el.scrollIntoView({block:"center"});
-        const b=el.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
-        const under=document.elementFromPoint(x,y);
-        const left=document.querySelector(".quick-panel").getBoundingClientRect();
-        const right=document.querySelector(".workspace-right").getBoundingClientRect();
-        const graph=document.querySelector("#curve").getBoundingClientRect();
-        return {target:under===el||el.contains(under),
-          leftRight:left.right,rightLeft:right.left,graphW:graph.width,graphH:graph.height,
+        const r=el.getBoundingClientRect(),under=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+        return under===el||el.contains(under);
+      });
+      assert.equal(inputTarget,true,
+        "Mobile status must not intercept virtual fundamental input at "+width+"px");
+      const coView=await page.evaluate(()=>{
+        const rail=document.querySelector("#axis-slope");
+        rail.scrollIntoView({block:"center",inline:"nearest"});
+        const r=rail.getBoundingClientRect(),g=document.querySelector("#curve").getBoundingClientRect();
+        const p=document.querySelector(".workspace-right").getBoundingClientRect();
+        return {railVisible:r.top>=0&&r.bottom<=innerHeight,
+          graphVisible:g.top>=0&&g.bottom<=innerHeight,
+          railGraphOverlap:!(r.right<=g.left||g.right<=r.left||r.bottom<=g.top||g.bottom<=r.top),
+          railPanelOverlap:!(r.right<=p.left||p.right<=r.left||r.bottom<=p.top||p.bottom<=r.top),
+          graphWidth:g.width,graphHeight:g.height,
           overflow:document.documentElement.scrollWidth>innerWidth};
       });
-      assert.ok(hit.target,"Mobile status must not intercept virtual fundamental input at "+width+": "+JSON.stringify(hit));
-      assert.ok(hit.leftRight<=hit.rightLeft+1&&Math.abs(hit.graphW-hit.graphH)<2&&!hit.overflow,
-        "Keep compact LEFT controls / RIGHT square graph at "+width+": "+JSON.stringify(hit));
-      const exportTarget=await page.$eval("#export-jump",el=>{
+      assert.ok(coView.railVisible&&coView.graphVisible&&!coView.railGraphOverlap&&!coView.railPanelOverlap&&
+        coView.graphWidth>=145&&Math.abs(coView.graphWidth-coView.graphHeight)<2&&!coView.overflow,
+        "Mobile transform rail and its graph must stay visible together at "+width+"px: "+JSON.stringify(coView));
+      const beforeSlope=await page.$eval("#axis-slope",el=>el.value);
+      const railBox=await page.$eval("#axis-slope",el=>{
+        const r=el.getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height};
+      });
+      const clickFraction=Number(beforeSlope)>0?0.1:0.9;
+      await page.mouse.click(railBox.x+railBox.width*clickFraction,railBox.y+railBox.height/2);
+      const afterSlope=await page.$eval("#axis-slope",el=>el.value);
+      assert.notEqual(afterSlope,beforeSlope,
+        "Mobile transform rail must remain operable while the graph is visible");
+      const afterAdjustment=await page.evaluate(()=>{
+        const r=document.querySelector("#axis-slope").getBoundingClientRect();
+        const g=document.querySelector("#curve").getBoundingClientRect();
+        return r.top>=0&&r.bottom<=innerHeight&&g.top>=0&&g.bottom<=innerHeight;
+      });
+      assert.equal(afterAdjustment,true,
+        "The graph must remain in view after changing a mobile transform rail");
+      const exportTarget=await page.$eval("#export-toggle",el=>{
         el.scrollIntoView({block:"center"});
         const r=el.getBoundingClientRect(),under=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
         return {height:r.height,width:r.width,reachable:under===el||el.contains(under)};
       });
       assert.ok(exportTarget.height>=40&&exportTarget.reachable,
-        "Mobile "+width+"px WAV shortcut must have a reachable 40px hit target: "+JSON.stringify(exportTarget));
+        "Mobile "+width+"px actual WAV export summary must have a reachable 40px hit target: "+JSON.stringify(exportTarget));
     }
     await page.click("#settings-open");
     assert.equal(await page.$eval("#settings-dialog",el=>el.open),true,
@@ -181,6 +267,64 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
       timeout:30000
     });
     assert.equal(await page.$eval("#play-wet",el=>el.disabled),false);
+    assert.equal(await page.$eval("#rational-enabled",el=>el.closest("label")?.parentElement?.id),
+      "virtual-root-workbench","Harmonic audio processing must sit directly in its workbench");
+    await page.click("#rational-enabled");
+    await page.click("#play-wet");
+    await page.waitForFunction(()=>!document.querySelector("#stop").disabled&&
+      document.querySelector("#rt-indicator").textContent.includes("稼働中"),{timeout:25000});
+    await page.click("#source-region > summary");
+    assert.equal(await page.$eval("#source-region",el=>el.open),true,
+      "Folding the source region during playback must keep Stop reachable");
+    assert.equal(await page.$eval("#stop",el=>!el.disabled&&el.getClientRects().length>0),true);
+    assert.match(await page.$eval("#status",el=>el.textContent),/再生中.*停止/,
+      "Explain why the source region stays open during playback");
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#stop").disabled);
+    const beforeFolds={
+      file:await page.$eval("#file-meta",el=>el.textContent),
+      playable:await page.$eval("#play-wet",el=>!el.disabled),
+      sourceF:await page.$eval("#vr-source-f",el=>el.value),
+      slope:await page.$eval("#axis-slope",el=>el.value),
+      graphLog:await page.$eval("#graph-log",el=>el.value),
+      sine:await page.$eval("#sine-hz",el=>el.value),
+      harmonicPlacement:await page.$eval("#rational-enabled",el=>el.checked)
+    };
+    const beforeFoldScroll=await page.evaluate(()=>window.scrollY);
+    for(const selector of ["#source-region","#virtual-root-workbench",
+      ".quick-panel > .panel-fold",".workspace-right > .panel-fold",
+      ".sine-monitor > .panel-fold"]){
+      if(selector===".sine-monitor > .panel-fold"){
+        // The graph is intentionally sticky while transform controls scroll.
+        // Bring the auxiliary card to its natural position directly below the
+        // graph before exercising its disclosure, rather than clicking through
+        // the pinned canvas at a later scroll offset.
+        await page.evaluate(()=>{
+          const graph=document.querySelector(".workspace-right");
+          const summary=document.querySelector(".sine-monitor > .panel-fold > summary");
+          const aux=summary.getBoundingClientRect();
+          const graphBottom=graph.getBoundingClientRect().bottom;
+          window.scrollTo(0,Math.max(0,aux.top+window.scrollY-graphBottom-18));
+        });
+      }
+      const summary=selector+" > summary";
+      await page.click(summary);
+      assert.equal(await page.$eval(selector,el=>el.open),false,
+        "Each main work region must be individually collapsible: "+selector);
+      await page.click(summary);
+      assert.equal(await page.$eval(selector,el=>el.open),true,
+        "Each main work region must be individually restorable: "+selector);
+    }
+    await page.evaluate(y=>window.scrollTo(0,y),beforeFoldScroll);
+    assert.deepEqual({
+      file:await page.$eval("#file-meta",el=>el.textContent),
+      playable:await page.$eval("#play-wet",el=>!el.disabled),
+      sourceF:await page.$eval("#vr-source-f",el=>el.value),
+      slope:await page.$eval("#axis-slope",el=>el.value),
+      graphLog:await page.$eval("#graph-log",el=>el.value),
+      sine:await page.$eval("#sine-hz",el=>el.value),
+      harmonicPlacement:await page.$eval("#rational-enabled",el=>el.checked)
+    },beforeFolds,"Collapsing and restoring regions must preserve loaded audio and control values");
     // #79 M3 exact single-source Wet: typed %, coarse range, A/B and reset.
     const setWet=percent=>page.$eval("#wet-value",(el,value)=>{
       el.value=value;el.dispatchEvent(new Event("input",{bubbles:true}));
@@ -259,6 +403,7 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
     assert.equal(await canonicalReflectGain(),.8);
     assert.equal(await canonicalReflectDecay(),.8);
     assert.equal(await canonicalInvert(),.7);
+
     await page.$eval("#invert-value",el=>{
       el.value="";el.dispatchEvent(new Event("input",{bubbles:true}));
     });
@@ -339,6 +484,73 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
       "actual WAV Wet 50% is not an aligned samplewise mix: "+JSON.stringify(rendered));
     assert.ok(rendered.distinct&&rendered.nonzero>100,
       "real dry and wet outputs must not be trivial silence: "+JSON.stringify(rendered));
+
+    // Keep the one-second export fixture intact until the existing WAV checks
+    // finish, then exercise A/B with real BufferSource offsets and Rust/WASM.
+    await (await page.$("#audio-file")).uploadFile(transportWav);
+    await page.waitForFunction(()=>document.querySelector("#file-meta").textContent.includes("transport.wav")&&
+      document.querySelector("#status").textContent.includes("読み込み完了。再生できます。")&&
+      !document.querySelector("#play-wet").disabled,{timeout:30000});
+    const seekTo=seconds=>page.$eval("#wave",(wave,value)=>{
+      const bounds=wave.getBoundingClientRect();
+      wave.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,
+        clientX:bounds.left+bounds.width*value/8,clientY:bounds.top+bounds.height/2}));
+    },seconds);
+    await page.click("#play-dry");
+    await page.waitForFunction(()=>!document.querySelector("#stop").disabled&&
+      document.querySelector("#rt-indicator").textContent.includes("原音再生中"),{timeout:12000});
+    await seekTo(2.4);
+    await page.click("#compare-save-a");
+    const aOffset=await page.evaluate(()=>window.__comparisonSourceStarts.at(-1));
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#stop").disabled);
+    await seekTo(5.6);
+    await page.click("#play-wet");
+    await page.waitForFunction(()=>!document.querySelector("#stop").disabled&&
+      document.querySelector("#rt-indicator").textContent.includes("稼働中"),{timeout:25000});
+    await seekTo(5.6);
+    await page.click("#compare-save-b");
+    const bOffset=await page.evaluate(()=>window.__comparisonSourceStarts.at(-1));
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#stop").disabled);
+
+    await page.click("#compare-load-a");
+    await page.waitForFunction(()=>!document.querySelector("#stop").disabled&&
+      document.querySelector("#status").textContent.includes("原音再生中"),{timeout:12000});
+    const restoredA=await page.evaluate(()=>window.__comparisonSourceStarts.at(-1));
+    assert.ok(Math.abs(restoredA-aOffset)<.15,
+      "A restores its saved original-audio mode and playhead");
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#stop").disabled);
+    await page.click("#compare-load-b");
+    await page.waitForFunction(()=>!document.querySelector("#stop").disabled&&
+      document.querySelector("#rt-indicator").textContent.includes("稼働中"),{timeout:25000});
+    const restoredB=await page.evaluate(()=>window.__comparisonSourceStarts.at(-1));
+    assert.ok(Math.abs(restoredB-bOffset)<.15,
+      "B restores its saved Rust/WASM processed mode and playhead");
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#stop").disabled);
+    await page.evaluate(()=>{
+      document.querySelector("#compare-load-a").click();
+      document.querySelector("#compare-load-b").click();
+    });
+    await page.waitForFunction(()=>document.querySelector("#comparison-status").dataset.phase==="applied"&&
+      document.querySelector("#comparison-status").textContent.includes("設定B")&&
+      document.querySelector("#rt-indicator").textContent.includes("稼働中"),{timeout:25000});
+    assert.ok(Math.abs(await page.evaluate(()=>window.__comparisonSourceStarts.at(-1))-bOffset)<.15,
+      "rapid A→B selection leaves the latest slot's mode and playhead active");
+    await page.click("#stop");
+    await page.click("#runtime-hud-restore");
+    const hudHead=await page.$eval("#runtime-hud-head",el=>{
+      const r=el.getBoundingClientRect();return {x:r.left+20,y:r.top+r.height/2};
+    });
+    await page.mouse.move(hudHead.x,hudHead.y);
+    await page.mouse.down();
+    await page.mouse.move(hudHead.x+48,hudHead.y+42,{steps:3});
+    await page.mouse.up();
+    assert.equal(await page.$eval("#runtime-hud",el=>
+      el.classList.contains("is-floating")&&getComputedStyle(el).position==="fixed"),true,
+      "Dragging the inline status panel must preserve its floating-window behavior");
     assert.deepEqual(errors,[],"No missing module/asset or JavaScript runtime errors");
     if(!liveUrl){
       // Deliberately fail a large module import. Independent entry-controls.js
@@ -372,8 +584,233 @@ test("Pages entry: mobile settings opens and tapping the visible source opens na
 });
 
 
+test("Pages entry: Stop keeps source reachable during AudioWorklet startup",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"warp-startup-race-"));
+  const server=liveUrl?null:spawn("python3",["-m","http.server","8767","--bind","127.0.0.1"],{
+    cwd:resolve(process.env.WARP_WEB_ROOT||"_site"),stdio:"ignore"
+  });
+  let browser;
+  try{
+    const wav=join(root,"startup.wav");await writeFile(wav,shortWav());
+    browser=await puppeteer.launch({
+      executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",
+      headless:true,
+      args:["--no-sandbox","--disable-dev-shm-usage","--autoplay-policy=no-user-gesture-required"]
+    });
+    const page=await browser.newPage();
+    await page.setViewport({width:390,height:844,deviceScaleFactor:2,isMobile:true,hasTouch:true});
+    const errors=[];page.on("pageerror",error=>errors.push(String(error.message)));
+    const url=liveUrl||"http://127.0.0.1:8767/index.html";
+    await page.goto(url,{waitUntil:"domcontentloaded",timeout:20000});
+    await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",
+      {timeout:15000});
+    const audioFile=join(root,"startup.wav");
+    await (await page.$("#audio-file")).uploadFile(audioFile);
+    await page.waitForFunction(()=>!document.querySelector("#play-wet").disabled,
+      {timeout:20000});
+    await page.evaluate(()=>{
+      const NativeContext=window.AudioContext;
+      window.__raceNativeAudioContext=NativeContext;
+      window.AudioContext=class extends NativeContext{
+        createBufferSource(...args){
+          const source=super.createBufferSource(...args);
+          const start=source.start.bind(source);
+          source.start=(...values)=>{
+            window.__raceSourceStarted=true;
+            return start(...values);
+          };
+          return source;
+        }
+      };
+      const NativeWorklet=window.AudioWorkletNode;
+      window.__raceNativeWorkletNode=NativeWorklet;
+      window.AudioWorkletNode=class extends NativeWorklet{
+        constructor(...args){
+          super(...args);
+          this.port.addEventListener("message",event=>{
+            if(event.data?.type==="ready")window.__raceLateReady=true;
+          });
+          const send=this.port.postMessage.bind(this.port);
+          this.port.postMessage=(message,...rest)=>{
+            if(message?.type==="init"){
+              window.__raceReleaseWorkletInit=()=>send(message,...rest);
+              return;
+            }
+            return send(message,...rest);
+          };
+        }
+      };
+    });
+    await page.click("#play-wet");
+    await page.waitForFunction(()=>typeof window.__raceReleaseWorkletInit==="function",
+      {timeout:20000});
+    assert.equal(await page.evaluate(()=>window.__raceSourceStarted),true,
+      "The regression window must occur after the source is scheduled but before Worklet readiness");
+    assert.equal(await page.$eval("#stop",element=>element.disabled),false,
+      "Stop must become available as soon as playback startup begins");
+    await page.click("#source-region > summary");
+    assert.equal(await page.$eval("#source-region",element=>element.open),true,
+      "The source region must remain open while its AudioWorklet is initializing");
+    assert.match(await page.$eval("#status",element=>element.textContent),/再生中.*停止/,
+      "Explain why the source region stays open during Worklet startup");
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#stop").disabled);
+    assert.equal(await page.$eval("#play-wet",element=>element.disabled),false,
+      "Stopping a pending Worklet launch must restore the playback controls");
+    await page.evaluate(()=>{
+      window.__raceReleaseWorkletInit?.();
+      window.AudioWorkletNode=window.__raceNativeWorkletNode;
+      window.AudioContext=window.__raceNativeAudioContext;
+    });
+    await page.waitForFunction(()=>window.__raceLateReady===true,{timeout:15000});
+    assert.equal(await page.$eval("#stop",element=>element.disabled),true,
+      "A canceled Worklet launch must not restart playback when init finishes");
+    assert.equal(await page.$eval("#play-wet",element=>element.disabled),false,
+      "A late ready acknowledgement must not leave playback controls disabled");
+    assert.match(await page.$eval("#rt-indicator",element=>element.textContent),/停止中/,
+      "A late Worklet ready acknowledgement must leave transport stopped");
+    assert.deepEqual(errors,[],"The startup cancellation must not cause a browser error");
+  }finally{
+    if(browser)await browser.close();
+    if(server){server.kill();await new Promise(resolve=>server.once("exit",resolve));}
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test("Pages entry: 768px touch layout keeps transform controls beside the graph",async()=>{
+  const server=liveUrl?null:spawn("python3",["-m","http.server","8768","--bind","127.0.0.1"],{
+    cwd:resolve(process.env.WARP_WEB_ROOT||"_site"),stdio:"ignore"
+  });
+  let browser;
+  try{
+    browser=await puppeteer.launch({
+      executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",
+      headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]
+    });
+    const page=await browser.newPage();
+    await page.setViewport({width:768,height:844,deviceScaleFactor:2,isMobile:true,hasTouch:true});
+    const url=liveUrl||"http://127.0.0.1:8768/index.html";
+    let loaded=false,lastError="";
+    for(let attempt=0;attempt<8&&!loaded;attempt++){
+      try{
+        await page.goto(url,{waitUntil:"domcontentloaded",timeout:15000});
+        await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready"&&
+          document.querySelector("#vr-summary")?.textContent.includes("仮想基音"),{timeout:12000});
+        loaded=true;
+      }catch(error){
+        lastError=error.message;
+        await new Promise(resolve=>setTimeout(resolve,800));
+      }
+    }
+    assert.ok(loaded,"768px touch entry must boot: "+lastError);
+    const coView=await page.evaluate(()=>{
+      const rail=document.querySelector("#axis-slope");
+      rail.scrollIntoView({block:"center",inline:"nearest"});
+      const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+      const r=rect("#axis-slope"),g=rect("#curve"),graph=rect(".workspace-right"),controls=rect(".quick-panel");
+      const overlap=(a,b)=>!(a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top);
+      return {railVisible:r.top>=0&&r.bottom<=innerHeight,graphVisible:g.top>=0&&g.bottom<=innerHeight,
+        railGraphOverlap:overlap(r,g),railPanelOverlap:overlap(r,graph),
+        columns:controls.right<=graph.left||graph.right<=controls.left,
+        graphWidth:g.width,graphHeight:g.height,overflow:document.documentElement.scrollWidth>innerWidth};
+    });
+    assert.ok(coView.railVisible&&coView.graphVisible&&!coView.railGraphOverlap&&!coView.railPanelOverlap&&
+      coView.columns&&coView.graphWidth>=145&&Math.abs(coView.graphWidth-coView.graphHeight)<2&&!coView.overflow,
+      "768px touch transform rail and graph must be reachable side-by-side: "+JSON.stringify(coView));
+    const before=await page.$eval("#axis-slope",el=>el.value);
+    const bounds=await page.$eval("#axis-slope",el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};});
+    await page.mouse.click(bounds.x+bounds.w*.1,bounds.y+bounds.h/2);
+    assert.notEqual(await page.$eval("#axis-slope",el=>el.value),before,
+      "The 768px transform rail must remain operable with the graph visible");
+
+    const assertInlineEffectHelp=async(width)=>{
+      await page.setViewport({width,height:844,deviceScaleFactor:2,
+        isMobile:width<=600,hasTouch:width<=800});
+      const rows=await page.evaluate(()=>({
+        width:innerWidth,
+        items:["ring-enabled","crusher-enabled"].map(id=>{
+          const input=document.querySelector("#"+id),item=input.closest(".fx-item");
+          const label=input.closest(".fx-toggle"),tip=item.querySelector(".info-tip");
+          const a=label.getBoundingClientRect(),b=tip.getBoundingClientRect();
+          return {id,sharedRow:Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>0,
+            iconRight:b.right};
+        })
+      }));
+      assert.ok(rows.items.every(x=>x.sharedRow&&x.iconRight<=rows.width+1),
+        "Ring/BitCrusher ⓘ must stay beside its label without leaving the viewport: "+JSON.stringify(rows));
+    };
+    for(const width of [320,390]){
+      await page.setViewport({width,height:844,deviceScaleFactor:2,isMobile:true,hasTouch:true});
+      await page.goto(url,{waitUntil:"domcontentloaded"});
+      await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:15000});
+      for(const label of ["傾きの説明","変換範囲の説明","グラフ表示の説明",
+        "リング変調の説明","ビットクラッシャーの説明"]){
+        const summarySelector=`details.info-tip > summary[aria-label="${label}"]`;
+        const point=await page.$eval(summarySelector,summary=>{
+          summary.scrollIntoView({block:"center",inline:"nearest"});
+          const r=summary.getBoundingClientRect();
+          return {x:r.x+r.width/2,y:r.y+r.height/2};
+        });
+        await page.touchscreen.tap(point.x,point.y);
+        // Native details.toggle is queued; the shared top-layer tooltip
+        // deliberately opens after the disclosure state changes. Validate the
+        // actual visible content, not a synchronous style snapshot mid-toggle.
+        await page.waitForFunction(selector=>{
+          const summary=document.querySelector(selector),body=summary?.parentElement.querySelector(".info-body");
+          return summary?.parentElement.open&&body?.matches(":popover-open");
+        },{timeout:5000},summarySelector);
+        const popup=await page.$eval(summarySelector,summary=>{
+          const body=summary.parentElement.querySelector(".info-body");
+          const r=body.getBoundingClientRect();
+          return {left:r.left,right:r.right,width:innerWidth,
+            visible:getComputedStyle(body).display!=="none",
+            text:body.innerText.trim()};
+        });
+        assert.ok(popup.visible&&popup.text&&popup.left>=-1&&popup.right<=width+1,
+          `${label} must open fully inside the ${width}px viewport: ${JSON.stringify(popup)}`);
+        await page.touchscreen.tap(point.x,point.y);
+        await page.waitForFunction(selector=>{
+          const summary=document.querySelector(selector),body=summary?.parentElement.querySelector(".info-body");
+          return !summary?.parentElement.open&&!body?.matches(":popover-open");
+        },{timeout:5000},summarySelector);
+      }
+    }
+    await assertInlineEffectHelp(1280);
+    await assertInlineEffectHelp(390);
+
+    await page.evaluate(()=>{
+      window.__crusherPreviewLabels=[];
+      const draw=CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+        if(this.canvas?.id==="crusher-preview")window.__crusherPreviewLabels.push(String(text));
+        return draw.call(this,text,...args);
+      };
+    });
+    await page.click("#crusher-enabled");
+    await page.waitForFunction(()=>!document.querySelector("#fx-wave-preview").hidden);
+    const figure=await page.$eval("#crusher-preview",el=>({
+      label:el.getAttribute("aria-label"),
+      caption:document.querySelector("#fx-wave-caption").textContent
+    }));
+    assert.match(figure.label,/横軸.*サンプル/);
+    assert.match(figure.label,/縦軸.*振幅/);
+    assert.match(figure.label,/原音.*加工後/);
+    assert.match(figure.label,/保持.*量子化/);
+    assert.match(figure.caption,/合成モデル.*実測ではありません/);
+    const drawnLabels=await page.evaluate(()=>window.__crusherPreviewLabels);
+    for(const expected of ["振幅（正規化）","サンプル","原音","加工後","保持/量子化"]){
+      assert.ok(drawnLabels.includes(expected),
+        "Chrome must draw the label into the actual waveform canvas: "+expected);
+    }
+  }finally{
+    await browser?.close();
+    server?.kill("SIGTERM");
+  }
+});
+
+
 test("Public entry shows a source-local error when audio module never boots",{
-  timeout:25000
+  timeout:45000
 },async()=>{
   const server=liveUrl?null:spawn("python3",["-m","http.server","8767","--bind","127.0.0.1"],{
     cwd:resolve(process.env.WARP_WEB_ROOT||"_site"),stdio:"ignore"

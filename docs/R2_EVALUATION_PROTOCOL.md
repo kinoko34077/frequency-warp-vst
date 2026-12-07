@@ -9,7 +9,7 @@
 - R2.0 synthetic manifest lives in `research/fixtures.py`. It exposes a mixture, known per-partial input frequency trajectories, and one **model-derived** output oracle, if the components are individually defined.
 - For deterministic partial cases, the oracle integrates each known partial's mapped instantaneous frequency and carries that partial's amplitude envelope and per-channel level/phase offsets. This **does not** establish a unique ideal warp for general audio or correct psychoacoustic spatial perception.
 - Broadband noise intentionally has **no** oracle. It must be scored separately (residual behavior, harshness, spectral instability), and never assigned an arbitrary ground-truth target.
-- The current stereo fixtures model **constant interchannel phase offsets**, not physical interchannel time delays. Add separate explicit ITD, room/reverb, correlated stereo and moving-source fixtures before any spatial-quality acceptance.
+- The R2.0 stereo fixtures model **constant interchannel phase offsets**, not physical interchannel time delays. #299's test-only M3 extension now adds one linked seeded-broadband-noise fixture with the right channel delayed by four samples; it reports the strongest normalized cross-correlation lag for source and actual Rust/WASM output. This integer-lag diagnostic is not a spatial-quality gate. Room/reverb and moving-source fixtures, broader source coverage, and spatial acceptance remain open.
 - The current corpus only supplies input components within [L,H]. DC, target <=0, Nyquist/alias, and outside-band handling remain open product boundaries rather than auto-filled DSP defaults.
 
 ## Parameter matrix
@@ -30,7 +30,7 @@
 | harmonic stack | source-relative phase/coherence and collisions | spectral peak error, phase residual, unexpected sidebands |
 | gated burst | onset blur, precursor energy and tail preservation | onset displacement, pre-onset energy, envelope correlation |
 | broadband stereo noise | stability of residual path, imaging | channel correlation, energy difference, residual coloration |
-| linked stereo spatial cases (future fixture) | ILD, IPD, ITD | measured L/R ratio, phase difference, group-delay discrepancy |
+| linked stereo spatial cases (one seeded-noise ITD fixture; broader cases future) | ILD, IPD, ITD | measured L/R ratio, phase difference, relative-delay change and correlation evidence |
 
 Reference comparisons must report **with and without** timing alignment when alignment is meaningful; hiding latency by free resynchronization must not be described as preserving onset timing. Do not normalize amplitudes independently between algorithms to conceal gain errors.
 
