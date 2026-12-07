@@ -71,3 +71,43 @@ test("unsupported channel topology is explicit, not silently downmixed",async()=
  assert.throws(()=>createWasmStreamedRenderSource({},{
    info:{frames:3000,channels:3,sampleRate:48000},readFrames(){}},settings),/チャンネル構成/);
 });
+
+test("disposing during a pending source read prevents use of freed WASM state",async()=>{
+ const calls=[];
+ let nextPointer=4;
+ const e={
+  memory:{buffer:new ArrayBuffer(64*1024)},
+  warp_stream_create_ext(){return 1;},
+  warp_alloc_f32(count){const pointer=nextPointer;nextPointer+=count*4;return pointer;},
+  warp_free_f32(pointer){calls.push(["free-buffer",pointer]);},
+  warp_stream_free(){calls.push(["free-stream"]);},
+  warp_stream_process(){calls.push(["process"]);return 0;},
+  warp_stream_latency(){return 0;},
+  warp_stream_set_transform(){return 0;},
+  warp_stream_set_geometry(){return 0;},
+  warp_stream_set_a_options(){return 0;},
+  warp_stream_set_a_band(){return 0;},
+  warp_stream_set_a_quality(){return 0;},
+  warp_stream_set_zero_reflect_gain(){return 0;},
+  warp_stream_set_zero_reflect_decay(){return 0;},
+  warp_stream_set_crusher_exact(){return 0;}
+ };
+ let finishRead;
+ let notifyReadStarted;
+ const readStarted=new Promise(resolve=>{notifyReadStarted=resolve;});
+ const source={
+  info:{frames:1,channels:1,sampleRate:48000},
+  readFrames(){
+   notifyReadStarted();
+   return new Promise(resolve=>{finishRead=resolve;});
+  }
+ };
+ const renderer=createWasmStreamedRenderSource(e,source,settings);
+ const pending=renderer.readFrames(0,1);
+ await readStarted;
+ renderer.dispose();
+ finishRead([Float32Array.of(.25)]);
+ await assert.rejects(pending,/終了しています/);
+ assert.equal(calls.filter(([name])=>name==="process").length,0);
+ assert.equal(calls.filter(([name])=>name==="free-stream").length,1);
+});

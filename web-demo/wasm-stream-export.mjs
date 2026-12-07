@@ -72,6 +72,7 @@ export function createWasmStreamedRenderSource(e,source,settings,{wet=1}={}){
     if(cursor>=total+latency)throw Error("逐次DSPで出力可能なサンプルがありません");
     const len=Math.min(BLOCK,total+latency-cursor);
     const input=await readInput(cursor,len);
+    if(disposed)throw Error("逐次DSPは終了しています");
     // Take fresh views each time: WebAssembly memory can grow between calls.
     const x=new Float32Array(e.memory.buffer,src,BLOCK*channels);
     for(let c=0;c<channels;c++)x.set(input[c],c*len);
@@ -104,6 +105,7 @@ export function createWasmStreamedRenderSource(e,source,settings,{wet=1}={}){
       }
       if(wet!==1){
         const dry=await source.readFrames(start,count,{signal});
+        if(disposed)throw Error("逐次DSPは終了しています");
         for(let c=0;c<channels;c++)
           for(let i=0;i<count;i++)out[c][i]=dry[c][i]*(1-wet)+out[c][i]*wet;
       }
