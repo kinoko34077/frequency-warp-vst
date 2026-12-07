@@ -29,16 +29,21 @@ async function samples(bytes){
   return signal;
 }
 function measure(signal,reference){
-  let energy=0,diff=0,peak=0;
+  let energy=0,diff=0,peak=0,pcm16FullScaleEndpointSamples=0;
+  const pcm16FullScaleEndpoint=32767/32768;
   for(let i=0;i<signal.length;i++){
     const value=signal[i];
     assert.ok(Number.isFinite(value));
     energy+=value*value;
     peak=Math.max(peak,Math.abs(value));
+    // samples() guarantees these arrays were decoded from 16-bit PCM WAV.
+    // Endpoint incidence is diagnostic only; it does not identify the cause.
+    if(Math.abs(value)>=pcm16FullScaleEndpoint)pcm16FullScaleEndpointSamples++;
     if(reference)diff+=(value-reference[i])**2;
   }
   return {rms:Math.sqrt(energy/signal.length),peak,
-    differenceRms:Math.sqrt(diff/signal.length)};
+    differenceRms:Math.sqrt(diff/signal.length),pcm16FullScaleEndpointSamples,
+    pcm16FullScaleEndpointFraction:pcm16FullScaleEndpointSamples/signal.length};
 }
 async function downloadedBytes(path){
   for(let n=0;n<150;n++){
