@@ -191,9 +191,23 @@ test("low Hz / note+cents / true rail% / optional snap / invalid and reset",asyn
     assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),8);
     await page.focus("#shared-menu-probe");
     await page.keyboard.down("Shift");await page.keyboard.press("F10");await page.keyboard.up("Shift");
-    await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false,
+      "focus moving between menu items keeps the menu open");
+    await page.keyboard.press("Enter");
     assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),2);
     assert.equal(await page.evaluate(()=>document.activeElement.id),"shared-menu-probe");
+    for(const key of ["Tab","Shift+Tab"]){
+      await page.focus("#shared-menu-probe");
+      await page.keyboard.down("Shift");await page.keyboard.press("F10");await page.keyboard.up("Shift");
+      assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false,
+        "keyboard invocation opens the shared menu before "+key);
+      await page.keyboard.press(key);
+      assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true,
+        key+" moving focus outside closes the shared menu");
+      assert.equal(await page.evaluate(()=>!document.activeElement.closest("#fw-unit-snap-menu")),true,
+        key+" keeps focus outside the dismissed menu");
+    }
     // A moving gesture cancels; a held one opens and suppresses the subsequent tap.
     await page.$eval("#shared-menu-probe",el=>{
       el.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,pointerId:850,pointerType:"touch",button:0,clientX:20,clientY:20}));
@@ -275,7 +289,7 @@ test("low Hz / note+cents / true rail% / optional snap / invalid and reset",asyn
     assert.equal(await page.evaluate(()=>document.querySelectorAll("#fw-unit-snap-menu button").length),1);
     assert.equal(await page.$eval("#fw-unit-snap-menu button",el=>el.getAttribute("role")),"menuitemcheckbox");
     await page.keyboard.press("Escape");
-    console.log("U05_SHARED_CONTEXT_MENU radio/right-click/keyboard/hold/cancel/dispose/snap singleton PASS");
+    console.log("U05_SHARED_CONTEXT_MENU radio/right-click/keyboard/focus-exit/hold/cancel/dispose/snap singleton PASS");
     // Holding either Ctrl or Alt bypasses snapping for that gesture only.
     for(const modifier of ["Alt","Control"]){
       await page.keyboard.down(modifier);

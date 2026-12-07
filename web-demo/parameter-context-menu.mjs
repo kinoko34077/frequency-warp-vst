@@ -14,6 +14,9 @@ function getMenu(doc){
   element.id="fw-unit-snap-menu";element.hidden=true;element.setAttribute("role","menu");
   doc.body.append(element);
   const menu={element,owner:null,trigger:null};menus.set(doc,menu);
+  element.addEventListener("focusout",event=>{
+    if(!element.hidden&&!element.contains(event.relatedTarget))closeMenu(menu);
+  });
   doc.addEventListener("pointerdown",event=>{
     if(!element.hidden&&!element.contains(event.target))closeMenu(menu);
   },true);
