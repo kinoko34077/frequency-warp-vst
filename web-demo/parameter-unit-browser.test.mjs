@@ -187,6 +187,8 @@ test("low Hz / note+cents / true rail% / optional snap / invalid and reset",asyn
     assert.equal(await page.evaluate(()=>document.querySelectorAll("#fw-unit-snap-menu").length),1);
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll("#fw-unit-snap-menu button")].map(e=>[e.textContent,e.getAttribute("aria-checked")])),
       [["±1倍","false"],["±2倍","true"],["±4倍","false"],["±8倍","false"]]);
+    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll("#fw-unit-snap-menu button")].map(e=>e.tabIndex)),
+      [0,0,0,0],"pointer-open menus retain tab stops for keyboard handoff");
     await page.click("#fw-unit-snap-menu button:nth-child(4)");
     assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),8);
     await page.focus("#shared-menu-probe");
@@ -197,11 +199,14 @@ test("low Hz / note+cents / true rail% / optional snap / invalid and reset",asyn
     await page.keyboard.press("Enter");
     assert.equal(await page.evaluate(()=>window.__sharedMenuProbe.range),2);
     assert.equal(await page.evaluate(()=>document.activeElement.id),"shared-menu-probe");
-    for(const key of ["Tab","Shift+Tab"]){
+    for(const [key,boundary,expected] of [["Tab","End","±8倍"],["Shift+Tab","Home","±1倍"]]){
       await page.focus("#shared-menu-probe");
       await page.keyboard.down("Shift");await page.keyboard.press("F10");await page.keyboard.up("Shift");
       assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),false,
         "keyboard invocation opens the shared menu before "+key);
+      await page.keyboard.press(boundary);
+      assert.equal(await page.evaluate(()=>document.activeElement.textContent),expected,
+        boundary+" moves focus to the menu boundary before "+key);
       await page.keyboard.press(key);
       assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true,
         key+" moving focus outside closes the shared menu");
