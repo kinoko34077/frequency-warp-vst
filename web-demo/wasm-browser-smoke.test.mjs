@@ -985,11 +985,15 @@ test("Chrome real-time Rust AudioWorklet streams, changes controls, seeks at wav
       delete window.__auditWorkletProto;
     });
     await (await page.$("#audio-file")).uploadFile(wavPath);
-    await page.waitForFunction(()=>document.querySelector("#file-meta").textContent===
-      "twelve.wav · 12.0秒 · 16000Hz · 1ch"&&
-      document.querySelector("#duration").textContent==="0:12.0"&&
-      document.querySelector("#stop").disabled,{timeout:20000});
-    assert.equal(await page.$eval("#stop",n=>n.disabled),true);
+    await page.waitForFunction(()=>
+      document.querySelector("#file-meta").textContent===
+        "twelve.wav · 12.0秒 · 16000Hz · 1ch" &&
+      document.querySelector("#duration").textContent==="0:12.0" &&
+      !document.querySelector("#play-dry").disabled &&
+      document.querySelector("#stop").disabled,
+      {timeout:25000});
+    assert.equal(await page.$eval("#stop",n=>n.disabled),true,
+      "completed file replacement should leave playback stopped");
 
     // A16: stopped→original audio must bypass invalid wet DSP settings.
     // Count real AudioWorklet constructions so that accidentally starting
