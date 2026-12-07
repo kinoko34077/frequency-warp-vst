@@ -76,6 +76,66 @@ export function stereoImageQuality(inputL,inputR,outputL,outputR,
     sideEnergyRatio:output.sidePower/Math.max(tiny,source.sidePower),
     source,output};
 }
+/** Measure a declared broadband interaural-delay fixture.
+ * Positive lag means the right channel arrives after the left. The integer
+ * lag is the strongest absolute normalized cross-correlation in the bounded
+ * search. A weak peak, silent channel, or search-boundary peak is explicitly
+ * unavailable; this is a measurement diagnostic, not a spatial-quality gate.
+ */
+function interauralLag(left,right,start,end,maxLagSamples,minPeakCorrelation){
+  let best=null;
+  for(let lag=-maxLagSamples;lag<=maxLagSamples;lag++){
+    const first=Math.max(start,start-lag),last=Math.min(end,end-lag);
+    let cross=0,leftPower=0,rightPower=0;
+    for(let i=first;i<last;i++){
+      const l=left[i],r=right[i+lag];
+      leftPower+=l*l;rightPower+=r*r;cross+=l*r;
+    }
+    if(leftPower<=tiny||rightPower<=tiny)continue;
+    const correlation=Math.max(-1,Math.min(1,cross/Math.sqrt(leftPower*rightPower)));
+    if(best===null||Math.abs(correlation)>Math.abs(best.correlation))
+      best={lagSamples:lag,correlation};
+  }
+  if(best===null)return {available:false,delaySamples:null,
+    candidateDelaySamples:null,peakCorrelation:null,atSearchBoundary:false,
+    unavailableReason:"silent-channel"};
+  const atSearchBoundary=Math.abs(best.lagSamples)===maxLagSamples;
+  const available=!atSearchBoundary&&
+    Math.abs(best.correlation)>=minPeakCorrelation;
+  return {available,delaySamples:available?best.lagSamples:null,
+    candidateDelaySamples:best.lagSamples,peakCorrelation:best.correlation,
+    atSearchBoundary,unavailableReason:available?null:
+      atSearchBoundary?"search-boundary":"low-correlation"};
+}
+export function interauralDelayQuality(inputL,inputR,outputL,outputR,{
+  sampleRate,start=0,end=inputL?.length,maxLagSamples=16,
+  minPeakCorrelation=.1
+}={}){
+  if(!inputL||!inputR||!outputL||!outputR||
+    !Number.isInteger(inputL.length)||inputL.length!==inputR.length||
+    inputL.length!==outputL.length||inputL.length!==outputR.length)
+    throw new RangeError("matched stereo channels required");
+  if(!valid(sampleRate)||sampleRate<=0||
+    !Number.isInteger(start)||!Number.isInteger(end)||start<0||end>inputL.length||
+    end-start<2||!Number.isInteger(maxLagSamples)||maxLagSamples<1||
+    maxLagSamples>=end-start||!valid(minPeakCorrelation)||
+    minPeakCorrelation<=0||minPeakCorrelation>1)
+    throw new RangeError("invalid interaural-delay measurement window");
+  verifyPair(inputL,inputR,start,end);
+  verifyPair(outputL,outputR,start,end);
+  const source=interauralLag(inputL,inputR,start,end,maxLagSamples,minPeakCorrelation);
+  const output=interauralLag(outputL,outputR,start,end,maxLagSamples,minPeakCorrelation);
+  source.delayMs=source.available?source.delaySamples*1000/sampleRate:null;
+  output.delayMs=output.available?output.delaySamples*1000/sampleRate:null;
+  const delayChangeSamples=source.available&&output.available?
+    output.delaySamples-source.delaySamples:null;
+  return {referenceClass:"known-interaural-delay",
+    lagConvention:"positive means right channel lags left",
+    sampleRate,windowSamples:end-start,maxLagSamples,minPeakCorrelation,
+    source,output,delayChangeSamples,
+    delayChangeMs:delayChangeSamples===null?null:
+      delayChangeSamples*1000/sampleRate};
+}
 /** Known-envelope transient diagnostics. A gated source supplies only
  * expected onset/end times, NOT a unique warped waveform. Measure leakage
  * in the preceding/following windows and a 32-sample short-time RMS onset.
