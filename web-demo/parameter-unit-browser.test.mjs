@@ -207,7 +207,9 @@ test("low Hz / note+cents / true rail% / optional snap / invalid and reset",asyn
       await page.keyboard.press(boundary);
       assert.equal(await page.evaluate(()=>document.activeElement.textContent),expected,
         boundary+" moves focus to the menu boundary before "+key);
-      await page.keyboard.press(key);
+      if(key==="Shift+Tab"){
+        await page.keyboard.down("Shift");await page.keyboard.press("Tab");await page.keyboard.up("Shift");
+      }else await page.keyboard.press(key);
       assert.equal(await page.$eval("#fw-unit-snap-menu",el=>el.hidden),true,
         key+" moving focus outside closes the shared menu");
       assert.equal(await page.evaluate(()=>!document.activeElement.closest("#fw-unit-snap-menu")),true,
