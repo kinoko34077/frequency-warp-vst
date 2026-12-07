@@ -45,13 +45,66 @@ function measure(signal,reference){
     differenceRms:Math.sqrt(diff/signal.length),pcm16FullScaleEndpointSamples,
     pcm16FullScaleEndpointFraction:pcm16FullScaleEndpointSamples/signal.length};
 }
-async function downloadedBytes(path){
-  for(let n=0;n<150;n++){
-    try{return await readFile(path);}
-    catch(error){if(error.code!=="ENOENT")throw error;}
-    await delay(200);
+function waitForDownloadCompletion(session,expectedFilename){
+  let resolvePromise,rejectPromise,guid=null,settled=false;
+  const observedNames=[];
+  const promise=new Promise((resolve,reject)=>{
+    resolvePromise=resolve;
+    rejectPromise=reject;
+  });
+  const cleanup=()=>{
+    clearTimeout(timer);
+    session.off("Browser.downloadWillBegin",onBegin);
+    session.off("Browser.downloadProgress",onProgress);
+  };
+  const finish=(error,value)=>{
+    if(settled)return;
+    settled=true;
+    cleanup();
+    if(error)rejectPromise(error);
+    else resolvePromise(value);
+  };
+  const onBegin=event=>{
+    observedNames.push(event.suggestedFilename);
+    if(event.suggestedFilename===expectedFilename)guid=event.guid;
+  };
+  const onProgress=event=>{
+    if(event.guid!==guid)return;
+    if(event.state==="completed")finish(null,event);
+    else if(event.state==="canceled")
+      finish(Error("Browser WAV download canceled: "+expectedFilename));
+  };
+  const timer=setTimeout(()=>finish(Error(
+    "Browser WAV download did not complete: "+expectedFilename+
+    "; observed="+JSON.stringify(observedNames))),30000);
+  session.on("Browser.downloadWillBegin",onBegin);
+  session.on("Browser.downloadProgress",onProgress);
+  return {
+    promise,
+    cancel(){finish(Error("Browser WAV download wait canceled: "+expectedFilename));}
+  };
+}
+async function downloadedBytes(page,session,path,expectedFilename){
+  const wait=waitForDownloadCompletion(session,expectedFilename);
+  let completion;
+  try{
+    await page.click("#download");
+    completion=await wait.promise;
+  }catch(error){
+    wait.cancel();
+    await wait.promise.catch(()=>{});
+    throw error;
   }
-  throw Error("Actual browser WAV download did not complete: "+path);
+  for(let n=0;n<50;n++){
+    try{
+      const bytes=await readFile(path);
+      const expected=completion.receivedBytes;
+      if(bytes.length===expected)return bytes;
+    }catch(error){if(error.code!=="ENOENT")throw error;}
+    await delay(100);
+  }
+  throw Error("Completed Browser WAV size does not match download progress: "+
+    JSON.stringify({path,receivedBytes:completion.receivedBytes,totalBytes:completion.totalBytes}));
 }
 
 test("#309 recorded CC0 piano: upload, native Wet playback, seek, A/B ACK and actual PCM16 download",{
@@ -105,8 +158,10 @@ test("#309 recorded CC0 piano: upload, native Wet playback, seek, A/B ACK and ac
         }
       };
     });
-    const session=await page.createCDPSession();
-    await session.send("Page.setDownloadBehavior",{behavior:"allow",downloadPath:temp});
+    const downloadSession=await browser.target().createCDPSession();
+    await downloadSession.send("Browser.setDownloadBehavior",{
+      behavior:"allow",downloadPath:temp,eventsEnabled:true
+    });
     await page.goto(site,{waitUntil:"domcontentloaded"});
     await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:20000});
     await (await page.$("#audio-file")).uploadFile(sourcePath);
@@ -181,8 +236,8 @@ test("#309 recorded CC0 piano: upload, native Wet playback, seek, A/B ACK and ac
     await page.waitForFunction(()=>!document.querySelector("#download").disabled,{timeout:45000});
     assert.equal(await page.$eval("#progress",el=>Number(el.value)),100);
     const output=join(temp,filename.replace(/\.wav$/,"-frequency-warp.wav"));
-    await page.click("#download");
-    const wet=await samples(await downloadedBytes(output));
+    const outputFilename=filename.replace(/\.wav$/,"-frequency-warp.wav");
+    const wet=await samples(await downloadedBytes(page,downloadSession,output,outputFilename));
     const processed=measure(wet,original);
     assert.ok(processed.rms>1e-4,"exported recording must not be silent");
     assert.ok(processed.differenceRms>1e-4,"nonidentity transform must change PCM");
@@ -191,8 +246,7 @@ test("#309 recorded CC0 piano: upload, native Wet playback, seek, A/B ACK and ac
     await page.waitForFunction(()=>!document.querySelector("#download").disabled);
     await page.$eval("#wet",el=>{el.value="0";el.dispatchEvent(new Event("input",{bubbles:true}));});
     assert.equal(await page.$eval("#download",el=>el.disabled),false);
-    await page.click("#download");
-    const dry=measure(await samples(await downloadedBytes(output)),original);
+    const dry=measure(await samples(await downloadedBytes(page,downloadSession,output,outputFilename)),original);
     assert.ok(dry.differenceRms<=2/32768,"0% Mix must preserve original PCM within PCM16 quantization");
     console.log("RECORDED_PIANO_309 "+JSON.stringify({input,processed,dry,nativeStart,
       sampleRate:48000,frames:144000,channels:1,fixture:filename}));
