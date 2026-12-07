@@ -1,6 +1,6 @@
 # Automated acoustic quality evidence (Issue #299)
 
-**Status:** M1 test-only calibration and the limited M3 metrics in PRs #303/#304 are released; M3 multi-source/stereo/CPU evidence and full comparison remain OPEN. These measurements do not certify human preference, identity at arbitrary host sample rates, or realtime CPU deadlines.
+**Status:** M1 test-only calibration is released. Bounded M3 evidence includes the matched tonal/transient metrics in PRs #303/#304 and one linked seeded-noise ITD diagnostic in #383. Broader M3 multi-source/stereo/CPU evidence and the full R2 comparison remain OPEN. These measurements do not certify human preference, identity at arbitrary host sample rates, or realtime CPU deadlines.
 
 ## Higher purpose and measurement applicability
 
