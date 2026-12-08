@@ -2,13 +2,15 @@ name: v2 mapping foundation
 on:
   pull_request:
     paths:
-      - 'v2/mapping/**'
+      - 'v2/**'
       - '.github/workflows/v2-mapping-tests.yml'
+      - '.github/workflows/pages.yml'
   push:
     branches: [main, 'v2/**']
     paths:
-      - 'v2/mapping/**'
+      - 'v2/**'
       - '.github/workflows/v2-mapping-tests.yml'
+      - '.github/workflows/pages.yml'
 permissions:
   contents: read
 jobs:
@@ -19,3 +21,15 @@ jobs:
       - run: cargo test --manifest-path v2/mapping/Cargo.toml
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo check --manifest-path v2/mapping/Cargo.toml --target wasm32-unknown-unknown
+
+      - run: cargo build --manifest-path core/Cargo.toml --release --target wasm32-unknown-unknown
+      - run: cargo build --manifest-path v2/mapping/Cargo.toml --release --target wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --test web-demo/stage-pages.test.mjs
+          node web-demo/stage-pages.mjs core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm
+          node --input-type=module -e 'import {stageSite} from "./web-demo/stage-pages.mjs"; await stageSite({sourceDir:"v2/web",outputDir:"_site/v2",wasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
+          npm install --no-save --no-package-lock puppeteer-core@24
+          node --test v2/web/preview.test.mjs

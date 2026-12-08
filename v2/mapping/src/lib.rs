@@ -146,3 +146,20 @@ mod tests {
         assert_eq!(g.target_hz(f64::MAX), Err(MappingError::NumericRange));
     }
 }
+
+// Pure WASM boundary; NaN signifies rejected input, never an audio value.
+#[no_mangle]
+pub extern "C" fn fw_v2_goal_slope(f:f64,v:f64,m:u32,n:u32)->f64 {
+    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n})
+        .solve_affine().map(|x|x.slope()).unwrap_or(f64::NAN)
+}
+#[no_mangle]
+pub extern "C" fn fw_v2_goal_offset(f:f64,v:f64,m:u32,n:u32)->f64 {
+    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n})
+        .solve_affine().map(|x|x.offset_hz()).unwrap_or(f64::NAN)
+}
+#[no_mangle]
+pub extern "C" fn fw_v2_goal_target(f:f64,v:f64,m:u32,n:u32,input:f64)->f64 {
+    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n})
+        .solve_affine().and_then(|x|x.target_hz(input)).unwrap_or(f64::NAN)
+}

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Frequency Warp v2 — Mapping Preview</title><link rel="stylesheet" href="./style.css"></head>
+<body><header><h1>Frequency Warp <small>v2 / α1</small></h1><a href="../">Legacy v1</a></header>
+<p class="notice">数理プレビュー · 線形倍音配置のみ（音響処理未接続）</p>
+<main><section class="visual" aria-label="周波数写像">
+<h2>周波数写像 <span>Hz</span></h2>
+<svg id="graph" viewBox="0 0 360 260" role="img" aria-label="入力周波数と符号付き変換先"><g id="grid"></g><line id="identity" class="identity"/><path id="curve" class="curve"/><g id="points"></g><text x="180" y="254" text-anchor="middle">入力周波数 Hz</text><text x="12" y="120" transform="rotate(-90 12 120)" text-anchor="middle">変換先 Hz</text></svg>
+<div class="legend"><span>── 変換</span><span>┄ 原音</span><span>● 倍音</span></div>
+</section>
+<section class="goal"><h2>倍音配置 <span>目標 → 写像</span></h2>
+<div class="freq"><label for="f-note">元基音 F</label><input id="f-note" aria-label="元基音 音高" autocomplete="off"><input id="f-hz" aria-label="元基音 Hz" inputmode="decimal" autocomplete="off"><small>Hz</small></div>
+<div class="freq"><label for="v-note">仮想基音 V</label><input id="v-note" aria-label="仮想基音 音高" autocomplete="off"><input id="v-hz" aria-label="仮想基音 Hz" inputmode="decimal" autocomplete="off"><small>Hz</small></div>
+<div class="counts"><label>倍音番号間隔<input id="interval" inputmode="numeric" aria-label="倍音番号間隔"></label><label>開始倍音番号<input id="first" inputmode="numeric" aria-label="開始倍音番号"></label></div>
+<div class="actions"><button id="undo" disabled>戻す</button><button id="redo" disabled>やり直す</button><button id="reset">初期値</button></div>
+</section><section class="mapping"><h2>共通写像 <span>連動結果</span></h2><dl><dt>傾き s</dt><dd id="slope">—</dd><dt>移動量 b (Hz)</dt><dd id="offset">—</dd><dt>移動 u (基準 F)</dt><dd id="u">—</dd></dl><p id="equation"></p><p class="sub">負の変換先は境界処理前の値。反射・非線形変換は設計中。</p></section>
+<section class="harmonics"><h2>倍音対応 <span>理論値</span></h2><table><thead><tr><th>元</th><th>入力 Hz</th><th>先</th><th>出力 Hz</th><th>音高</th></tr></thead><tbody id="rows"></tbody></table></section>
+</main><footer><span id="status" role="status">数理エンジン読込中…</span><span>音響 DSP / WAV 未接続</span></footer><script type="module" src="./app.mjs"></script></body></html>

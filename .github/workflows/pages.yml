@@ -6,6 +6,7 @@ on:
     paths:
       - 'core/**'
       - 'web-demo/**'
+      - 'v2/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -40,6 +41,13 @@ jobs:
           test -s _site/entry-controls.js
           test -s _site/visual-editor-platform/ui.mjs
           test -s _site/visual-editor-platform/export.mjs
+          cargo build --manifest-path v2/mapping/Cargo.toml --release --target wasm32-unknown-unknown
+          node --input-type=module -e 'import {stageSite} from "./web-demo/stage-pages.mjs"; await stageSite({sourceDir:"v2/web",outputDir:"_site/v2",wasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
+          test -s _site/parameter-units.mjs
+          test -s _site/parameter-binding.mjs
+          test -s _site/frequency-unit-field.mjs
+          npm install --no-save --no-package-lock puppeteer-core@24
+          node --test v2/web/preview.test.mjs
       - name: Configure GitHub Pages (requires existing Pages enablement)
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact
@@ -75,6 +83,7 @@ jobs:
           WARP_ENTRY_URL: ${{ needs.deploy.outputs.page_url }}
         run: |
           node --test web-demo/entry-smoke.test.mjs
+          node --test v2/web/preview.test.mjs
           test -n "$WARP_ENTRY_URL"
           site="${WARP_ENTRY_URL%/}"
           curl --fail --silent --show-error --location --max-time 25 "$site/visual-editor-platform/ui.mjs" -o /tmp/warp-live-editor.mjs

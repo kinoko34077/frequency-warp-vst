@@ -5,4 +5,4 @@ edition = "2021"
 publish = false
 description = "Frequency Warp v2 mapping foundation; no audio or legacy ABI"
 [lib]
-crate-type = ["rlib"]
+crate-type = ["rlib", "cdylib"]
