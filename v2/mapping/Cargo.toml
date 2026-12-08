@@ -1,0 +1,8 @@
+[package]
+name = "frequency-warp-v2-mapping"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Frequency Warp v2 mapping foundation; no audio or legacy ABI"
+[lib]
+crate-type = ["rlib"]
