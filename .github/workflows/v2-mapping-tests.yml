@@ -5,7 +5,7 @@ on:
       - 'v2/mapping/**'
       - '.github/workflows/v2-mapping-tests.yml'
   push:
-    branches: ['v2/affine-foundation']
+    branches: [main, 'v2/**']
     paths:
       - 'v2/mapping/**'
       - '.github/workflows/v2-mapping-tests.yml'
