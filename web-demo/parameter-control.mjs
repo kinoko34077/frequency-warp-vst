@@ -1,7 +1,7 @@
 // Shared numeric-field extension (#79/#355), based on ATF's accepted direct
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
-import {parseView,formatView} from "./parameter-units.mjs";
+import {parseView,formatView,compactView} from "./parameter-units.mjs";
 import {snappedValue} from "./parameter-binding.mjs";
 import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
 import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
@@ -18,7 +18,7 @@ function directActivation(node,activate){
  node.addEventListener("keydown",e=>{if(node.readOnly&&(e.key==="Enter"||e.key==="F2")){clear();e.preventDefault();activate();}});
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const formatNumber=x=>Math.abs(x)>=1e7||x!==0&&Math.abs(x)<.001?x.toExponential(3):String(Number(x.toPrecision(8)));
+
 export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,step,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className="parameter";
@@ -35,8 +35,11 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  function viewValue(unit,exact=false){
   const v=binding.value;
   if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
-  if(unit==="hz"||unit==="ratio"||unit==="coordinate"||unit==="integer")return exact?String(v):formatNumber(v);
-  return String(formatView(v,unit,{id:d.id,toRail:rail.toPosition,digits:exact?10:unit==="note"?1:1}));
+  const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440};
+  if(!exact)return compactView(v,unit,options);
+  if(unit==="note")return String(formatView(v,unit,{...options,digits:10}));
+  if(unit==="percent")return String(100*rail.toPosition(v));
+  return String(v);
  }
  function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
  function activate(field,unit){
@@ -53,7 +56,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   try{
    if(!raw.trim())throw Error("値を入力してください");
    if(unit==="percent"&&span.some((n,i)=>n!==getSpan()[i]))throw Error("操作範囲が変わりました。取消して再編集してください");
-   const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition});
+   const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition,reference:d.reference?.()??440});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
    if(!propose(key,next))throw Error(errorMessage());
    discard();field.blur();
@@ -117,7 +120,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
   if(node.matches("input")&&!node.readOnly)return [];
-  return [...spans.map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{if(draft?.unit==="percent")discard();setSpan(span);refresh();onViewChange();}})),
+  return [...(spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{if(draft?.unit==="percent")discard();setSpan(span);refresh();onViewChange();}})),
    ...(d.units.includes("note")?[{label:"音高吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
    {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields[0].field);}}];

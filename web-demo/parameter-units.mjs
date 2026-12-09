@@ -29,28 +29,31 @@ export function compatibleUnits(parameter){
 }
 export function midiToHz(midi,reference=440){
   if(!finite(midi)||!finite(reference)||reference<=0)throw RangeError("invalid MIDI pitch");
-  return reference*2**((midi-69)/12);
+  const exponent=(midi-69)/12,result=reference*2**exponent;
+  return finite(result)&&result>0?result:2**(Math.log2(reference)+exponent);
 }
 export function hzToMidi(hz,reference=440){
   if(!finite(hz)||hz<=0||!finite(reference)||reference<=0)throw RangeError("invalid frequency");
-  return 69+12*Math.log2(hz/reference);
+  return 69+12*(Math.log2(hz)-Math.log2(reference));
 }
 export function noteCentsToHz(note,reference=440){
  if(!finite(reference)||reference<=0)throw RangeError("invalid tuning");
- const match=/^\s*([A-Ga-g])([#♯b♭]?)(-?\d+)(?:\s*([+-])\s*(\d+(?:\.\d+)?)\s*c?)?\s*$/.exec(String(note));
+ const match=/^\s*([A-Ga-g])([#♯b♭]?)(-?\d+)(?:\s*([+-])\s*(\d+(?:\.\d+)?)\s*[c¢]?)?\s*$/.exec(String(note));
  if(!match)throw RangeError("音名は A4, C#4+25c, Bb3-12.5c の形式");
  const base={C:0,D:2,E:4,F:5,G:7,A:9,B:11}[match[1].toUpperCase()];
  const accidental=["#","♯"].includes(match[2])?1:["b","♭"].includes(match[2])?-1:0;
  const cents=match[4]?(match[4]==="-"?-1:1)*Number(match[5]):0;
  const midi=12*(Number(match[3])+1)+base+accidental+cents/100;
- const hz=reference*Math.pow(2,(midi-69)/12);
+ const hz=midiToHz(midi,reference);
  if(!finite(hz)||hz<=0)throw RangeError("pitch outside numeric range");
  return hz;
 }
 export function hzToNoteCents(hz,digits=2,reference=440){
  if(!finite(hz)||hz<=0||!finite(reference)||reference<=0)throw RangeError("pitch requires positive Hz");
- const midi=69+12*Math.log2(hz/reference),m=Math.round(midi),oct=Math.floor(m/12)-1;
- const cents=Number(((midi-m)*100).toFixed(digits));
+ const midi=hzToMidi(hz,reference);let m=Math.round(midi);
+ let cents=Number(((midi-m)*100).toFixed(digits));
+ if(cents>=50){m++;cents-=100;}
+ const oct=Math.floor(m/12)-1;
  return NOTES[((m%12)+12)%12]+oct+(cents===0?"":(cents>0?"+":"")+cents+"c");
 }
 export const semitonesToRatio=s=>Math.pow(2,s/12);
@@ -58,9 +61,9 @@ export function ratioToSemitones(r){
  if(!finite(r)||r<=0)throw RangeError("ratio must be positive");
  return 12*Math.log2(r);
 }
-export function parseView(value,unit,{id,fromRail,sampleRate}={}){
+export function parseView(value,unit,{id,fromRail,sampleRate,reference=440}={}){
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
- if(unit==="note")return noteCentsToHz(value);
+ if(unit==="note")return noteCentsToHz(value,reference);
  const x=Number(String(value).trim().replace(/(?:Hz|%|c)$/i,""));
  if(!finite(x))throw RangeError("invalid numeric value");
  if(unit==="percent"){
@@ -75,10 +78,10 @@ export function parseView(value,unit,{id,fromRail,sampleRate}={}){
  if(unit==="semitones"||unit==="cents")return semitonesToRatio(x/(unit==="cents"?100:1));
  return x;
 }
-export function formatView(value,unit,{id,toRail,sampleRate,digits=3}={}){
+export function formatView(value,unit,{id,toRail,sampleRate,digits=3,reference=440}={}){
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
  if(!finite(value))throw RangeError("invalid canonical number");
- if(unit==="note")return hzToNoteCents(value,digits);
+ if(unit==="note")return hzToNoteCents(value,digits,reference);
  if(unit==="percent"){
   if(typeof toRail!=="function")throw RangeError("percent needs slider scale");
   return Number((100*toRail(value)).toFixed(digits));
@@ -94,4 +97,47 @@ export function formatView(value,unit,{id,toRail,sampleRate,digits=3}={}){
  if(unit==="hz"&&value>0&&value<.05&&digits<=1)
   return Number(value.toPrecision(3));
  return Number(value.toFixed(digits));
+}
+
+/** Compact ordinary display is a view policy, never a quantization operation.
+ * Consumers may opt in without changing the existing formatView contract. */
+export function compactNumber(value,{digits=2,fixed=false,limit=1e5}={}){
+ if(!finite(value))return "—";
+ if(value===0)return fixed?(0).toFixed(digits):"0";
+ const abs=Math.abs(value),rounded=Number(value.toFixed(digits));
+ if(abs>=limit||rounded===0){
+   if(abs>=.001&&abs<.01&&digits===2)return String(Number(value.toPrecision(3)));
+   return value.toExponential(2).replace("e+","e");
+ }
+ return fixed?value.toFixed(digits):String(rounded);
+}
+export function compactView(value,unit,options={}){
+ if(unit==="note")return hzToNoteCents(value,0,options.reference??440).replace(/c$/,"¢");
+ if(unit==="integer")return String(value);
+ if(unit==="percent"){
+  const p=options.toRail(value)*100;
+  if(!finite(p)||p<0||p>100)return "範囲外";
+  if(p>0&&Number(p.toFixed(1))===0)return "<0.1";
+  if(p<100&&Number(p.toFixed(1))===100)return ">99.9";
+  return p.toFixed(1);
+ }
+ return compactNumber(value,{fixed:unit==="ratio"||unit==="coordinate"});
+}
+/** Ordinary Hz grid, independent from canonical mapping and view extent. */
+export function niceHzTicks(low,high,pixels,minSpacing){
+ const span=high-low;
+ if(!finite(span)||span<=0||!(pixels>0)||!(minSpacing>0))return [];
+ const ideal=span*minSpacing/pixels,pow=10**Math.floor(Math.log10(ideal));
+ if(!(pow>0)||!finite(pow))return [];
+ const step=([1,2,5,10].find(x=>x*pow>=ideal)??10)*pow;
+ if(!finite(step)||!(step>0))return [];
+ const start=Math.ceil(low/step),end=Math.floor(high/step),out=[];
+ if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end))return out;
+ const digits=Math.max(0,-Math.floor(Math.log10(step)));
+ for(let i=start;i<=end&&out.length<=Math.ceil(pixels/minSpacing)+2;i++){
+  const value=i*step;if(!finite(value)||value<low||value>high)continue;
+  const label=digits>2||Math.abs(value)>=1e5?compactNumber(value,{digits:Math.min(12,digits),limit:1e5}):String(Number(value.toFixed(digits)));
+  out.push({value,label});
+ }
+ return out;
 }
