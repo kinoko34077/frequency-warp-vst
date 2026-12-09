@@ -16,7 +16,8 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // A new entry must boot without requesting any unversioned JS or WASM.
  const isolated=await browser.newPage();
  await isolated.setRequestInterception(true);
- const seen=new Set();let retireOnce=false,retired=false;
+ const seen=new Set();let retireOnce=false,retired=false,retried=false;
+ isolated.on("framenavigated",frame=>{if(frame===isolated.mainFrame()&&new URL(frame.url()).searchParams.has("fw-reload"))retried=true;});
  isolated.on("request",req=>{
   const url=new URL(req.url());
   if(/\.(?:mjs|js|wasm)$/.test(url.pathname)){
@@ -40,8 +41,8 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  });
  await isolated.setCacheEnabled(false);retireOnce=true;
  await isolated.goto(url,{waitUntil:"domcontentloaded"}).catch(()=>{});
- await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready"&&new URL(location.href).searchParams.has("fw-reload"),{timeout:20000});
- assert.ok(retired,"retired release must have been simulated");
+ await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready"&&!new URL(location.href).searchParams.has("fw-reload"),{timeout:20000});
+ assert.ok(retired&&retried,"retired release must have recovered through a fresh request");
  assert.equal(await isolated.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),432);
  await isolated.close();
  const val=id=>page.$eval(id,el=>Number(el.dataset.canonicalValue));

@@ -15,8 +15,11 @@
 </main><footer><output id="save-status" hidden role="status"></output><span id="status" role="status">数理エンジン読込中…</span><a href="../">旧版</a></footer><script type="module">
 async function start(){
  try{
+  if([...document.querySelectorAll("link[rel=stylesheet]")].some(link=>!link.sheet))throw Error("表示資源を読み込めません");
   const app=await import("./app.mjs"),result=await app.bootResult;
   if(result?.ok===false)throw Error(result.reason);
+  const url=new URL(location.href);
+  if(url.searchParams.has("fw-reload")){url.searchParams.delete("fw-reload");history.replaceState(history.state,"",url.href);}
  }catch(error){
   const url=new URL(location.href);
   // One automatic fresh-document request, including when a cached
