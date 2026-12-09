@@ -2,7 +2,7 @@ import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../para
 import {defineParameter,createParameterBinding,validFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag,evaluateGeometry,POINT_KIND} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
@@ -34,6 +34,7 @@ const snaps=Object.fromEntries(keys.filter(k=>configs[k][4].includes("percent"))
 const defaultView=Object.freeze({xlo:0,x:2400,lo:-600,hi:2400});
 let audition=null,engine,workbench,view={...defaultView},wheel=null,graphGesture=null;
 let tuning=440,processingEngine=1,graphLog=0,harmonicFirst=1,stripGesture=null,contextRate=null;
+let audioVisual={rate:0,applied:null,mode:"wet",phase:"idle",directDry:false},audioVisualRevision=0;
 const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
 const storage=createWorkspaceStorage({onStatus:status=>{
@@ -121,7 +122,8 @@ function sampleHarmonics(g){
  const lo=Math.max(1,Math.ceil(view.xlo/g.f)),hi=Math.min(Number.MAX_SAFE_INTEGER,Math.floor(view.x/g.f));
  if(!Number.isSafeInteger(lo)||hi<lo)return {rows:[],stride:1};
  const budget=Math.max(8,Math.min(64,Math.floor(($("graph").clientWidth||360)/11))),stride=Math.max(1,Math.ceil((hi-lo+1)/budget));
- const rows=[];for(let k=lo; k<=hi&&rows.length<budget; k+=stride){const f=k*g.f,y=g.target(f);if(Number.isFinite(y))rows.push({k,f,y});}
+ const indices=[];for(let k=lo;k<=hi&&indices.length<budget;k+=stride)indices.push(k);
+ const rows=g.sample(indices.map(k=>k*g.f)).map((p,i)=>({...p,k:indices[i]}));
  return {rows,stride};
 }
 let gridKey="",lastSamples={rows:[],stride:1};
@@ -158,10 +160,10 @@ function renderGraph(){
  }
  const reflected=$("reflection-curve"),reflectionPaths=new Map();let main="",signed="",prev=null;
  const n=Math.max(96,Math.min(512,Math.ceil(W*Math.abs(scale))));
- if(start<=end)for(let i=0;i<=n;i++){
-  const f=i===0?start:i===n?end:fromX(blend(x(start),x(end),i/n)),raw=g.raw(f);
-  const distance=engine.fw_v2_general_reflection(f,...g.geometryArgs.slice(0,9),g.reflection,g.decay,0);
-  const gain=distance>0?engine.fw_v2_general_reflection(f,...g.geometryArgs.slice(0,9),g.reflection,g.decay,1):1;
+ const frequencies=(a,b)=>b<a?[]:Array.from({length:n+1},(_,i)=>i===0?a:i===n?b:fromX(blend(x(a),x(b),i/n)));
+ const rate=audioVisual.rate,applied=audioVisual.directDry?null:audioVisual.applied,same=applied&&applied.every((v,i)=>Object.is(v,g.geometryArgs[i]));
+ const theory=g.sample(frequencies(start,end),same?rate:0);
+ for(const {f,raw,distance,gain} of theory){
   const point={x:x(f),y:y(raw),out:y(Math.abs(raw)),distance,gain};
   if(prev&&[prev.x,prev.y,point.x,point.y].every(Number.isFinite)){
    const d=(a,b,c,d)=>"M"+safe(a)+" "+safe(b)+"L"+safe(c)+" "+safe(d);
@@ -176,6 +178,39 @@ function renderGraph(){
  reflected.replaceChildren(...[...reflectionPaths].map(([opacity,d])=>svg("path",{d,class:"reflected-curve",opacity})));
  $("curve").setAttribute("d",main);$("signed-curve").setAttribute("d",signed);
  $("outside-curve").setAttribute("d",g.outside?segment(l,Math.min(r,g.low),f=>f)+segment(Math.max(l,g.high),r,f=>f):"");
+ // An ACKed mapping is a prediction of the applied DSP settings, not
+ // measured audio. Physical input/output limits come from Geometry.resolve.
+ let physical="",outsidePhysical="",last=null;
+ const physicalReflection=new Map();
+ if(applied&&rate>0){
+  const begin=Math.max(l,applied[0]),finish=Math.min(r,applied[1],rate/2);
+  const mapped=same?theory:evaluateGeometry(engine,applied,frequencies(begin,finish),rate);
+  for(const p of mapped){
+   const valid=(p.kind===POINT_KIND.mapped)&&Number.isFinite(p.output);
+   if(valid&&last?.kind===POINT_KIND.mapped&&Number.isFinite(last.output)){
+    const d="M"+safe(x(last.f))+" "+safe(y(last.output))+"L"+safe(x(p.f))+" "+safe(y(p.output));
+    if(p.distance>0||last.distance>0){
+     const bucket=Math.max(1,Math.round(clamp((p.physicalGain+last.physicalGain)/2,0,1)*32))/32;
+     physicalReflection.set(bucket,(physicalReflection.get(bucket)||"")+d);
+    }else physical+=d;
+   }
+   last=p;
+  }
+  if(applied[9]===1){
+   const right=Math.min(r,rate/2);
+   outsidePhysical=segment(l,Math.min(right,applied[0]),f=>f)+segment(Math.max(l,applied[1]),right,f=>f);
+  }
+ }
+ $("physical-curve").setAttribute("d",physical);$("physical-outside").setAttribute("d",outsidePhysical);
+ $("physical-reflection").replaceChildren(...[...physicalReflection].map(([opacity,d])=>svg("path",{d,class:"physical-reflected",opacity})));
+ $("graph").classList.toggle("has-applied-mapping",!!applied&&rate>0);
+ const status=$("physical-status");
+ status.textContent=audioVisual.directDry?"原音へ退避・変換未適用":!applied?"":audioVisual.mode==="dry"?"原音試聴中・適用設定":audioVisual.phase==="pending"||audioVisual.phase==="failed"?"直前の適用写像":"適用写像";
+ status.hidden=!status.textContent;
+ if(rate>0){const N=rate/2;
+  if(N>=view.xlo&&N<=view.x){const xx=x(N);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"nyquist-guide"}),svg("text",{x:xx+2,y:Y+18,class:"graph-guide-label"},"N"));}
+  if(N>=view.lo&&N<=view.hi){const yy=y(N);guides.append(svg("line",{x1:X,x2:X+W,y1:yy,y2:yy,class:"nyquist-guide"}),svg("text",{x:X+3,y:yy-2,class:"graph-guide-label"},"N"));}
+ }
  const inside=(a,b)=>a>=view.xlo&&a<=view.x&&b>=view.lo&&b<=view.hi;
  const {rows,stride}=lastSamples=sampleHarmonics(g),points=$("points");
  while(points.childElementCount<rows.length)points.append(svg("circle",{r:1.15,class:"point"}));
@@ -193,19 +228,23 @@ function renderGraph(){
  renderHarmonics(g);
 }
 const STRIP_INTERVALS=8;
-let stripSamples=[];
+let stripSamples=[],lastStrip=null;
 function renderHarmonics(g){
+ const stamp=[g.model,harmonicFirst,tuning,audioVisualRevision];if(lastStrip&&stamp.every((v,i)=>v===lastStrip[i]))return;lastStrip=stamp;
  const strip=$("harmonic-lines"),maxFirst=Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/g.f)-STRIP_INTERVALS)),first=clamp(harmonicFirst,1,maxFirst),last=first+STRIP_INTERVALS,rows=[];
  // A continuous independent window in harmonic-index space. Both rows
  // use the same frequency projection, not the main graph's zoom/log.
  for(let k=Math.ceil(first);k<=Math.floor(last);k++){
-  const f=k*g.f;if(!Number.isFinite(f))break;rows.push({k,f,y:g.target(f)});
+  const f=k*g.f;if(!Number.isFinite(f))break;rows.push({k,f});
  }
+ const theory=g.sample(rows.map(r=>r.f)),applied=audioVisual.directDry?null:audioVisual.applied;
+ const physical=applied?evaluateGeometry(engine,applied,rows.map(r=>r.f),audioVisual.rate):[];
+ for(let i=0;i<rows.length;i++)Object.assign(rows[i],theory[i],{physical:physical[i]});
  const ends=[first*g.f,last*g.f,g.target(first*g.f),g.target(last*g.f)];
  // Scale by F before subtracting extrema to retain stable positions
  // even when frequency values are large; do not include offscreen rows
  // in the extent or a fractional drag would jump at integer indices.
- const values=[...ends,...rows.flatMap(r=>[r.f,r.y])].map(v=>v/g.f).filter(Number.isFinite);
+ const values=[...ends,...rows.flatMap(r=>[r.f,r.y,r.physical?.kind!==POINT_KIND.dc?r.physical?.output:NaN])].map(v=>v/g.f).filter(Number.isFinite);
  const low=Math.min(...values),high=Math.max(...values),scale=Math.max(1,Math.abs(low),Math.abs(high));
  const a=low/scale,b=high/scale,span=b-a,pad=span>0?span*.025:.025;
  const lo=a-pad,hi=b+pad;
@@ -225,14 +264,27 @@ function renderHarmonics(g){
   const label=fmt(v);return Number(label)===v?label:"≈"+label;
  };
  const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:60},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:51,x2:X+W,y2:51})];
- $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値。左右ドラッグまたは矢印キーで移動");
+ $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値。点は適用写像の出力。左右ドラッグまたは矢印キーで移動");
  $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent=common?"共通単位 "+fmt(unit)+" Hz":"元：F　先："+fmt(unit)+" Hz/1";
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
- for(const {k,f,y:hz} of stripSamples){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},sourceLabel(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
+ for(const {k,f,y:hz,physical} of stripSamples){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},sourceLabel(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:physical&&![POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)?"stroke:#a3a3a3;stroke-width:1;stroke-dasharray:2 2":"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}
+  if(physical&&[POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)&&Number.isFinite(physical.output)&&physical.output!==hz){
+   const c=pos(physical.output);if(c>=X&&c<=X+W){const mark=svg("circle",{cx:c,cy:47,r:2.8,class:"applied-harmonic"});mark.append(svg("title",{},"適用写像 "+fmt(physical.output)+" Hz"));children.push(mark);}
+  }
+ }
  strip.replaceChildren(...children);
  if($("rows").closest("details").open)renderTable();
 }
-function renderTable(){const g=state();$("target-col").hidden=!g.linked;$("rows").replaceChildren(...stripSamples.map(({k,f,y})=>{const tr=document.createElement("tr");for(const v of [k,fmt(f),...(g.linked?[g.n+(k-1)*g.m]:[]),Number.isFinite(y)?fmt(y):"除去",y>0?pitch(y):"—"]){const td=document.createElement("td");td.textContent=v;tr.append(td)}return tr}));}
+function renderTable(){
+ const g=state();$("target-col").hidden=!g.linked;
+ const classification={0:"通過",1:"除去",2:"変換",3:"DC未合成",4:"出力帯域外",5:"反射抑制",6:"入力帯域外",7:"評価不可"};
+ $("rows").replaceChildren(...stripSamples.map(({k,f,y,physical})=>{
+  const tr=document.createElement("tr"),vals=[k,fmt(f),...(g.linked?[g.n+(k-1)*g.m]:[]),Number.isFinite(y)?fmt(y):"除去",y>0?pitch(y):"—"];
+  for(const v of vals){const td=document.createElement("td");td.textContent=v;tr.append(td)}
+  if(physical){const info=document.createElement("small");info.className="physical-cell";info.textContent=classification[physical.kind]+([POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)?" "+fmt(physical.output)+" Hz":"");tr.cells[vals.length-2].append(info);}
+  return tr;
+ }));
+}
 function render(){
  const g=state();for(const k of keys){bindings[k].setCanonical(g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
  $("u").textContent=compactNumber(g.u,{fixed:true});
@@ -371,7 +423,11 @@ async function boot(){
  for(const [id,index] of [["handle-first",0],["handle-second",1]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
- audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:()=>processingEngine,onContextRate:rate=>{contextRate=rate;workbench.adoptLegacyRate(rate);}});
+ audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:()=>processingEngine,onContextRate:rate=>{contextRate=rate;workbench.adoptLegacyRate(rate);},onStatus:next=>{
+  const visual={rate:next.rate??0,applied:next.applied??null,mode:next.mode??"wet",phase:next.phase,directDry:!!next.directDry};
+  if(Object.keys(visual).every(k=>visual[k]===audioVisual[k]))return;
+  audioVisual=visual;audioVisualRevision++;renderGraph();
+ }});
  window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
  $("status").textContent=restored?"設定を復元 · 音源を選択":"周波数写像・音源試聴";render();if(restored&&!("geometry" in raw.state))save();document.documentElement.dataset.v2Boot="ready";
 }

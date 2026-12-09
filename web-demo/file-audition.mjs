@@ -38,7 +38,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   }else{seek.value="0";clock.textContent="0:00 / 0:00";band.textContent=""}
   const shown=notice||(pending?"音源読込中…":p?.playIntent&&media.paused&&!p.tail?"再生準備中…":auditionFeedbackView({loaded:!!p,player:playing?p:null}).text);
   if(status.textContent!==shown){status.textContent=shown;status.title=shown;}
-  onStatus({loaded:!!p,playing,phase:p?.feedback.current.phase??"idle"});
+  onStatus({loaded:!!p,playing,phase:p?.feedback.current.phase??"idle",rate:p?ctx.sampleRate:0,applied:p?.applied?.general??null,mode,directDry:!!p?.directDry});
  };
  function tick(){frame=0;if(closed)return;view();if(active&&!active.media.paused||active?.tail)frame=requestAnimationFrame(tick)}
  function refresh(){view();if(!frame&&active&&(!active.media.paused||active.tail))frame=requestAnimationFrame(tick)}
@@ -110,7 +110,13 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    p.latency=ready.latencyFrames;p.high=ready.processingHigh;p.applied=p.requested;p.feedback.ready();
    p.node.port.onmessage=({data})=>{
     if(p!==active||p.disposed)return;
-    if(data.type==="parameters-applied"){if(data.revision===p.feedback.current.requestedRevision){p.applied=p.requested;p.high=data.processingHigh??p.high;}p.feedback.ack(data.revision);refresh()}
+    if(data.type==="parameters-applied"){const {appliedRevision,requestedRevision}=p.feedback.current;
+     if(data.revision>appliedRevision&&data.revision<=requestedRevision){
+      if(Array.isArray(data.appliedGeneral))p.applied={...p.applied,general:data.appliedGeneral,engine:data.appliedEngine};
+      else if(data.revision===requestedRevision)p.applied=p.requested;
+      p.high=data.processingHigh??p.high;
+     }
+     p.feedback.ack(data.revision);refresh()}
     else if(data.type==="error"){if(data.fatal)fallback(p,data.message);else{p.feedback.fail(data.revision,data.message);refresh()}}
    };
    p.node.addEventListener("processorerror",()=>fallback(p,"AudioWorklet処理エラー"));

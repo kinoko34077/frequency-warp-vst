@@ -12,6 +12,20 @@ const geometryKeys=Object.keys(geometryDefaults());
 const sameGeometry=(a,b)=>geometryKeys.every(k=>Object.is(a[k],b[k]));
 export const geometryArgs=(g,s)=>[g.low,g.high,g.p,g.a,g.mode,g.anchor,s,g.q,g.u,g.outside,g.reflection,g.decay];
 function geometryRaw(engine,g,s,f){return engine.fw_v2_general_raw(f,...geometryArgs(g,s).slice(0,9))}
+/** Shared native batch result; the temporary WASM buffer never escapes. */
+export const POINT_KIND=Object.freeze({pass:0,kill:1,mapped:2,dc:3,nyquist:4,suppressed:5,absent:6,invalid:7});
+export function evaluateGeometry(engine,args,frequencies,rate=0){
+ const n=frequencies.length;if(!n)return [];
+ const stride=7,ptr=engine.fw_v2_batch_buffer(n);
+ if(!ptr)throw RangeError("写像の評価領域を確保できません");
+ let data=new Float64Array(engine.memory.buffer,ptr,n*stride);
+ for(let i=0;i<n;i++)data[i*stride]=frequencies[i];
+ if(engine.fw_v2_batch_evaluate(n,...args,rate)!==0)throw RangeError("写像を評価できません");
+ data=new Float64Array(engine.memory.buffer,ptr,n*stride);
+ return frequencies.map((f,i)=>{const k=i*stride,raw=data[k+1],kind=data[k+5];
+  return {f,raw,distance:data[k+2],gain:data[k+3],output:data[k+4],kind,physicalGain:data[k+6],y:Number.isFinite(raw)?raw:kind===POINT_KIND.pass?f:NaN};
+ });
+}
 const linear=g=>g.a===0&&(g.q===1||g.u===0);
 const bEditable=g=>g.a===0&&g.q===1;
 const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=16*Number.EPSILON*Math.max(Number.MIN_VALUE,Math.abs(a),Math.abs(b));
@@ -57,7 +71,7 @@ export function resolve(engine,model){
  let goalState=range.count===0?"empty":"unverified";
  if(range.count===1)goalState=close(raw(range.first*f),goalTarget(goal,range.first))?"exact":"mismatch";
  else if(range.count>1&&isLinear)goalState=close(s,expected.s)&&close(b,expected.b)?"exact":"mismatch";
- return {model,f,v,m,n,s,b,Q,...g,geometry:g,geometryArgs:geometryArgs(g,s),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
+ return {model,f,v,m,n,s,b,Q,...g,geometry:g,geometryArgs:geometryArgs(g,s),sample:(frequencies,rate=0)=>evaluateGeometry(engine,geometryArgs(g,s),frequencies,rate),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
 }
 /** Keep endpoints ordered without coupling either to the reference.
  * On a crossing the edited endpoint wins, with only the minimum

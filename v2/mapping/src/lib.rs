@@ -185,9 +185,7 @@ mod direct_tests {
 /// Mode: 0 Fold H, 1 Blend, 2 Fold L, 3 Reciprocal. Invalid => NaN.
 #[no_mangle]
 pub extern "C" fn fw_v2_general_raw(f:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
-    use frequency_warp_core::{mapping_v2::{Geometry,Spec},Progression};
-    let mode=match mode{0=>Progression::FoldHigh,1=>Progression::Blend,2=>Progression::FoldLow,3=>Progression::Reciprocal,_=>return f64::NAN};
-    Geometry::new(Spec{low,high,curvature:p,invert:a,mode,anchor,slope,shift_curvature:q,shift:u}).and_then(|g|g.raw_hz(f)).unwrap_or(f64::NAN)
+    prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).and_then(|g|g.raw_hz(f).ok()).unwrap_or(f64::NAN)
 }
 #[no_mangle]
 pub extern "C" fn fw_v2_signed_shift(y:f64,r:f64,q:f64,u:f64)->f64{
@@ -200,9 +198,7 @@ pub extern "C" fn fw_v2_shift_for_target(y:f64,target:f64,r:f64,q:f64)->f64{freq
 /// Graph uses the same reflection classification and gain as Stream geometry.
 #[no_mangle]
 pub extern "C" fn fw_v2_general_reflection(f:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64,reflection:f64,decay:f64,kind:u32)->f64{
-    use frequency_warp_core::{mapping_v2::{Geometry,Spec},Progression};
-    let mode=match mode{0=>Progression::FoldHigh,1=>Progression::Blend,2=>Progression::FoldLow,3=>Progression::Reciprocal,_=>return f64::NAN};
-    Geometry::new(Spec{low,high,curvature:p,invert:a,mode,anchor,slope,shift_curvature:q,shift:u}).and_then(|g|g.point(f))
+    prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).and_then(|g|g.point(f).ok())
       .map(|point|if kind==0{point.reflection_distance()}else{point.reflection_gain(reflection,decay,anchor)}).unwrap_or(f64::NAN)
 }
 
@@ -220,4 +216,72 @@ pub extern "C" fn fw_v2_affine_shift(anchor:f64,slope:f64,b:f64)->f64{
 #[no_mangle]
 pub extern "C" fn fw_v2_affine_offset(anchor:f64,slope:f64,u:f64)->f64{
     frequency_warp_core::mapping_v2::affine_offset_hz(anchor,slope,u).unwrap_or(f64::NAN)
+}
+
+use frequency_warp_core::{mapping_v2::{Geometry,Spec,Boundary,Outside,Kind},Progression};
+// One entry per WASM instance/thread, keyed by the exact geometry fields.
+// Undo snapshots contain only numbers, never native pointers or allocations.
+std::thread_local!{
+    static PREPARED: std::cell::Cell<Option<([u64;9],Geometry)>>=const{std::cell::Cell::new(None)};
+    static POINTS: std::cell::RefCell<Vec<f64>>=const{std::cell::RefCell::new(Vec::new())};
+}
+fn prepared_geometry(low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->Option<Geometry>{
+    let key=[low.to_bits(),high.to_bits(),p.to_bits(),a.to_bits(),u64::from(mode),anchor.to_bits(),slope.to_bits(),q.to_bits(),u.to_bits()];
+    PREPARED.with(|slot|{
+        if let Some((prior,g))=slot.get(){if prior==key{return Some(g)}}
+        let mode=match mode{0=>Progression::FoldHigh,1=>Progression::Blend,2=>Progression::FoldLow,3=>Progression::Reciprocal,_=>return None};
+        let g=Geometry::new(Spec{low,high,curvature:p,invert:a,mode,anchor,slope,shift_curvature:q,shift:u}).ok()?;
+        slot.set(Some((key,g)));Some(g)
+    })
+}
+// Row: input Hz, signed raw (NaN outside theoretical band), reflection
+// distance, theoretical gain, physical output Hz (NaN if absent/unknown),
+// classification, physical gain. No physical output is claimed at rate=0.
+const POINT_STRIDE:usize=7;
+#[no_mangle]
+pub extern "C" fn fw_v2_batch_buffer(count:u32)->*mut f64{
+    let Some(needed)=(count as usize).checked_mul(POINT_STRIDE) else{return std::ptr::null_mut()};
+    if needed==0{return std::ptr::null_mut()}
+    POINTS.with(|slot|{
+        let mut v=slot.borrow_mut();
+        if needed>v.len(){
+            let additional=needed-v.len();
+            if v.try_reserve(additional).is_err(){return std::ptr::null_mut()}
+            v.resize(needed,0.0);
+        }
+        v.as_mut_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn fw_v2_batch_evaluate(count:u32,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64,outside:u32,reflection:f64,decay:f64,rate:f64)->i32{
+    if ![0,1].contains(&outside)||!(0.0..=1.0).contains(&reflection)||!(0.0..=1.0).contains(&decay)||!rate.is_finite()||rate<0.0{return -1}
+    let Some(g)=prepared_geometry(low,high,p,a,mode,anchor,slope,q,u)else{return -1};
+    let Some(needed)=(count as usize).checked_mul(POINT_STRIDE)else{return -1};
+    let boundary=Boundary{sample_rate:rate,outside:if outside==1{Outside::Pass}else{Outside::Kill},reflection,decay};
+    POINTS.with(|slot|{
+        let mut buffer=slot.borrow_mut();
+        if needed>buffer.len(){return -1}
+        for row in buffer[..needed].chunks_exact_mut(POINT_STRIDE){
+            let f=row[0];
+            row[1..].fill(f64::NAN);row[5]=7.0;
+            if !f.is_finite()||f<0.0{continue}
+            let in_band=f>=low&&f<=high;
+            let actual=rate>0.0&&f<=rate*0.5;
+            let resolved=if actual{match g.resolve(f,boundary){Ok(v)=>Some(v),Err(_)=>continue}}else{None};
+            let raw=if let Some(v)=resolved{v.raw}else if in_band{match g.point(f){Ok(v)=>Some(v),Err(_)=>continue}}else{None};
+            let gain=if let Some(point)=raw{
+                row[1]=point.signed_hz;row[2]=point.reflection_distance();
+                point.reflection_gain(reflection,decay,anchor)
+            }else{row[2]=0.0;if outside==1{1.0}else{0.0}};
+            row[3]=gain;
+            if let Some(v)=resolved{
+                row[4]=v.output_hz.unwrap_or(f64::NAN);row[6]=v.gain;
+                row[5]=match v.kind{Kind::OutsidePass=>0.0,Kind::OutsideKill=>1.0,Kind::Mapped=>2.0,Kind::Dc=>3.0,Kind::NyquistRejected=>4.0,Kind::ReflectionSuppressed=>5.0};
+            }else if rate>0.0{row[5]=6.0;row[6]=0.0;}
+            else{
+                row[5]=if !in_band{if outside==1{0.0}else{1.0}}else if gain==0.0{5.0}else if row[1]==0.0{3.0}else{2.0};
+            }
+        }
+        0
+    })
 }
