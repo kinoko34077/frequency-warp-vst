@@ -198,7 +198,7 @@ function render(){
  $("link-label").textContent="連動";
  $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked&&g.goalExact?"連動":"直接変換";
  $("spacing-link").setAttribute("aria-pressed",String(g.keep));
- $("goal-status").textContent=g.linked?"目標との一致未確認":"目標のみ";
+ $("goal-status").textContent=g.linked?(!g.general||g.general.a===0&&g.general.q===1?"目標と不一致":"目標との一致未確認"):"目標のみ";
  $("goal-status").hidden=g.linked&&g.goalExact;
  renderGraph();renderHistory();audition?.update();
 }
@@ -262,7 +262,12 @@ function graphEnd(e,abort=false){
 function graphAbort(){if(graphGesture?.kind==="edit")cancel("graph");else if(graphGesture?.view)changeView(graphGesture.view);if(pinchFrame)cancelAnimationFrame(pinchFrame);pinchFrame=0;graphPointers.clear();graphGesture=null;}
 function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();const g=state(),dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
  if(g.general){if(e.key==="ArrowUp"||e.key==="ArrowDown")propose("u",g.u+dir*.01);}
- else if(g.linked&&g.goalExact){if(g.n===0&&!g.keep&&(e.key==="ArrowUp"||e.key==="ArrowDown"))return;const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k],tuning)+dir*.01*(k==="v"&&g.n<0?-1:1),tuning));}
+ else if(g.linked&&g.goalExact){
+  const vertical=e.key==="ArrowUp"||e.key==="ArrowDown";
+  if(vertical&&g.n===0)return;
+  const k=vertical?"v":"f";
+  propose(k,midiToHz(hzToMidi(g[k],tuning)+dir*.01*(vertical&&g.n<0?-1:1),tuning));
+ }
  else if(e.key==="ArrowUp"||e.key==="ArrowDown")propose(index===0?"b":"s",index===0?g.b+dir*.1:g.s+dir*.01);
 }
 async function boot(){
