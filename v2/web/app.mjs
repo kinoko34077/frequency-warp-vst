@@ -10,7 +10,6 @@ import {graphAxisCoordinate,graphAxisInverse} from "../graph.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],b:[-2000,2000],low:[.001,20000],high:[20,24000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],u:[-4,4],reflection:[0,1],decay:[0,1]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
-const snaps={f:true,v:true,low:true,high:true,anchor:true,b:true};
 const configs={
  f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
  v:["virtual-root-h","仮想基音 V",MIN_V_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
@@ -30,6 +29,7 @@ const configs={
 };
 
 const keys=Object.keys(configs),bindings={},controls={};
+const snaps=Object.fromEntries(keys.filter(k=>configs[k][4].includes("percent")).map(k=>[k,true]));
 let audition=null,engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
 let tuning=440,processingEngine=1,graphLog=0,harmonicFirst=1,stripGesture=null;
 const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -56,7 +56,7 @@ function propose(key,value){return workbench.dispatch({type:"edit",key,value},ke
 function setFold(key,closed){
  $(""+key+"-content").hidden=closed;$("fold-"+key).setAttribute("aria-expanded",String(!closed));
 }
-function reset(k){if(k){const d=resolve(engine,initialState());propose(k,d[k]);}else{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});fit();}}
+function reset(k){if(workbench.owner!==null)return;if(k){const d=resolve(engine,initialState());if(propose(k,d[k])){spans[k]=[...defaultsSpans[k]];if(k in snaps)snaps[k]=true;controls[k].refresh();save();}}else{for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});}}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
 function history(back){if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.history(back);}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
@@ -310,8 +310,8 @@ async function boot(){
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
  const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=state()[key],highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("save-status").textContent="桁ロール範囲外。直接編集できます。";$("save-status").hidden=false;}};
- for(const k of keys){const c=configs[k],freq=c[4].includes("note");
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>{if(freq){const m=hzToMidi(v,tuning);return midiToHz(snaps[k]?(dir>0?Math.floor(m+1e-10)+1:Math.ceil(m-1e-10)-1):m+dir*.01,tuning);}const step=c[4].includes("integer")?1:["p","a","q","reflection","decay"].includes(k)?.001:.01;return v+dir*step;},propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
+ for(const k of keys){const c=configs[k];
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
  }
  $("processing-engine").onchange=e=>{processingEngine=Number(e.target.value)===0?0:1;audition?.update();save();};
  $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}for(const c of Object.values(controls))c.discard();tuning=value;render();save();});

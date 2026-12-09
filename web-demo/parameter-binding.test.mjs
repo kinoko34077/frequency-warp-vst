@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {UNIT_REGISTRY, defineParameter, snappedValue, createParameterBinding} from "./parameter-binding.mjs";
+import {UNIT_REGISTRY, defineParameter, snappedValue, createParameterBinding, stepParameterValue} from "./parameter-binding.mjs";
 
 const logRail = Object.freeze({
   toPosition:hz=>Math.log2(hz/20)/Math.log2(20000/20),
@@ -328,3 +328,16 @@ test("Crusher samples display is a reversible view; direct integer edits set exa
   assert.equal(p.value,0,"rejected fractional sample edits do not mutate DSP");
   assert.equal(events,3);
 });
+
+ test("selected unit steps share a canonical value without pre-rounding",()=>{
+ const d=pitch(),v=440.004;
+ assert.ok(Math.abs(stepParameterValue(d,v,1,{unit:"hz"})-440.014)<1e-10);
+ const percent=stepParameterValue(d,v,1,{unit:"percent"});
+ assert.ok(Math.abs(logRail.toPosition(percent)-logRail.toPosition(v)-.001)<1e-12);
+ assert.ok(Math.abs(stepParameterValue(d,440,1,{unit:"note"})-440*2**(1/12))<1e-10);
+ assert.ok(Math.abs(stepParameterValue(d,440,1,{unit:"note",snapEnabled:false})-440*2**(1/1200))<1e-10);
+ const offset=defineParameter({id:"affine-offset",min:-1000,max:1000,defaultValue:-440,units:["signedNote","hz","percent"],rail:lineRail(-1000,1000)});
+ assert.ok(stepParameterValue(offset,-440,1,{unit:"signedNote"})>-440);
+ assert.ok(stepParameterValue(offset,-440,-1,{unit:"signedNote"})<-440);
+ assert.equal(stepParameterValue(offset,0,-1,{unit:"signedNote"}),-.001);
+ });
