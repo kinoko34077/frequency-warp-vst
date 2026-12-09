@@ -180,3 +180,24 @@ test("unified affine specialization avoids cancellation for representable tiny t
  let p=resolve(w,initialState());p=command(w,p,{type:"spacing",value:false});p=command(w,p,{type:"edit",key:"v",value:1e-20});
  assert.equal(p.b,0);assert.ok(p.goalExact);assert.ok(Math.abs(p.raw(350)/4e-20-1)<1e-12);
 });
+
+test("native prepared batch separates signed theory, reflection and physical boundaries",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const {evaluateGeometry,POINT_KIND:K}=await import("../web/workbench-model.mjs");
+ const args=[100,3000,1,0,3,350,1,1,-1,1,1,0];
+ const freqs=[0,50,100,350,512,3000,4096,5000];
+ const p=evaluateGeometry(w,args,freqs,8192),theory=evaluateGeometry(w,args,freqs);
+ assert.deepEqual(p.map(x=>x.kind),[K.pass,K.pass,K.mapped,K.dc,K.mapped,K.mapped,K.pass,K.absent]);
+ approx(p[2].raw,-250);approx(p[2].output,250);approx(p[2].distance,250);approx(p[2].physicalGain,1);
+ assert.ok(Number.isNaN(p[7].output)&&Number.isNaN(theory[4].output));assert.equal(p[7].y,5000);assert.equal(theory[7].y,5000);
+ const suppressed=evaluateGeometry(w,[...args.slice(0,10),0,0],[100],8192);assert.equal(suppressed[0].kind,K.suppressed);assert.ok(Number.isNaN(suppressed[0].output));
+ const shifted=[...args];shifted[8]=20;assert.equal(evaluateGeometry(w,shifted,[512],8192)[0].kind,K.nyquist);
+ const killed=[...args];killed[9]=0;assert.equal(evaluateGeometry(w,killed,[50],8192)[0].kind,K.kill);
+ // Switching the cached specification cannot reuse stale geometry.
+ approx(evaluateGeometry(w,args,[512])[0].raw,162);
+ approx(w.fw_v2_general_raw(512,...args.slice(0,9)),162);
+ const many=Array.from({length:1000},(_,i)=>100+i);
+ const points=evaluateGeometry(w,args,many);
+ for(let i=0;i<many.length;i++)approx(points[i].raw,w.fw_v2_general_raw(many[i],...args.slice(0,9)));
+ assert.equal(w.fw_v2_batch_evaluate(2000,...args,0),-1);
+});

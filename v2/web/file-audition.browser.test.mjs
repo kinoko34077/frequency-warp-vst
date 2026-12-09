@@ -99,6 +99,8 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.evaluate(bytes=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"wide-band.mp3",{type:"audio/mpeg"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))},encoded);
   await page.waitForFunction(()=>document.querySelector("#audio-name").textContent==="wide-band.mp3",{timeout:20000});
   assert.equal(await page.$eval("#high-hz",e=>Number(e.dataset.canonicalValue)),100000);
+  await page.waitForFunction(()=>document.querySelector("#graph").classList.contains("has-applied-mapping")&&document.querySelector("#physical-curve").getAttribute("d").length>0);
+  await page.click(".harmonics summary");await page.waitForSelector("#rows .physical-cell");assert.ok(await page.$$eval("#rows .physical-cell",e=>e.every(x=>x.textContent.length>0)));
   assert.equal(await page.$eval("#anchor-hz",e=>Number(e.dataset.canonicalValue)),200000);
   await page.click("#audio-wet");await page.click("#audio-play");await waitTone(512,1664);await page.click("#audio-play");
   assert.deepEqual(errors,[]);

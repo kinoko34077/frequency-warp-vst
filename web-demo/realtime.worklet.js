@@ -176,7 +176,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       const code=this.applySettings(p);
       if(code===0){
         this.lastGoodSettings={...p};
-        this.port.postMessage({type:"parameters-applied",revision:data.revision,...(this.v2Affine?{processingHigh:e.warp_stream_v2_high(this.stream)}:{})});
+        this.port.postMessage({type:"parameters-applied",revision:data.revision,...(this.v2Affine?{processingHigh:e.warp_stream_v2_high(this.stream),appliedGeneral:p.general,appliedEngine:p.engine}:{})});
         return;
       }
       // A later setter can fail after earlier setters changed the stream.

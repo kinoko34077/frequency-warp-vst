@@ -54,3 +54,6 @@ main{display:grid;grid-template-columns:minmax(240px,1fr) minmax(300px,1.8fr) mi
 .param-values .inline-value[data-view=percent]{width:5.5ch}
 .param-values .view-unit{flex:none}
 @media(max-width:650px){.param-values{gap:0}.param-values .inline-value{font-size:10.5px}.param-values .inline-value[data-view=note],.param-values .inline-value[data-view=signedNote]{width:8ch}.param-values .inline-value[data-view=hz]{width:7ch}.param-values .inline-value[data-view=percent]{width:5ch}}
+
+/* Requested theoretical geometry and ACKed physical projection are distinct. */
+.physical-curve,.physical-reflected,.physical-outside{fill:none;stroke:#79d7c4;stroke-width:2}.physical-outside{stroke:#b2c9d7;stroke-dasharray:4 3;stroke-width:1.1}.has-applied-mapping #curve,.has-applied-mapping #reflection-curve{opacity:.42}.has-applied-mapping #curve{stroke-dasharray:2 3;stroke-width:1.1}.nyquist-guide{stroke:#e6b16e;stroke-dasharray:2 3;stroke-width:.8}.applied-harmonic{fill:#79d7c4;stroke:#102c2a;stroke-width:.7}.physical-cell{display:block;font-size:9px;color:#a9cbd3}.graph-caption #physical-status{color:#9ddaca}
