@@ -125,7 +125,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.$eval("#tuning",e=>{e.value="432";e.dispatchEvent(new Event("change"))});
  await page.focus("#v-percent");
  await page.evaluate(()=>{const prefix="fw-v2-workspace:2:";const rec={id:"legacy-settings-test",rev:1,time:Date.now()+100000,data:{state:{f:350,m:4,n:4,virtual:null,manual:null,follow:true}}};localStorage.setItem(prefix+rec.id,JSON.stringify(rec));});
- await page.click("#recoveries summary");await page.click("#recovery-list button:first-child");
+ await page.click("#recoveries summary");await page.waitForSelector("#recovery-list button:first-child",{visible:true});await page.click("#recovery-list button:first-child");
  assert.equal(await page.$eval("#tuning",e=>e.value),"440");assert.equal(await page.$eval("#v-note",e=>e.dataset.activeUnit),"true");assert.equal(await val("#v-hz"),87.5);
  const recoveredGrid=await grid();await page.click("#general-toggle");assert.equal(await grid(),recoveredGrid);
  assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
