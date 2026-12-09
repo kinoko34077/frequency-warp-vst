@@ -3,7 +3,7 @@
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
 import {parseView,formatView} from "../../parameter-units.mjs";
 import {snappedValue} from "../../parameter-binding.mjs";
-import {attachParameterContextMenu} from "../../parameter-context-menu.mjs";
+import {attachParameterContextMenu,parameterSnapBypassed} from "../../parameter-context-menu.mjs";
 import {mountRangeStepButtons} from "./range-stepper.mjs";
 let tapCandidate=null;
 document.addEventListener("pointerdown",e=>{if(tapCandidate&&!tapCandidate.node.contains(e.target))tapCandidate=null;},true);
@@ -27,6 +27,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const main=doc.createElement("span");main.className="param-values";
  head.append(name,main);root.append(head);
  const secondary=doc.createElement("div");secondary.className="param-secondary";root.append(secondary);
+ const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;head.append(outsideHint);
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
  const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);
  root.append(slider,message);
@@ -71,7 +72,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.textContent="⌁";snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(d.units.includes("note")){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
  function refresh(){
   const pos=rail.toPosition(binding.value),outside=pos<0||pos>1;
-  slider.dataset.outside=String(outside);slider.value=String(clamp(pos,0,1));
+  slider.dataset.outside=String(outside);outsideHint.hidden=!outside;slider.value=String(clamp(pos,0,1));
   slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";
   slider.setAttribute("aria-valuetext",viewValue(views[0])+ (outside?"（レール範囲外）":""));
   snapButton.setAttribute("aria-pressed",String(getSnap()));
@@ -85,13 +86,23 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const changeRail=e=>{
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
-  else if(d.units.includes("note")&&getSnap()&&!e.altKey&&!e.ctrlKey&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
+  else if(d.units.includes("note")&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
   if(!propose(key,v))message.textContent="変換可能範囲外";else message.textContent="";
   refresh();
  };
  slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;pointer=e.pointerId;start();});
  slider.addEventListener("input",e=>{if(pointer===null&&!keys){start();changeRail(e);end();}else changeRail(e);});
- slider.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key))return;if(!keys){keys=true;start();}});
+ slider.addEventListener("keydown",e=>{
+  if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key))return;
+  e.preventDefault();
+  if(!keys){keys=true;start();}
+  const direction=["ArrowLeft","ArrowDown","PageDown"].includes(e.key)?-1:1;
+  let next=binding.value;
+  if(e.key==="Home"||e.key==="End")next=rail.fromPosition(e.key==="Home"?0:1);
+  else for(let i=0;i<(e.key.startsWith("Page")?10:1);i++)next=clamp(step(next,direction),d.min,d.max);
+  if(!propose(key,next))message.textContent="変換可能範囲外";else message.textContent="";
+  refresh();
+ });
  slider.addEventListener("keyup",()=>{if(keys){keys=false;end();}});
  slider.addEventListener("blur",()=>{if(keys){keys=false;end();}});
  const finalizePointer=(e,abort=false)=>{if(pointer!==null&&(e===null||e.pointerId===pointer)){pointer=null;abort?cancel():end();}if(stepPointer!==null&&(e===null||e.pointerId===stepPointer)){stepPointer=null;queueMicrotask(()=>abort?cancel():end());}};
