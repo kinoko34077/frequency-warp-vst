@@ -37,7 +37,7 @@ function evaluate(g){
  return {g,xs,ys,target};
 }
 function setState(g){const accepted=evaluate(g).g;keys.forEach(k=>bindings[k].setCanonical(accepted[k],{notify:false,overflow:"reject"}));linked=accepted.linked;render();}
-function save(){if(gesture)return;try{localStorage.setItem(storageKey,JSON.stringify({state:state(),view,spans,snaps}));}catch{$("status").textContent="変換は保持中・端末保存に失敗";}}
+function save(){if(gesture)return;try{const next=JSON.stringify({state:state(),view,spans,snaps});if(localStorage.getItem(storageKey)!==next)localStorage.setItem(storageKey,next);}catch{$("status").textContent="変換は保持中・端末保存に失敗";}}
 function load(){
  try{const raw=JSON.parse(localStorage.getItem(storageKey)||"null");if(!raw)return;
   if(raw.state&&typeof raw.state.linked==="boolean"){const valid=evaluate(raw.state).g;keys.forEach(k=>bindings[k].setCanonical(valid[k],{notify:false,overflow:"reject"}));linked=valid.linked;}
@@ -167,7 +167,7 @@ async function boot(){
   controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>freq?midiToHz(hzToMidi(v)+dir*.01):v+dir*(c[4].includes("integer")?1:k==="s"?.01:.1),propose,begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
  }
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
- $("goal-link").onchange=e=>apply({...state(),linked:e.target.checked});
+ $("goal-link").onchange=e=>{if(!apply({...state(),linked:e.target.checked}))render();};
  $("fit").onclick=fit;$("zoom-in").onclick=()=>zoom(.8);$("zoom-out").onclick=()=>zoom(1.25);
  $("rows").closest("details").addEventListener("toggle",()=>{if($("rows").closest("details").open)renderTable();else $("rows").replaceChildren();});
  const graph=$("graph");graph.addEventListener("pointerdown",graphStart);graph.addEventListener("pointermove",graphMove);graph.addEventListener("pointerup",e=>graphEnd(e));graph.addEventListener("pointercancel",e=>graphEnd(e,true));graph.addEventListener("lostpointercapture",e=>graphEnd(e,true));window.addEventListener("blur",graphAbort);document.addEventListener("visibilitychange",()=>{if(document.hidden)graphAbort();});
