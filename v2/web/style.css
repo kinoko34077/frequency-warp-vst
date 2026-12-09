@@ -33,7 +33,7 @@ main{display:grid;grid-template-columns:minmax(240px,1fr) minmax(300px,1.8fr) mi
 #harmonic-plot{touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}#harmonic-plot:active{cursor:grabbing}.section-fold{display:grid;place-items:center;min-width:23px;padding:0;color:#b6c3ce}.section-fold svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.section-fold[aria-expanded=false] svg{transform:rotate(-90deg)}
 
 /* Axis ends, not the outer frame. Keep buttons outside tick labels. */
-.plot-frame{position:relative;padding-left:26px;padding-bottom:26px}
+.plot-frame{position:relative;padding-left:26px;padding-right:13px;padding-bottom:26px}
 .plot-frame #graph{width:100%;display:block}
 .axis-zoom{display:contents}
 .axis-zoom button{position:absolute;transform:translate(-50%,-50%);width:25px;height:25px;min-height:25px;line-height:1;font-size:16px;padding:0;border:1px solid #39434c;border-radius:3px;z-index:1}

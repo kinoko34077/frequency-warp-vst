@@ -92,8 +92,8 @@ function positionAxisButtons(){
  const frame=$("graph").closest(".plot-frame"),rect=frame.getBoundingClientRect(),m=$("graph").getScreenCTM();
  if(!m)return;
  const pos=(id,x,y,axis)=>{const p=$("graph").createSVGPoint();p.x=x;p.y=y;const v=p.matrixTransform(m),el=$(id);
-  el.style.left="clamp(13px, "+(axis==="y"?13:v.x-rect.left)+"px, calc(100% - 13px))";
-  el.style.top=axis==="x"?"calc(100% - 13px)":"clamp(13px, "+(v.y-rect.top)+"px, calc(100% - 13px))";
+  el.style.left=axis==="y"?"13px":"clamp(13px, "+((v.x-rect.left)/Math.max(1,rect.width)*100)+"%, calc(100% - 13px))";
+  el.style.top=axis==="x"?"calc(100% - 13px)":"clamp(13px, "+((v.y-rect.top)/Math.max(1,rect.height)*100)+"%, calc(100% - 13px))";
  };
  pos("zoom-y-in",X,Y,"y");pos("zoom-y-out",X,Y+H,"y");pos("zoom-out",X,Y+H,"x");pos("zoom-in",X+W,Y+H,"x");
 }
