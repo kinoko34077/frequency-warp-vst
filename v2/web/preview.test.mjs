@@ -31,8 +31,9 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   const before=await grid();
   await click("#v-control .range-step[data-range-step=plus]");assert.ok(await val("#v-hz")>87.5);assert.equal(await grid(),before);
   await click("#undo");
-  await page.focus("#v-hz");await page.focus("#v-rail");await page.keyboard.press("ArrowRight");assert.ok(Math.abs(await val("#v-hz")-87.51)<1e-9);await click("#undo");
   await page.focus("#v-percent");await page.focus("#v-rail");await page.keyboard.press("ArrowRight");assert.ok(Math.abs(await val("#v-hz")-87.5*100**.001)<1e-9);await click("#undo");assert.equal(await val("#v-hz"),87.5);
+  await page.focus("#v-hz");await page.focus("#v-rail");await page.keyboard.press("ArrowRight");assert.ok(Math.abs(await val("#v-hz")-87.51)<1e-9);await click("#undo");
+  await page.focus("#v-percent");await page.focus("#v-rail");await page.keyboard.press("ArrowRight");assert.ok(Math.abs(await val("#v-hz")-89.48)<1e-9);await click("#undo");assert.equal(await val("#v-hz"),87.5);
   // Real completed taps: first tap never makes the input writable.
   await click("#v-hz");assert.ok(await page.$eval("#v-hz",e=>e.readOnly));
   if(touch)await page.tap("#v-hz");else await page.click("#v-hz");
@@ -53,11 +54,14 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.focus("#s-rail");await page.keyboard.press("ArrowRight");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
   await click("#undo");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
   await click("#reset");assert.equal(await val("#v-hz"),87.5);
-  await page.focus("#v-percent");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("50");await page.keyboard.press("Enter");assert.ok(Math.abs(await val("#v-hz")-200)<1e-9);
-  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.ok(Math.abs(await val("#v-hz")-200)<1e-9);assert.equal(await page.$eval("#v-percent",e=>e.dataset.activeUnit),"true");
+  await page.focus("#v-note");await page.focus("#v-percent");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("50");await page.keyboard.press("Enter");assert.ok(Math.abs(await val("#v-hz")-200)<1e-9);
+  await click("#undo");await page.focus("#v-hz");await page.focus("#v-percent");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("50");await page.keyboard.press("Enter");assert.ok(Math.abs(await val("#v-hz")-1010)<1e-9);
+  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.ok(Math.abs(await val("#v-hz")-1010)<1e-9);assert.equal(await page.$eval("#v-percent",e=>e.dataset.activeUnit),"true");assert.equal(await page.$eval("#v-percent",e=>e.value),"50.0");
   console.log("V2_VIEWPORT",width,height,"PASS");
  }
  await page.click("#reset");
+ await page.focus("#f-hz");await page.focus("#handle-first");await page.keyboard.press("ArrowRight");assert.ok(Math.abs(await val("#f-hz")-350.01)<1e-9);await page.click("#undo");
+ await page.focus("#v-hz");await page.focus("#handle-first");await page.keyboard.press("ArrowUp");assert.ok(Math.abs(await val("#v-hz")-87.51)<1e-9);await page.click("#undo");
  const axes=()=>page.$eval("#grid",e=>[Array.from(e.querySelectorAll("line")).filter(x=>x.getAttribute("x1")===x.getAttribute("x2")).map(x=>x.outerHTML),Array.from(e.querySelectorAll("line")).filter(x=>x.getAttribute("y1")===x.getAttribute("y2")).map(x=>x.outerHTML)]);
  const axis0=await axes();await page.click("#zoom-in");const axis1=await axes();assert.notDeepEqual(axis1[0],axis0[0]);assert.deepEqual(axis1[1],axis0[1]);await page.click("#zoom-y-in");const axis2=await axes();assert.deepEqual(axis2[0],axis1[0]);assert.notDeepEqual(axis2[1],axis1[1]);await page.click("#reset");assert.deepEqual(await axes(),axis2);await page.click("#fit");
  const box=await page.$eval("#handle-first",e=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}});

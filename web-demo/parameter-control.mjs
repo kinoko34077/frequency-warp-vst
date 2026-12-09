@@ -47,7 +47,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  function activate(field,unit){
   selectUnit(unit);
   if(drafts.has(field)){field.focus({preventScroll:true});return;}
-  const draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()],basis:getDraftBasis(),value:binding.value,reference:d.reference?.()??440,error:""};
+  const draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()],projection:rail.getProjection?.(),basis:getDraftBasis(),value:binding.value,reference:d.reference?.()??440,error:""};
   drafts.set(field,draft);
   if(doc.activeElement===field)field.blur();
   field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
@@ -58,7 +58,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   if(!draft)return "";
   if((draft.unit==="note"||draft.unit==="signedNote")&&draft.reference!==(d.reference?.()??440))
    return "基準 A4 が "+draft.reference+" Hz から "+(d.reference?.()??440)+" Hz に変更。取消して再編集してください";
-  if(draft.unit==="percent"&&draft.span.some((n,i)=>n!==getSpan()[i]))return "操作範囲が変わりました。取消して再編集してください";
+  if(draft.unit==="percent"&&(draft.span.some((n,i)=>n!==getSpan()[i])||draft.projection!==rail.getProjection?.()))return "操作範囲・尺度が変わりました。取消して再編集してください";
   if(!Object.is(draft.basis,getDraftBasis())||!Object.is(draft.value,binding.value))
    return "編集中に関連値が変更されました（開始時 "+draft.initial+"）。取消して再編集してください";
   return "";

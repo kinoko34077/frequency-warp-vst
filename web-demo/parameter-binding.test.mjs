@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {UNIT_REGISTRY, defineParameter, snappedValue, createParameterBinding, stepParameterValue, extendFrequencySpan, validFrequencySpan} from "./parameter-binding.mjs";
+import {UNIT_REGISTRY, defineParameter, snappedValue, createParameterBinding, stepParameterValue, extendFrequencySpan, validFrequencySpan, createUnitAwareRail} from "./parameter-binding.mjs";
 
 const logRail = Object.freeze({
   toPosition:hz=>Math.log2(hz/20)/Math.log2(20000/20),
@@ -348,4 +348,21 @@ test("positive frequency operation span expands without imposing an upper proces
  assert.equal(extendFrequencySpan(span,350,.001,Number.MAX_VALUE),span);
  assert.ok(validFrequencySpan([20,1e300],.001,Number.MAX_VALUE));
  assert.equal(validFrequencySpan([100,20],.001,Number.MAX_VALUE),false);
+});
+
+test("unit-sensitive rail preserves percent projection and canonical frequency",()=>{
+ const rail=createUnitAwareRail(()=>[20,2000],{positivePitch:true});
+ const d=defineParameter({id:"virtual-root-f",min:.001,max:Number.MAX_VALUE,defaultValue:200,units:["note","hz","percent"],rail});
+ const b=createParameterBinding(d);
+ assert.ok(Math.abs(rail.fromPosition(.5)-200)<1e-9);
+ assert.ok(Math.abs(rail.toPosition(200)-.5)<1e-9);
+ b.selectUnit("hz");assert.equal(rail.fromPosition(.5),1010);assert.equal(b.value,200);
+ b.selectUnit("percent");assert.equal(rail.getProjection(),"linear");assert.equal(rail.fromPosition(.5),1010);
+ b.selectUnit("note");b.selectUnit("percent");assert.equal(rail.getProjection(),"pitch");assert.ok(Math.abs(rail.fromPosition(.5)-200)<1e-9);
+ assert.equal(b.value,200);
+ const signed=createUnitAwareRail(()=>[-2000,2000],{signedPitch:true});
+ const d2=defineParameter({id:"affine-offset",min:-Number.MAX_VALUE,max:Number.MAX_VALUE,defaultValue:0,units:["signedNote","hz","percent"],rail:signed});
+ const b2=createParameterBinding(d2);assert.equal(signed.fromPosition(.5),0);
+ for(const n of [-440,-.001,0,.001,440])assert.ok(Math.abs(signed.fromPosition(signed.toPosition(n))-n)<1e-9);
+ b2.selectUnit("hz");b2.selectUnit("percent");assert.equal(signed.fromPosition(.75),1000);
 });

@@ -64,6 +64,17 @@ export function hzToNoteCents(hz,digits=2,reference=440){
  const decimal=digits>0?Math.abs(cents).toFixed(digits).replace(/0+$/,"").replace(/\.$/,""):String(Math.abs(cents));
  return note+octave+(cents>0?"+":"-")+decimal+"c";
 }
+// A signed displacement is not a negative pitch. Use the specified
+// continuous signed pitch projection with a small linear zero neighborhood.
+const PITCH_ZERO_HZ=.001;
+export function signedPitchCoordinate(hz){
+ const n=Math.abs(hz);
+ return Math.sign(hz)*(n<PITCH_ZERO_HZ?n/PITCH_ZERO_HZ:1+Math.log2(n)-Math.log2(PITCH_ZERO_HZ));
+}
+export function signedPitchInverse(p){
+ const n=Math.abs(p);
+ return Math.sign(p)*(n<1?n*PITCH_ZERO_HZ:2**(Math.log2(PITCH_ZERO_HZ)+n-1));
+}
 export const semitonesToRatio=s=>Math.pow(2,s/12);
 export function ratioToSemitones(r){
  if(!finite(r)||r<=0)throw RangeError("ratio must be positive");
