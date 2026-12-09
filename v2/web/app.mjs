@@ -118,8 +118,7 @@ function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"]
 async function boot(){
  const r=await fetch("./dsp_core.wasm");if(!r.ok)throw Error("WASM "+r.status);engine=(await WebAssembly.instantiate(await r.arrayBuffer(),{})).instance.exports;
  load();
- wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value)});
- const overlay=$("vr-wheel-overlay");new MutationObserver(()=>{if(overlay.hidden&&gesture)end();}).observe(overlay,{attributes:true,attributeFilter:["hidden"]});
+ wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel():end()});
  const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=bindings[key].value,highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{begin();wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel();$("status").textContent="この値は桁ロール範囲外。直接編集できます。";}};
  for(const k of keys){const c=configs[k],freq=c[4].includes("note");
   controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>freq?midiToHz(hzToMidi(v)+dir*.01):v+dir*(c[4].includes("integer")?1:k==="s"?.01:.1),propose,begin,end,cancel,reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
