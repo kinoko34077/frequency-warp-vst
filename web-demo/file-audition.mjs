@@ -19,7 +19,7 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
 export function mountFileAudition({root,getMapping,onStatus=()=>{}}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
  let ctx=null,core=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
- const settings=()=>{const g=getMapping(),a=g.general;return {qualityIndex:0,slope:g.s,offset:g.b,general:a?[a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,a.u,a.outside,a.reflection,a.decay]:null}};
+ const settings=()=>{const g=getMapping();return {qualityIndex:0,slope:g.s,offset:g.b,general:g.geometryArgs}};
  const view=()=>{
   const p=active,media=p?.media;
   const playing=!!p&&(p.playIntent||p.tail);
