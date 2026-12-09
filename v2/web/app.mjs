@@ -1,6 +1,6 @@
 import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../parameter-units.mjs";
 import {defineParameter,createParameterBinding,validFrequencySpan} from "../parameter-binding.mjs";
-import {createDigitWheelPicker} from "../digit-wheel-picker.mjs";
+import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
 import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag,geometryDefaults} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
@@ -322,7 +322,16 @@ async function boot(){
   bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,defaultValue:state()[key]}),{initialUnit:savedUnit(raw,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
- const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=state()[key],highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("save-status").textContent="桁ロール範囲外。直接編集できます。";$("save-status").hidden=false;}};
+ const openWheel=(key,trigger)=>{
+  if(wheel.isOpen())return;
+  const binding=bindings[key],unit=binding.unit,value=binding.value;
+  let model;
+  try{model=parameterWheelModel(binding.descriptor,value,unit);}
+  catch{controls[key].editUnit(unit);return;}
+  if(!begin(key))return;
+  try{wheel.open({key,label:configs[key][1],value,model,trigger,restoreOnCancel:false});}
+  catch{cancel(key);controls[key].editUnit(unit);}
+ };
  for(const k of keys){const c=configs[k];
   controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k)});
  }
