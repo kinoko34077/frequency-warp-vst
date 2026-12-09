@@ -4,3 +4,5 @@ main{display:grid;grid-template-columns:minmax(205px,1fr) minmax(270px,1.8fr) mi
 @media(max-width:600px) and (min-height:550px){.visual{position:sticky;top:0;z-index:2;background:#15191e}.visual #graph{max-height:31dvh}.visual #harmonic-plot{max-height:54px}.param-label{font-size:11px}.param-values .inline-value{width:9ch}.param-head{gap:1px}.mapping,.goal{padding:0}.goal{padding-left:4px}}
 @media(max-height:549px) and (min-width:650px){main{grid-template-columns:minmax(220px,1.4fr) minmax(0,1fr) minmax(0,1fr);grid-template-areas:"visual mapping goal" "visual harmonics harmonics"}.visual #graph{max-height:55dvh}.visual #harmonic-plot{max-height:42px}.mapping{border-right:0}.visual{position:sticky;top:0;background:#15191e}}
 @media(max-width:360px){.param-label{font-size:10px}.param-values .inline-value{width:8ch;font-size:11px}.param-secondary .inline-value[data-view="hz"]{width:8ch}.range-stepper{grid-template-columns:22px minmax(0,1fr) 22px}.section-heading>span{font-size:10px}.toolbar-actions button{min-width:28px}}
+
+.range-outside{font-size:10px;color:#e4be83;white-space:nowrap}.range-outside[hidden]{display:none}
