@@ -53,6 +53,11 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-4)<.05);
   assert.equal(await page.$eval("audio",e=>e.paused),true);
   await page.click("#audio-play");await waitTone(640,512);
+  // Rapid seeks during play must preserve the explicit play intent, not
+  // interpret the internal pause as a user pause. No second source clock.
+  await page.$eval("#audio-seek",e=>{for(const at of ["7","8"]){e.value=at;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}});
+  await page.waitForFunction(()=>{const e=document.querySelector("audio");return !e.paused&&e.currentTime>=7.95},{timeout:5000});
+  await waitTone(640,512);
   await page.evaluate(()=>{const dt=new DataTransfer();dt.items.add(new File(["broken"],"broken.wav",{type:"audio/wav"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))});
   await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("読込失敗"));
   assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");assert.equal(await page.$eval("audio",e=>e.paused),false);await waitTone(640,512);
