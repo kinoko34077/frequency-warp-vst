@@ -18,7 +18,7 @@ test("actual WASM geometry agrees with independent signed coordinate and inversi
   const name=["fold-h","blend","fold-l","reciprocal"][mode],low=100,high=1000,anchor=350,base=mapFrequency(anchor,low,high,p,a,name);
   for(const f of [100,200,350,600,1000]){
    const i=mapFrequency(f,low,high,p,a,name),expected=shift(base+slope*(i-base),anchor,q,u);
-   approx(wasm.fw_v2_general_raw(f,low,high,p,a,mode,anchor,slope,q,u),expected);
+   try{approx(wasm.fw_v2_general_raw(f,low,high,p,a,mode,anchor,slope,q,u),expected);}catch(e){throw new Error(JSON.stringify({f,p,a,mode,slope,q,u,base,i,y:base+slope*(i-base),expected}),{cause:e});}
   }
  }
  assert.ok(Number.isNaN(wasm.fw_v2_general_raw(10,100,1000,.5,0,0,350,1,1,0)));
