@@ -1,7 +1,7 @@
 // Shared numeric-field extension (#79/#355), based on ATF's accepted direct
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
-import {parseView,formatView,compactView} from "./parameter-units.mjs";
+import {parseView,formatView,compactView,compactNumber} from "./parameter-units.mjs";
 import {snappedValue} from "./parameter-binding.mjs";
 import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
 import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
@@ -37,9 +37,10 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
   const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440};
   if(!exact)return compactView(v,unit,options);
-  if(unit==="note")return String(formatView(v,unit,{...options,digits:10}));
-  if(unit==="percent")return String(100*rail.toPosition(v));
-  return String(v);
+  if(unit==="note"||unit==="signedNote")return String(formatView(v,unit,{...options,digits:3}));
+  if(unit==="integer")return String(v);
+  if(unit==="percent")return compactNumber(100*rail.toPosition(v),{digits:3});
+  return compactNumber(v,{digits:3});
  }
  function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
  function activate(field,unit){
@@ -63,9 +64,9 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   }catch(e){field.setAttribute("aria-invalid","true");message.textContent=e.message||"有効な値を指定してください";}
  }
  for(const [unit,index] of views.map((u,i)=>[u,i])){
-  const field=doc.createElement("input");field.type="text";field.id=unit==="note"?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":key+"-"+unit;field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=unit==="note"?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
+  const field=doc.createElement("input");field.type="text";field.id=(unit==="note"||unit==="signedNote")?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":key+"-"+unit;field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=(unit==="note"||unit==="signedNote")?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",signedNote:"符号付き音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
   field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
-  const target=index===0?main:secondary;target.append(field);if(unit!=="note"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";target.append(u);}
+  const target=index===0?main:secondary;target.append(field);if(unit!=="note"&&unit!=="signedNote"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";target.append(u);}
   fields.push({field,unit});
   directActivation(field,()=>activate(field,unit));
   field.addEventListener("input",()=>{if(draft?.field===field){field.removeAttribute("aria-invalid");message.textContent="";}});
@@ -73,7 +74,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   field.addEventListener("keydown",e=>{if(field.readOnly||e.isComposing)return;if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.stopPropagation();if(e.key==="Enter")commitDraft();else{discard();field.blur();}}});
   for(const type of ["pointerdown","contextmenu"])field.addEventListener(type,e=>{if(!field.readOnly)e.stopImmediatePropagation();},true);
  }
- const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18a2 2 0 0 0 2-2v-4a4 4 0 0 1 8 0v4a2 2 0 0 0 2 2h2v-6a8 8 0 0 0-16 0v6z"/><path d="M4 15h4m8 0h4"/></svg>';snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(d.units.includes("note")){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
+ const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18a2 2 0 0 0 2-2v-4a4 4 0 0 1 8 0v4a2 2 0 0 0 2 2h2v-6a8 8 0 0 0-16 0v6z"/><path d="M4 15h4m8 0h4"/></svg>';snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(d.units.some(u=>u==="note"||u==="signedNote")){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
  function refresh(){
   const pos=rail.toPosition(binding.value),outside=pos<0||pos>1;
   slider.dataset.outside=String(outside);outsideHint.hidden=!outside||views.includes("percent");slider.value=String(clamp(pos,0,1));
@@ -90,7 +91,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const changeRail=e=>{
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
-  else if(d.units.includes("note")&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
+  else if(d.units.some(u=>u==="note"||u==="signedNote")&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:d.units.includes("signedNote")?"signedNote":"note"});
   if(!propose(key,v))message.textContent=errorMessage();else message.textContent="";
   refresh();
  };
@@ -121,7 +122,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
   if(node.matches("input")&&!node.readOnly)return [];
   return [...(spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{if(draft?.unit==="percent")discard();setSpan(span);refresh();onViewChange();}})),
-   ...(d.units.includes("note")?[{label:"音高吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
+   ...(d.units.some(u=>u==="note"||u==="signedNote")?[{label:"音高吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
    {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields[0].field);}}];
  }});

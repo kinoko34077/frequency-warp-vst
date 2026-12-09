@@ -4,7 +4,7 @@ const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const finite=x=>typeof x==="number"&&Number.isFinite(x);
 export const UNIT_KINDS=Object.freeze({
  frequency:Object.freeze(["hz","note","percent"]),
- signedFrequency:Object.freeze(["hz","percent"]),
+ signedFrequency:Object.freeze(["signedNote","hz","percent"]),
  frequencySamples:Object.freeze(["hz","note","percent","samples"]),
  ratio:Object.freeze(["ratio","semitones","cents","percent"]),
  fraction:Object.freeze(["percent"]),
@@ -63,6 +63,7 @@ export function ratioToSemitones(r){
 }
 export function parseView(value,unit,{id,fromRail,sampleRate,reference=440}={}){
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
+ if(unit==="signedNote"){const s=String(value).trim().replace(/^−/,"-");if(s==="0")return 0;const negative=s.startsWith("-");return (negative?-1:1)*noteCentsToHz(s.replace(/^[+-]/,""),reference);}
  if(unit==="note")return noteCentsToHz(value,reference);
  const x=Number(String(value).trim().replace(/(?:Hz|%|c)$/i,""));
  if(!finite(x))throw RangeError("invalid numeric value");
@@ -81,6 +82,7 @@ export function parseView(value,unit,{id,fromRail,sampleRate,reference=440}={}){
 export function formatView(value,unit,{id,toRail,sampleRate,digits=3,reference=440}={}){
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
  if(!finite(value))throw RangeError("invalid canonical number");
+ if(unit==="signedNote")return value===0?"0":(value<0?"−":"")+hzToNoteCents(Math.abs(value),digits,reference);
  if(unit==="note")return hzToNoteCents(value,digits,reference);
  if(unit==="percent"){
   if(typeof toRail!=="function")throw RangeError("percent needs slider scale");
@@ -112,6 +114,7 @@ export function compactNumber(value,{digits=2,fixed=false,limit=1e5}={}){
  return fixed?value.toFixed(digits):String(rounded);
 }
 export function compactView(value,unit,options={}){
+ if(unit==="signedNote")return value===0?"0":(value<0?"−":"")+hzToNoteCents(Math.abs(value),0,options.reference??440).replace(/c$/,"¢");
  if(unit==="note")return hzToNoteCents(value,0,options.reference??440).replace(/c$/,"¢");
  if(unit==="integer")return String(value);
  if(unit==="percent"){

@@ -58,6 +58,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
         options.zeroMode,options.hopDiv
       );
       if (!stream) throw Error("Rust streaming DSP initialization failed");
+      if(this.v2Affine&&e.warp_stream_set_v2_engine(stream,options.engine??0)!==0){e.warp_stream_free(stream);throw Error("Invalid v2 processing model");}
       if(!this.v2Affine){
       if(e.warp_stream_set_transform(stream,options.axisShift,
         options.axisReference,options.ringEnabled?1:0,options.rationalEnabled?1:0)!==0){
@@ -120,7 +121,15 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
   // 128-frame rendering loop. Snapshot copies happen on parameter messages, never in the render loop.
   applySettings(p) {
     const e=this.exports,stream=this.stream;
-    if(this.v2Affine)return p.general?e.warp_stream_set_v2(stream,...p.general):e.warp_stream_set_affine_v2(stream,p.slope,p.offset);
+    if(this.v2Affine){
+      const model=p.engine??0;if(model!==0&&model!==1)return -2;
+      const code=p.general?e.warp_stream_set_v2(stream,...p.general):e.warp_stream_set_affine_v2(stream,p.slope,p.offset);
+      if(code!==0)return code;
+      const changed=model!==(this.lastGoodSettings?.engine??0);
+      const result=e.warp_stream_set_v2_engine(stream,model);
+      if(result===0&&changed){for(const buffer of this.delay)buffer.fill(0);this.position=0;}
+      return result;
+    }
     const mode=p.mode==="blend"?1:p.mode==="fold-l"?2:p.mode==="reciprocal"?3:0;
     const code=e.warp_stream_set_ext(stream,p.low,p.high,p.curvature,p.invert,
       mode,p.qualityIndex,p.outside==="pass"?1:0,p.engine,p.pitchRatio,

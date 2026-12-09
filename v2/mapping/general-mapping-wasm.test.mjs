@@ -42,9 +42,9 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
  const path=new URL("../../core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",import.meta.url);
  const {instance}=await WebAssembly.instantiate(await readFile(path),{}), w=instance.exports,rate=8192,frames=128;
  const args=(shift,reflection)=>[20,3000,1,0,3,512,1,1,shift,1,reflection,0];
- const process=(config,tones=[[512,.25]],invalid=false)=>{
+ const process=(config,tones=[[512,.25]],invalid=false,model=0)=>{
   const stream=w.warp_stream_create_v2(rate,2,0,...config);
-  assert.ok(stream);
+  assert.ok(stream);assert.equal(w.warp_stream_set_v2_engine(stream,model),0);
   const src=w.warp_alloc_f32(2*frames),dst=w.warp_alloc_f32(2*frames);
   assert.ok(src&&dst);const left=[],right=[],reference=[];
   try{
@@ -90,7 +90,8 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
  }
  assert.ok(Math.hypot(...component(process(args(-1.5,0)).left,256))<.001);
  assert.ok(process(args(8,1)).left.slice(4096).every(x=>Math.abs(x)<.001));
- const {left,reference}=process(args(0,1),[[512,.25]],true);
+ for(const [shift,f,sign] of [[.25,640,1],[-1.5,256,-1]]){const {left,right}=process(args(shift,1),[[512,.25]],false,1);const [lr,li]=component(left,f),[rr,ri]=component(right,f),l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);assert.ok(l>.2&&l<.3&&r>.2&&r<.3&&sign*relative>.95,JSON.stringify({model:1,shift,f,l,r,relative}));console.log("v2 B STFT",JSON.stringify({shift,f,l,r,relative}));}
+ const {left,reference}=process(args(0,1),[[512,.25]],true,1);
  assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
  // Non-affine, two simultaneous off-grid output partials. Expected targets
  // are computed from the independent oracle, not measured peaks or DSP output.

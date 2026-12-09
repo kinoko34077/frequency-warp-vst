@@ -125,6 +125,12 @@ impl Stream {
         stream.neutral_original_mix=if stream.strict_a_identity(){1.0}else{0.0};
         Ok(stream)
     }
+    /// Restore explicit v2 A/B choice without a second processor or new FFT size.
+    pub fn set_v2_engine(&mut self, engine:u32)->Result<(),&'static str>{
+        if self.v2_mapping.is_none()||engine>1{return Err("invalid v2 engine")}
+        if self.engine!=engine{self.engine=engine;self.reset();}
+        Ok(())
+    }
     /// Validate first, then atomically change the geometry and analysis band.
     /// A rejected update leaves the existing mapping and audio history intact.
     pub fn configure_v2(&mut self,geometry:Geometry,boundary:Boundary)->Result<(),&'static str>{
@@ -145,7 +151,7 @@ impl Stream {
             Some((geometry,_))=>geometry.is_identity(),
             None=>self.settings.invert==0.0&&self.axis_shift==0.0&&self.axis_slope==1.0,
         };
-        self.engine==0 && neutral && self.outside==1 &&
+        (self.engine==0 || self.engine==1&&self.v2_mapping.is_some()) && neutral && self.outside==1 &&
         !self.ring_enabled && !self.rational_enabled &&
         self.a_reverb_amount==0.0 && self.crusher_bits==0
     }
@@ -454,7 +460,7 @@ impl Stream {
         // requested destination rounds back to its source FFT bin. Reuse the
         // existing peak tracker for that under-resolved case; leave Engine B's
         // normal integer-bin path and neutral mappings unchanged.
-        let engine_b_would_round_low_peak_to_same_bin=self.engine==1 &&
+        let engine_b_would_round_low_peak_to_same_bin=self.engine==1 && self.v2_mapping.is_none() &&
             (1..half-1).any(|k|{
                 let f=k as f64*step;
                 if f<self.settings.low||f>self.settings.high||f>3.0*step||
@@ -512,11 +518,12 @@ impl Stream {
                     // offset around its dominant peak. The peak's mapped
                     // bin is the anchor; every nearby lobe shares a constant
                     // integer shift, including phase rotation.
-                    let target_anchor=((target/step).round() as isize).max(1);
+                    let reflected=self.v2_mapping.is_some()&&target<0.0;
+                    let target_anchor=if reflected{((target/step).round() as isize).min(-1)}else{((target/step).round() as isize).max(1)};
                     let delta=target_anchor-anchor as isize;
                     let destination=k as isize+delta;
-                    if destination<=0||destination>=half as isize{continue;}
-                    let dest=destination as usize;
+                    if destination==0||destination.unsigned_abs()>=half||reflected!=(destination<0){continue;}
+                    let dest=destination.unsigned_abs();
                     // FFT coefficients use local window time. A frequency
                     // shift by dest-k bins requires compensating its phase
                     // advance at the ABSOLUTE start of each analysis window.
@@ -525,12 +532,12 @@ impl Stream {
                     // This fixes *integer-bin temporal coherence* only:
                     // noninteger quantization, merged-bin cancellation,
                     // transient smearing and formants remain open research.
-                    let phase=TAU*(dest as f64-k as f64)
+                    let phase=TAU*(destination as f64-k as f64)
                         *(start%self.n) as f64/self.n as f64;
                     let (sin,cos)=phase.sin_cos();
                     let source=self.spectrum[c][k];
                     self.relocated[dest].r+=(source.r*cos-source.i*sin)*_gain;
-                    self.relocated[dest].i+=(source.r*sin+source.i*cos)*_gain;
+                    self.relocated[dest].i+=(source.r*sin+source.i*cos)*_gain*if reflected{-1.0}else{1.0};
                 }
                 fft(&mut self.relocated,true);
                 for i in 0..self.n {
@@ -854,6 +861,11 @@ pub unsafe extern "C" fn warp_stream_set_affine_v2(ptr:*mut Stream,slope:f64,off
     let stream=&mut *ptr;
     let Some((geometry,boundary))=affine_audition_configuration(stream.sample_rate,slope,offset)else{return -2;};
     match stream.configure_v2(geometry,boundary){Ok(())=>0,Err(_)=>-2}
+}
+#[no_mangle]
+pub unsafe extern "C" fn warp_stream_set_v2_engine(ptr:*mut Stream,engine:u32)->i32{
+    if ptr.is_null(){return -1;}
+    match (&mut *ptr).set_v2_engine(engine){Ok(())=>0,Err(_)=>-2}
 }
 #[no_mangle]
 pub unsafe extern "C" fn warp_stream_v2_high(ptr:*const Stream)->f64{
