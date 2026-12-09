@@ -14,7 +14,7 @@ export const geometryArgs=(g,s)=>[g.low,g.high,g.p,g.a,g.mode,g.anchor,s,g.q,g.u
 function geometryRaw(engine,g,s,f){return engine.fw_v2_general_raw(f,...geometryArgs(g,s).slice(0,9))}
 const linear=g=>g.a===0&&(g.q===1||g.u===0);
 const bEditable=g=>g.a===0&&g.q===1;
-const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=16*Number.EPSILON*Math.max(1,Math.abs(a),Math.abs(b));
+const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=16*Number.EPSILON*Math.max(Number.MIN_VALUE,Math.abs(a),Math.abs(b));
 function validateGeometry(engine,g,s){
  if(!Number.isFinite(s)||!geometryKeys.every(k=>Number.isFinite(g[k]))||g.low<MIN_F_HZ||g.high<=g.low||g.anchor<=0||
  ![g.p,g.a,g.q,g.reflection,g.decay].every(x=>x>=0&&x<=1)||![0,1,2,3].includes(g.mode)||![0,1].includes(g.outside))
@@ -115,7 +115,7 @@ export function command(engine,current,action){
    // Once a shape/band is explicitly edited, it uses the displayed
    // provisional bound as its definite bound rather than changing later.
    if(["low","high","a","p","mode","anchor","q"].includes(key))next.geometry={...next.geometry,high:edited.high};
-   direct=true;
+   direct=!["reflection","decay","outside","low","high"].includes(key);
   }else if(key==="s"){next={...model,s:value};direct=true;}
   else if(key==="b"){
    if(!p.bEditable)throw RangeError("この形状は基準点の変換先で編集してください");
@@ -145,7 +145,7 @@ export function command(engine,current,action){
    const v=p.keep?c.v:c.s*c.f/c.m,n=c.m+c.b/v,integer=Math.round(n);
    if(v>0&&Number.isFinite(v)){
     next={...next,virtual:p.keep?null:v};
-    if(first(integer)&&close(n,integer))next.n=integer;
+    if(first(integer)&&Math.abs(n-integer)<=16*Number.EPSILON*Math.max(1,Math.abs(n)))next.n=integer;
    }
   }
  }

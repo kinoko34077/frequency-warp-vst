@@ -113,7 +113,7 @@ function projectionTicks(lo,hi,pixels,spacing,project){
  }
  return selected;
 }
-function fit(){const g=state(),x=g.linear?8*g.f:Math.max(g.high,8*g.f),ys=g.linear?[g.b,g.target(g.f),g.target(x)]:Array.from({length:129},(_,i)=>g.raw(g.low+(g.high-g.low)*i/128)).filter(Number.isFinite),lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
+function fit(){const g=state(),x=g.linear?8*g.f:Math.max(g.high,8*g.f),ys=(g.linear?[g.b,g.target(g.f),g.target(x)]:Array.from({length:129},(_,i)=>g.raw(g.low+(g.high-g.low)*i/128))).filter(Number.isFinite),lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
 function zoom(scale,axis){const [xlo,x]=axisExtent(view,"x",scale),[lo,hi]=axisExtent(view,"y",scale);const next=axis==="x"?{...view,xlo,x}:axis==="y"?{...view,lo,hi}:{xlo,x,lo,hi};if(validView(next)){view=next;renderGraph();save();}}
 /** Density-dependent sample indices; no fixed harmonic count. Include every
  * visible harmonic when legible, otherwise label the integer stride. */
@@ -181,8 +181,8 @@ function renderGraph(){
  while(points.childElementCount<rows.length)points.append(svg("circle",{r:1.15,class:"point"}));
  while(points.childElementCount>rows.length)points.lastElementChild.remove();
  rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
- for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=!g.linear?g.anchor:k*g.f,hz=!g.linear?g.Q:g.target(f),visible=inside(f,hz)&&(k===1||!g.linked&&g.linear);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(!g.linear?"基準点の変換先・縦移動":g.linked?(g.keep?"間隔維持・基音の制約線":"基音と仮想基音"):k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
- const track=$("goal-track"),constrained=g.linked&&g.goalExact&&g.keep&&g.linear;
+ for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=!g.bEditable?g.anchor:k*g.f,hz=!g.bEditable?g.Q:g.target(f),visible=inside(f,hz)&&(k===1||!g.linked&&g.bEditable);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(!g.bEditable?"基準点の変換先・縦移動":g.linked?(g.keep?"間隔維持・基音の制約線":"基音と仮想基音"):k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
+ const track=$("goal-track"),constrained=g.linked&&g.goalExact&&g.keep&&g.bEditable;
  track.setAttribute("visibility",constrained?"visible":"hidden");
  if(constrained){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
@@ -288,8 +288,8 @@ function graphMove(e){
  if(q.kind==="pinch"){if(!pinchFrame)pinchFrame=requestAnimationFrame(()=>{pinchFrame=0;pinchFrom(q);});return;}
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
- const g=q.initial,f=!g.linear?g.anchor:(q.index+1)*g.f,y=!g.linear?g.Q:g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
- if(!g.linear){const action=generalTargetAction(g,g.Q+dy);if(action)workbench.dispatch(action,"graph",g);}
+ const g=q.initial,f=!g.bEditable?g.anchor:(q.index+1)*g.f,y=!g.bEditable?g.Q:g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
+ if(!g.bEditable){const action=generalTargetAction(g,g.Q+dy);if(action)workbench.dispatch(action,"graph",g);}
  else if(g.linked&&g.goalExact){
   const mx=p.x-q.start.x,my=q.start.y-p.y;
   const sx=mx&&dx?mx/dx:graphLog===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);
@@ -312,7 +312,7 @@ function graphKeys(e,index){
  if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
  e.preventDefault();const g=state(),vertical=e.key==="ArrowUp"||e.key==="ArrowDown",dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
  const step=(k,direction)=>{const b=bindings[k],next=stepParameterValue(b.descriptor,b.value,direction,{unit:b.unit,snapEnabled:!!snaps[k]});if(next!==b.value)propose(k,next);};
- if(!g.linear){
+ if(!g.bEditable){
   if(vertical){const y=g.Q,scale=Math.abs($("graph").getScreenCTM()?.d??1),target=fromY(py(y)-dir/Math.max(scale,Number.EPSILON)),action=generalTargetAction(g,target);if(action)workbench.dispatch(action);}
  }else if(g.linked&&g.goalExact){
   if(vertical&&g.n===0)return;
