@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {UNIT_REGISTRY, defineParameter, snappedValue, createParameterBinding, stepParameterValue} from "./parameter-binding.mjs";
+import {UNIT_REGISTRY, defineParameter, snappedValue, createParameterBinding, stepParameterValue, extendFrequencySpan, validFrequencySpan} from "./parameter-binding.mjs";
 
 const logRail = Object.freeze({
   toPosition:hz=>Math.log2(hz/20)/Math.log2(20000/20),
@@ -341,3 +341,11 @@ test("Crusher samples display is a reversible view; direct integer edits set exa
  assert.ok(stepParameterValue(offset,-440,-1,{unit:"signedNote"})<-440);
  assert.equal(stepParameterValue(offset,0,-1,{unit:"signedNote"}),-.001);
  });
+
+test("positive frequency operation span expands without imposing an upper processing limit",()=>{
+ const span=[20,20000];assert.deepEqual(extendFrequencySpan(span,100000,.001,Number.MAX_VALUE),[20,1000000]);
+ assert.deepEqual(extendFrequencySpan(span,.001,.001,Number.MAX_VALUE),[.001,20000]);
+ assert.equal(extendFrequencySpan(span,350,.001,Number.MAX_VALUE),span);
+ assert.ok(validFrequencySpan([20,1e300],.001,Number.MAX_VALUE));
+ assert.equal(validFrequencySpan([100,20],.001,Number.MAX_VALUE),false);
+});

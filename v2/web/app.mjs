@@ -1,5 +1,5 @@
 import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../parameter-units.mjs";
-import {defineParameter,createParameterBinding} from "../parameter-binding.mjs";
+import {defineParameter,createParameterBinding,validFrequencySpan} from "../parameter-binding.mjs";
 import {createDigitWheelPicker} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
 import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag,geometryDefaults} from "./workbench-model.mjs";
@@ -8,7 +8,7 @@ import {mountFileAudition} from "../file-audition.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
 import {graphAxisCoordinate,graphAxisInverse} from "../graph.mjs";
 const $=id=>document.getElementById(id);
-const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],b:[-2000,2000],low:[.001,20000],high:[20,24000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],u:[-4,4],reflection:[0,1],decay:[0,1]};
+const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],b:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],u:[-4,4],reflection:[0,1],decay:[0,1]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
 const configs={
  f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
@@ -18,7 +18,7 @@ const configs={
  s:["axis-slope","傾き s",-Number.MAX_VALUE,Number.MAX_VALUE,["ratio","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
  b:["affine-offset","移動 b",-Number.MAX_VALUE,Number.MAX_VALUE,["signedNote","hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]],
  low:["low","下限 L",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
- high:["high","上限 H",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[20,24000],[200,20000],[.001,20000]]],
+ high:["high","上限 H",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[20,20000],[200,2000],[.001,20000]]],
  anchor:["axis-pivot","基準 A",MIN_V_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
  p:["curvature","反転曲率",0,1,["percent"],[[0,1]]],
  a:["invert","反転量",0,1,["percent"],[[0,1]]],
@@ -50,7 +50,7 @@ function loadView(raw){
  harmonicFirst=Number.isFinite(raw?.harmonicFirst)?clamp(raw.harmonicFirst,1,Number.MAX_SAFE_INTEGER-16):1;
  for(const key of ["mapping","goal"])setFold(key,!!raw?.folded?.[key]);
  processingEngine=raw?.processingEngine===0?0:1; $("processing-engine").value=String(processingEngine);
- for(const k of keys){const s=raw?.spans?.[k];spans[k]=[...(configs[k][5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.selectUnit(savedUnit(raw,k));}
+ for(const k of keys){const s=raw?.spans?.[k],c=configs[k];spans[k]=[...(c[4].includes("note")&&validFrequencySpan(s,c[2],c[3])?s:c[5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.selectUnit(savedUnit(raw,k));}
  for(const k of Object.keys(snaps))snaps[k]=typeof raw?.snaps?.[k]==="boolean"?raw.snaps[k]:true;
  const candidate={xlo:0,...raw?.view};view=validView(candidate)?candidate:{...defaultView};
 }
@@ -324,7 +324,7 @@ async function boot(){
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
  const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=state()[key],highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("save-status").textContent="桁ロール範囲外。直接編集できます。";$("save-status").hidden=false;}};
  for(const k of keys){const c=configs[k];
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k)});
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k)});
  }
  $("processing-engine").onchange=e=>{processingEngine=Number(e.target.value)===0?0:1;audition?.update();save();};
  $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}tuning=value;render();save();});
@@ -345,6 +345,10 @@ async function boot(){
  strip.addEventListener("wheel",e=>{if(!e.deltaX&&!e.shiftKey)return;e.preventDefault();moveStrip(harmonicFirst+(e.deltaX||e.deltaY)/Math.max(1,strip.clientWidth)*STRIP_INTERVALS);save();},{passive:false});
  $("fit").onclick=fit;$("zoom-in").onclick=()=>zoom(.8,"x");$("zoom-out").onclick=()=>zoom(1.25,"x");$("zoom-y-in").onclick=()=>zoom(.8,"y");$("zoom-y-out").onclick=()=>zoom(1.25,"y");
  $("rows").closest("details").addEventListener("toggle",()=>{if($("rows").closest("details").open)renderTable();else $("rows").replaceChildren();});
+ // Only transient disclosures light-dismiss; section folds and recovery stay deliberate.
+ const popups=[...document.querySelectorAll("details[data-light-dismiss]")];
+ document.addEventListener("click",e=>{for(const popup of popups)if(popup.open&&!popup.contains(e.target))popup.open=false;});
+ document.addEventListener("keydown",e=>{if(e.key==="Escape"){const popup=popups.find(p=>p.open);if(popup){popup.open=false;popup.querySelector("summary").focus();}}});
  $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);resolve(engine,m);if(workbench.owner!==null)return;const before=viewSnapshot();loadView(item.data);if(workbench.restore(m)){for(const c of Object.values(controls))c.discard();render();save();$("recoveries").open=false;}else{loadView(before);render();throw Error("復元できない記録");}}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
  const graph=$("graph");graph.addEventListener("pointerdown",graphStart);graph.addEventListener("pointermove",graphMove);graph.addEventListener("pointerup",e=>graphEnd(e));graph.addEventListener("pointercancel",e=>graphEnd(e,true));graph.addEventListener("lostpointercapture",e=>graphEnd(e,true));window.addEventListener("blur",graphAbort);document.addEventListener("visibilitychange",()=>{if(document.hidden)graphAbort();});
  for(const [id,index] of [["handle-first",0],["handle-second",1]])$(id).addEventListener("keydown",e=>graphKeys(e,index));

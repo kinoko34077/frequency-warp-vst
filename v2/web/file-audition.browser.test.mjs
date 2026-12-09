@@ -33,6 +33,8 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   });
   await page.waitForFunction(()=>document.querySelector("#audio-name").textContent==="actual.wav"&&!document.querySelector("#audio-play").disabled,{timeout:20000});
   assert.equal(await page.$eval("audio",e=>e.paused),true);
+  assert.equal(await page.$eval("#audio-wet",e=>e.getAttribute("aria-pressed")),"true");
+  assert.equal(await page.$eval("#audio-dry",e=>e.getAttribute("aria-pressed")),"false");
   const spectral=async(target)=>page.evaluate(f=>{
    const a=window.__actualOutput,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);
    let r=0,i=0;for(let n=0;n<x.length;n++){const phase=2*Math.PI*f*n/a.context.sampleRate;r+=x[n]*Math.cos(phase);i-=x[n]*Math.sin(phase)}
@@ -43,7 +45,7 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
    assert.fail(JSON.stringify({f,old,a,b}));
   };
   await page.click("#audio-play");await page.waitForFunction(()=>!document.querySelector("audio").paused);
-  await waitTone(512,249.5); // fresh neutral, original selected
+  await waitTone(512,249.5); // fresh neutral, transform selected
   await page.waitForFunction(()=>window.__destinationRoutes.size===0);
   assert.equal(await page.evaluate(()=>navigator.mediaSession?.playbackState),"playing");
   assert.equal(await page.$eval("#processing-engine",e=>e.value),"1");
