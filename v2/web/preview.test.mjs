@@ -22,6 +22,9 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   const click=async id=>{await page.$eval(id,el=>el.scrollIntoView({block:"center"}));if(touch)await page.tap(id);else await page.click(id);};
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
   assert.equal(await page.$$eval("main input[type=range]",e=>e.filter(x=>x.getClientRects().length).length),7);
+  assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every(x=>Math.abs(x.y-r[0].y)<1&&x.width>20)&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
+  assert.ok(await page.$eval("#graph-log",e=>e.getBoundingClientRect().width<=115),"compact log rail");
+  await click("[aria-label=操作ヘルプ]");assert.ok(await page.$eval(".quick-help",e=>e.closest("details").open));await click("#reset");assert.ok(await page.$eval(".quick-help",e=>!e.closest("details").open));
   await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
   assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
   assert.equal(await val("#v-hz"),87.5);assert.equal(await val("#offset"),0);assert.equal(await val("#first"),4);
@@ -125,9 +128,14 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.$eval("#tuning",e=>{e.value="432";e.dispatchEvent(new Event("change"))});
  await page.focus("#v-percent");
  await page.evaluate(()=>{const prefix="fw-v2-workspace:2:";const rec={id:"legacy-settings-test",rev:1,time:Date.now()+100000,data:{state:{f:350,m:4,n:4,virtual:null,manual:null,follow:true}}};localStorage.setItem(prefix+rec.id,JSON.stringify(rec));});
- await page.click("#recoveries summary");await page.waitForSelector("#recovery-list button:first-child",{visible:true});await page.click("#recovery-list button:first-child");
+ await page.click("[aria-label=表示設定]");await page.click("#recoveries summary");await page.waitForSelector("#recovery-list button:first-child",{visible:true});await page.click("#recovery-list button:first-child");
  assert.equal(await page.$eval("#tuning",e=>e.value),"440");assert.equal(await page.$eval("#v-note",e=>e.dataset.activeUnit),"true");assert.equal(await val("#v-hz"),87.5);
- const recoveredGrid=await grid();await page.click("#general-toggle");assert.equal(await grid(),recoveredGrid);
+ const recoveredGrid=await grid();assert.equal(await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open),false);await page.click("#general-toggle");assert.equal(await page.$eval("#general-fields",e=>e.hidden),false);assert.equal(await grid(),recoveredGrid);
+ await type("#high-hz","100000");assert.equal(await val("#high-hz"),100000);
+ assert.ok(await page.$eval("#high-rail",e=>Number(e.value)<1&&e.dataset.outside==="false"));
+ await type("#anchor-hz","200000");assert.equal(await val("#anchor-hz"),200000);
+ await type("#low-hz","150000");assert.ok(await val("#high-hz")>await val("#low-hz"));
+ await type("#high-hz","100");assert.ok(await val("#low-hz")<await val("#high-hz"));
  assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
  await type("#low-hz","100");await type("#high-hz","2000");await type("#anchor-hz","512");await type("#u-coordinate","0");await type("#a-percent","100");
  assert.equal(await val("#a-percent"),1);assert.ok(await page.$eval("#curve",e=>e.getAttribute("d").split("L").length>10));
