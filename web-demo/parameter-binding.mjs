@@ -4,7 +4,7 @@
  */
 import {
   compatibleUnits, parseView, formatView, ratioToSemitones,
-  semitonesToRatio, compactView, signedPitchCoordinate, signedPitchInverse
+  semitonesToRatio, compactView, signedPitchCoordinate, signedPitchInverse, hzToMidi, midiToHz
 } from "./parameter-units.mjs";
 
 const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -118,7 +118,7 @@ export function defineParameter({id, min, max, defaultValue, units, rail,
 function toSnapCoordinate(value, unit, descriptor) {
   if (unit === "note") {
     if (value <= 0) return NaN; // no pitch representation for 0 Hz
-    return 69 + 12 * (Math.log2(value)-Math.log2(descriptor.reference?.()??440));
+    return hzToMidi(value,descriptor.reference?.()??440);
   }
   if (unit === "semitones" || unit === "cents")
     return ratioToSemitones(value) * (unit === "cents" ? 100 : 1);
@@ -126,7 +126,7 @@ function toSnapCoordinate(value, unit, descriptor) {
   return value;
 }
 function fromSnapCoordinate(value, unit, descriptor) {
-  if (unit === "note") return (descriptor.reference?.()??440) * 2 ** ((value - 69) / 12);
+  if (unit === "note") return midiToHz(value,descriptor.reference?.()??440);
   if (unit === "semitones" || unit === "cents")
     return semitonesToRatio(value / (unit === "cents" ? 100 : 1));
   if (unit === "percent") return descriptor.rail.fromPosition(value / 100);
@@ -212,8 +212,8 @@ export function snappedValue(descriptor, value, {origin="slider", railPixels, un
   const rawPos = checkedRailPosition(descriptor, value);
   if(spec.unit==="signedNote"){
     if(value===0)return 0;
-    const reference=descriptor.reference?.()??440,sign=Math.sign(value),midi=69+12*(Math.log2(Math.abs(value))-Math.log2(reference));
-    const candidates=[0,...[Math.floor(midi),Math.ceil(midi)].map(m=>sign*reference*2**((m-69)/12))];
+    const reference=descriptor.reference?.()??440,sign=Math.sign(value),midi=hzToMidi(Math.abs(value),reference);
+    const candidates=[0,...[Math.floor(midi),Math.ceil(midi)].map(m=>sign*midiToHz(m,reference))];
     let best=value,distance=Infinity;
     for(const candidate of candidates){if(candidate<descriptor.min||candidate>descriptor.max||!finite(candidate))continue;const p=descriptor.rail.toPosition(candidate);if(p<0||p>1||!finite(p))continue;const d=Math.abs(p-rawPos)*railPixels;if(d<=spec.thresholdPx&&d<distance){best=candidate;distance=d;}}
     return best;

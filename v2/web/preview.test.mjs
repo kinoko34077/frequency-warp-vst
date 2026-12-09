@@ -60,8 +60,8 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   console.log("V2_VIEWPORT",width,height,"PASS");
  }
  await page.click("#reset");
- await page.focus("#f-hz");await page.focus("#handle-first");await page.keyboard.press("ArrowRight");assert.ok(Math.abs(await val("#f-hz")-350.01)<1e-9);await page.click("#undo");
- await page.focus("#v-hz");await page.focus("#handle-first");await page.keyboard.press("ArrowUp");assert.ok(Math.abs(await val("#v-hz")-87.51)<1e-9);await page.click("#undo");
+ await page.focus("#f-hz");await page.$eval("#handle-first",e=>e.focus());await page.keyboard.press("ArrowRight");assert.ok(Math.abs(await val("#f-hz")-350.01)<1e-9);await page.click("#undo");
+ await page.focus("#v-hz");await page.$eval("#handle-first",e=>e.focus());await page.keyboard.press("ArrowUp");assert.ok(Math.abs(await val("#v-hz")-87.51)<1e-9);await page.click("#undo");
  const axes=()=>page.$eval("#grid",e=>[Array.from(e.querySelectorAll("line")).filter(x=>x.getAttribute("x1")===x.getAttribute("x2")).map(x=>x.outerHTML),Array.from(e.querySelectorAll("line")).filter(x=>x.getAttribute("y1")===x.getAttribute("y2")).map(x=>x.outerHTML)]);
  const axis0=await axes();await page.click("#zoom-in");const axis1=await axes();assert.notDeepEqual(axis1[0],axis0[0]);assert.deepEqual(axis1[1],axis0[1]);await page.click("#zoom-y-in");const axis2=await axes();assert.deepEqual(axis2[0],axis1[0]);assert.notDeepEqual(axis2[1],axis1[1]);await page.click("#reset");assert.deepEqual(await axes(),axis2);await page.click("#fit");
  const box=await page.$eval("#handle-first",e=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}});
@@ -96,6 +96,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.focus("#v-note");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("A3");
  assert.equal(await page.$eval("#v-hz",e=>e.value),"100");assert.equal(await page.$eval("#v-note",e=>e.value),"A3");
  await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),220);
+ await page.focus("#f-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("999");
+ await page.click("#fold-mapping");assert.equal(await page.$eval("#f-hz",e=>e.value),"999");assert.equal(await page.$eval("#f-hz",e=>e.readOnly),false);
+ await page.click("#fold-mapping");await page.focus("#f-hz");await page.keyboard.press("Escape");
+ await page.focus("#b-note");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("A4");
+ await page.click("#fold-mapping");assert.equal(await page.$eval("#b-note",e=>e.readOnly),true);await page.click("#fold-mapping");
  await page.focus("#v-hz");await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),220);assert.equal(await page.$eval("#v-hz",e=>e.getAttribute("aria-invalid")),"true");await page.keyboard.press("Escape");await page.click("#reset");
  // Actual two-finger CDP transition: rollback first-point edit, zoom view only.
  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});

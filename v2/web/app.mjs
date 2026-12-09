@@ -72,7 +72,8 @@ function setFold(key,closed){
 }
 function reset(k){if(workbench.owner!==null)return;if(k){const d=resolve(engine,initialState());if(propose(k,d[k])){spans[k]=[...defaultsSpans[k]];if(k in snaps)snaps[k]=true;controls[k].refresh();save();}}else{for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});}}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
-function history(back){if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.history(back);}
+function discardHiddenDrafts(){for(const k of keys)if($(k+"-control").closest("[hidden]"))controls[k]?.discard();}
+function history(back){if(workbench.owner!==null)return;if(workbench.history(back))discardHiddenDrafts();}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
 const X=57,Y=10,W=291;let H=291;
 function fitGraphBox(){
@@ -342,13 +343,13 @@ async function boot(){
  }
  $("processing-engine").onchange=e=>{processingEngine=Number(e.target.value)===0?0:1;audition?.update();save();};
  $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}tuning=value;render();save();});
- $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"general",value:!state().general});};
+ $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;if(workbench.dispatch({type:"general",value:!state().general}))discardHiddenDrafts();};
  for(const [id,key] of [["inversion-mode","mode"],["outside-mode","outside"]])$(id).onchange=e=>{if(!propose(key,Number(e.target.value)))render();};
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
  $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};
  $("spacing-link").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:!state().keep}))render();};
  $("graph-log").oninput=e=>{if(graphGesture)graphAbort();graphLog=Number(e.target.value)/100;renderGraph();save();};
- for(const key of ["mapping","goal"])$("fold-"+key).onclick=()=>{setFold(key,!$(""+key+"-content").hidden);save();};
+ for(const key of ["mapping","goal"])$("fold-"+key).onclick=()=>{setFold(key,!$(""+key+"-content").hidden);discardHiddenDrafts();save();};
  const strip=$("harmonic-plot");
  function moveStrip(value){harmonicFirst=clamp(value,1,Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/state().f)-STRIP_INTERVALS)));renderHarmonics(state());}
  strip.addEventListener("pointerdown",e=>{if(e.button!==0||stripGesture)return;stripGesture={id:e.pointerId,x:e.clientX,first:harmonicFirst,width:Math.max(1,strip.clientWidth*W/360)};strip.setPointerCapture(e.pointerId);});
