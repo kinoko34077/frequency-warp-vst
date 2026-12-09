@@ -16,12 +16,13 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // A new entry must boot without requesting any unversioned JS or WASM.
  const isolated=await browser.newPage();
  await isolated.setRequestInterception(true);
- const seen=new Set();
+ const seen=new Set();let retireOnce=false,retired=false;
  isolated.on("request",req=>{
   const url=new URL(req.url());
   if(/\.(?:mjs|js|wasm)$/.test(url.pathname)){
    const m=url.pathname.match(/\/_assets\/([a-f0-9]{24})\//);
    if(!m){req.abort("failed");return;}
+   if(retireOnce&&!retired&&url.pathname.endsWith("/v2/app.mjs")){retired=true;req.abort("failed");return;}
    seen.add(m[1]);
   }
   req.continue();
@@ -29,6 +30,19 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await isolated.goto(url,{waitUntil:"domcontentloaded"});
  await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{timeout:15000});
  assert.equal(seen.size,1,"one revision must own the entire v2 boot");
+ // Simulate an entry cached from a now-retired release. The first module
+ // request fails; a fresh document must recover without clearing work.
+ await isolated.evaluate(()=>{
+  localStorage.clear();sessionStorage.clear();
+  localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({
+   state:{f:432,m:4,n:4,virtual:null,manual:null,follow:true}
+  }));
+ });
+ await isolated.setCacheEnabled(false);retireOnce=true;
+ await isolated.goto(url,{waitUntil:"domcontentloaded"}).catch(()=>{});
+ await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready"&&new URL(location.href).searchParams.has("fw-reload"),{timeout:20000});
+ assert.ok(retired,"retired release must have been simulated");
+ assert.equal(await isolated.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),432);
  await isolated.close();
  const val=id=>page.$eval(id,el=>Number(el.dataset.canonicalValue));
  const rect=id=>page.$eval(id,el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
