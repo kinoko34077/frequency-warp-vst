@@ -37,3 +37,55 @@ test("actual WASM geometry agrees with independent signed coordinate and inversi
  assert.ok(Number.isNaN(wasm.fw_v2_general_raw(10,100,1000,.5,0,0,350,1,1,0)));
  assert.ok(Number.isNaN(wasm.fw_v2_signed_shift(1,0,.5,1)));
 });
+
+test("actual core WASM uses shared geometry and signed phase in 128-frame PCM blocks",async()=>{
+ const path=new URL("../../core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",import.meta.url);
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}), w=instance.exports,rate=8192,frames=128;
+ const args=(shift,reflection)=>[20,3000,1,0,3,512,1,1,shift,1,reflection,0];
+ const process=(shift,reflection,invalid=false)=>{
+  const stream=w.warp_stream_create_v2(rate,2,0,...args(shift,reflection));
+  assert.ok(stream);
+  const src=w.warp_alloc_f32(2*frames),dst=w.warp_alloc_f32(2*frames);
+  assert.ok(src&&dst);const left=[],right=[],reference=[];
+  try{
+   assert.equal(w.warp_stream_latency(stream),1023);
+   if(invalid)assert.equal(w.warp_stream_set_v2(stream,...args(.25,2)),-2);
+   for(let block=0;block<64;block++){
+    const input=new Float32Array(w.memory.buffer,src,2*frames);
+    for(let i=0;i<frames;i++){
+     const phase=2*Math.PI*512*(block*frames+i)/rate;
+     input[i]=.25*Math.cos(phase);input[frames+i]=.25*Math.cos(phase+Math.PI/2);
+     reference.push(input[i]);
+    }
+    assert.equal(w.warp_stream_process(stream,src,dst,frames),0);
+    const output=new Float32Array(w.memory.buffer,dst,2*frames);
+    left.push(...output.subarray(0,frames));right.push(...output.subarray(frames));
+   }
+   assert.ok(left.every(Number.isFinite)&&right.every(Number.isFinite));
+   return {left,right,reference};
+  }finally{
+   w.warp_free_f32(src,2*frames);w.warp_free_f32(dst,2*frames);w.warp_stream_free(stream);
+  }
+ };
+ const component=(x,f)=>{
+  let r=0,i=0;
+  for(let k=4096;k<8192;k++){
+   const phase=2*Math.PI*f*(k-4096)/rate;
+   r+=x[k]*Math.cos(phase);i-=x[k]*Math.sin(phase);
+  }
+  return [r/2048,i/2048];
+ };
+ for(const [shift,f,sign] of [[.25,640,1],[-1.5,256,-1]]){
+  const {left,right}=process(shift,1);
+  const [lr,li]=component(left,f),[rr,ri]=component(right,f);
+  const l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);
+  const old=Math.hypot(...component(left,512));
+  assert.ok(l>.2&&l<.3&&r>.2&&r<.3&&sign*relative>.95&&old<.01,
+   JSON.stringify({shift,f,l,r,relative,old}));
+  console.log("v2 PCM",JSON.stringify({shift,f,l,r,relative,old}));
+ }
+ assert.ok(Math.hypot(...component(process(-1.5,0).left,256))<.001);
+ assert.ok(process(8,1).left.slice(4096).every(x=>Math.abs(x)<.001));
+ const {left,reference}=process(0,1,true);
+ assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
+});
