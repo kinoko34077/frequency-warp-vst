@@ -30,7 +30,8 @@ const configs={
 
 const keys=Object.keys(configs),bindings={},controls={};
 const snaps=Object.fromEntries(keys.filter(k=>configs[k][4].includes("percent")).map(k=>[k,true]));
-let audition=null,engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
+const defaultView=Object.freeze({xlo:0,x:2400,lo:-600,hi:2400});
+let audition=null,engine,workbench,view={...defaultView},wheel=null,graphGesture=null;
 let tuning=440,processingEngine=1,graphLog=0,harmonicFirst=1,stripGesture=null;
 const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
@@ -39,20 +40,32 @@ const storage=createWorkspaceStorage({onStatus:status=>{
  $("save-status").hidden=status==="saved";
 }});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
-function save(){if(workbench.owner!==null)return;storage.save({state:state().model,view,spans,snaps,tuning,processingEngine,graphLog,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden}});}
+function savedUnit(raw,k){const units=configs[k][4];return units.includes(raw?.units?.[k])?raw.units[k]:units[0];}
+function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),tuning,processingEngine,graphLog,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden}};}
+function save(){if(workbench.owner!==null)return;storage.save({state:state().model,...viewSnapshot()});}
 function loadView(raw){
- if(Number.isFinite(raw?.tuning)&&raw.tuning>0)tuning=raw.tuning;
+ tuning=Number.isFinite(raw?.tuning)&&raw.tuning>0?raw.tuning:440;
  $("tuning").value=String(tuning);
  graphLog=Number.isFinite(raw?.graphLog)?clamp(raw.graphLog,0,1):0;$("graph-log").value=String(graphLog*100);
  harmonicFirst=Number.isFinite(raw?.harmonicFirst)?clamp(raw.harmonicFirst,1,Number.MAX_SAFE_INTEGER-16):1;
  for(const key of ["mapping","goal"])setFold(key,!!raw?.folded?.[key]);
  processingEngine=raw?.processingEngine===0?0:1; $("processing-engine").value=String(processingEngine);
- for(const k of keys){const s=raw?.spans?.[k];if(configs[k][5].some(a=>a[0]===s?.[0]&&a[1]===s?.[1]))spans[k]=s;}
- for(const k of Object.keys(snaps))if(typeof raw?.snaps?.[k]==="boolean")snaps[k]=raw.snaps[k];
- const candidate={xlo:0,...raw?.view};if(validView(candidate))view=candidate;
+ for(const k of keys){const s=raw?.spans?.[k];spans[k]=[...(configs[k][5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.selectUnit(savedUnit(raw,k));}
+ for(const k of Object.keys(snaps))snaps[k]=typeof raw?.snaps?.[k]==="boolean"?raw.snaps[k]:true;
+ const candidate={xlo:0,...raw?.view};view=validView(candidate)?candidate:{...defaultView};
 }
 const begin=owner=>workbench.begin(owner),end=owner=>workbench.end(owner),cancel=owner=>workbench.cancel(owner);
 function propose(key,value){return workbench.dispatch({type:"edit",key,value},key)}
+// The draft checks only its current dependency set, not display-only edits
+// or independent effect values. No second model or revision counter.
+function draftBasis(key){
+ const g=state(),goal=["f","v","m","n"],mapping=["s","b","low","high","anchor","p","a","q","u","mode"];
+ const related=[key];
+ if(g.linked&&(goal.includes(key)||mapping.includes(key)))related.push(...goal,...mapping,"keep");
+ else if(g.keep&&["f","v","m"].includes(key))related.push("f","v","m");
+ if(key==="low"||key==="high")related.push("low","high");
+ return JSON.stringify([g.linked,!!g.general,...related.map(k=>g[k])]);
+}
 function setFold(key,closed){
  $(""+key+"-content").hidden=closed;$("fold-"+key).setAttribute("aria-expanded",String(!closed));
 }
@@ -306,15 +319,15 @@ async function boot(){
   const [id,,min,max,units]=configs[key],freq=units.includes("note");
   const rail={toPosition:v=>{const [a,b]=spans[key];return freq?(Math.log(v)-Math.log(a))/(Math.log(b)-Math.log(a)):(v-a)/(b-a);},
   fromPosition:p=>{const [a,b]=spans[key];if(p===0)return a;if(p===1)return b;return freq?Math.exp(Math.log(a)+p*(Math.log(b)-Math.log(a))):a+p*(b-a);}};
-  bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,defaultValue:state()[key]}));
+  bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,defaultValue:state()[key]}),{initialUnit:savedUnit(raw,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
  const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=state()[key],highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("save-status").textContent="桁ロール範囲外。直接編集できます。";$("save-status").hidden=false;}};
  for(const k of keys){const c=configs[k];
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k)});
  }
  $("processing-engine").onchange=e=>{processingEngine=Number(e.target.value)===0?0:1;audition?.update();save();};
- $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}for(const c of Object.values(controls))c.discard();tuning=value;render();save();});
+ $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}tuning=value;render();save();});
  $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"general",value:!state().general});};
  for(const [id,key] of [["inversion-mode","mode"],["outside-mode","outside"]])$(id).onchange=e=>{if(!propose(key,Number(e.target.value)))render();};
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
@@ -332,7 +345,7 @@ async function boot(){
  strip.addEventListener("wheel",e=>{if(!e.deltaX&&!e.shiftKey)return;e.preventDefault();moveStrip(harmonicFirst+(e.deltaX||e.deltaY)/Math.max(1,strip.clientWidth)*STRIP_INTERVALS);save();},{passive:false});
  $("fit").onclick=fit;$("zoom-in").onclick=()=>zoom(.8,"x");$("zoom-out").onclick=()=>zoom(1.25,"x");$("zoom-y-in").onclick=()=>zoom(.8,"y");$("zoom-y-out").onclick=()=>zoom(1.25,"y");
  $("rows").closest("details").addEventListener("toggle",()=>{if($("rows").closest("details").open)renderTable();else $("rows").replaceChildren();});
- $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);resolve(engine,m);if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();loadView(item.data);if(workbench.restore(m)){render();save();$("recoveries").open=false;}}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
+ $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);resolve(engine,m);if(workbench.owner!==null)return;const before=viewSnapshot();loadView(item.data);if(workbench.restore(m)){for(const c of Object.values(controls))c.discard();render();save();$("recoveries").open=false;}else{loadView(before);render();throw Error("復元できない記録");}}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
  const graph=$("graph");graph.addEventListener("pointerdown",graphStart);graph.addEventListener("pointermove",graphMove);graph.addEventListener("pointerup",e=>graphEnd(e));graph.addEventListener("pointercancel",e=>graphEnd(e,true));graph.addEventListener("lostpointercapture",e=>graphEnd(e,true));window.addEventListener("blur",graphAbort);document.addEventListener("visibilitychange",()=>{if(document.hidden)graphAbort();});
  for(const [id,index] of [["handle-first",0],["handle-second",1]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});

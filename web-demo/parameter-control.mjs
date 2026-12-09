@@ -19,7 +19,7 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
-export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
+export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className="parameter";
  const head=doc.createElement("div");head.className="param-head";
@@ -47,19 +47,28 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const step=(value,direction)=>stepParameterValue(d,value,direction,{unit:binding.unit,snapEnabled:getSnap()});
  function activate(field,unit){
   if(draft){draft.field.focus({preventScroll:true});return;}
-  draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()]};
+  draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()],basis:getDraftBasis(),value:binding.value,reference:d.reference?.()??440};
   if(doc.activeElement===field)field.blur();
   field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
   field.focus({preventScroll:true});try{field.select()}catch{}
  }
+ function draftConflict(){
+  if(!draft)return "";
+  if((draft.unit==="note"||draft.unit==="signedNote")&&draft.reference!==(d.reference?.()??440))
+   return "基準 A4 が "+draft.reference+" Hz から "+(d.reference?.()??440)+" Hz に変更。取消して再編集してください";
+  if(draft.unit==="percent"&&draft.span.some((n,i)=>n!==getSpan()[i]))return "操作範囲が変わりました。取消して再編集してください";
+  if(!Object.is(draft.basis,getDraftBasis())||!Object.is(draft.value,binding.value))
+   return "編集中に関連値が変更されました（開始時 "+draft.initial+"）。取消して再編集してください";
+  return "";
+ }
  function commitDraft(){
   if(!draft)return;
-  const {field,unit,initial,span}=draft,raw=field.value;
+  const {field,unit,initial,reference}=draft,raw=field.value;
   if(raw===initial){discard();field.blur();return;}
   try{
    if(!raw.trim())throw Error("値を入力してください");
-   if(unit==="percent"&&span.some((n,i)=>n!==getSpan()[i]))throw Error("操作範囲が変わりました。取消して再編集してください");
-   const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition,reference:d.reference?.()??440});
+   const conflict=draftConflict();if(conflict)throw Error(conflict);
+   const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition,reference});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
    if(!propose(key,next))throw Error(errorMessage());
    discard();field.blur();
@@ -73,7 +82,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   field.addEventListener("focus",()=>selectUnit(unit));
   field.addEventListener("click",()=>selectUnit(unit));
   directActivation(field,()=>activate(field,unit));
-  field.addEventListener("input",()=>{if(draft?.field===field){field.removeAttribute("aria-invalid");message.textContent="";}});
+  field.addEventListener("input",()=>{if(draft?.field===field){field.removeAttribute("aria-invalid");message.textContent=draftConflict();}});
   field.addEventListener("change",e=>e.stopImmediatePropagation(),true);
   field.addEventListener("keydown",e=>{if(field.readOnly||e.isComposing)return;if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.stopPropagation();if(e.key==="Enter")commitDraft();else{discard();field.blur();}}});
   for(const type of ["pointerdown","contextmenu"])field.addEventListener(type,e=>{if(!field.readOnly)e.stopImmediatePropagation();},true);
@@ -93,6 +102,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
    field.style.textDecoration=unit===binding.unit&&views.length>1?"underline":"";
    if(field.readOnly)field.value=viewValue(unit);
   }
+  if(draft){const conflict=draftConflict();if(conflict)message.textContent=conflict;}
  }
  const start=()=>{if(!begin())return false;discard();return true;};
  const changeRail=e=>{
@@ -129,7 +139,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
   if(node.matches("input")&&!node.readOnly)return [];
   if(node.dataset.view)selectUnit(node.dataset.view);
-  return [...(spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{if(draft?.unit==="percent")discard();setSpan(span);refresh();onViewChange();}})),
+  return [...(spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{setSpan(span);refresh();onViewChange();}})),
    ...(snapPolicyForUnit(d,binding.unit)?.enabled?[{label:"選択単位の吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
    {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields.find(x=>x.unit===binding.unit).field);}}];
