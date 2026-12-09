@@ -3,6 +3,7 @@
 //! This retains experimental R2.1 peak-tracking limitations and N-1 latency.
 
 use super::reflection;
+use super::mapping_v2::{Geometry,Spec,Boundary,Outside};
 use super::{fft,fold_frequency,map_frequency,translate_frequency_affine,translate_frequency_controls,translate_frequency_anchored,quality,Complex,Progression,Settings,Track,PI,TAU};
 
 pub struct Stream {
@@ -55,6 +56,7 @@ pub struct Stream {
     complement:Vec<Complex>,
     relocated:Vec<Complex>,
     synthesized_peak_mask:Vec<bool>,
+    v2_mapping:Option<(Geometry,Boundary)>, // #399 explicit geometry owner
     neutral_original_mix:f64, // #301 real-time-safe no-op crossfade
 }
 
@@ -105,21 +107,51 @@ impl Stream {
             complement:vec![Complex::ZERO;q.n],
             relocated:vec![Complex::ZERO;q.n],
             synthesized_peak_mask:vec![false;q.n/2+1],
+            v2_mapping:None,
             neutral_original_mix:0.0,
         };
         stream.neutral_original_mix=if stream.strict_a_identity(){1.0}else{0.0};
         Ok(stream)
     }
+    /// Bounded D4 candidate: use the existing A oscillator/OLA stream, not
+    /// another synthesis engine. Boundary sample rate is the stream rate.
+    pub fn new_v2(channels:usize,geometry:Geometry,boundary:Boundary,quality_id:u32)->Result<Self,&'static str>{
+        let spec=geometry.spec();
+        let settings=Settings{low:spec.low,high:spec.high,curvature:spec.curvature,invert:spec.invert,mode:spec.mode,quality:quality_id};
+        let outside=if boundary.outside==Outside::Pass{1}else{0};
+        geometry.resolve(spec.low,boundary).map_err(|_|"invalid v2 boundary")?;
+        let mut stream=Self::new(boundary.sample_rate,channels,settings,outside)?;
+        stream.v2_mapping=Some((geometry,boundary));
+        stream.neutral_original_mix=if stream.strict_a_identity(){1.0}else{0.0};
+        Ok(stream)
+    }
+    /// Validate first, then atomically change the geometry and analysis band.
+    /// A rejected update leaves the existing mapping and audio history intact.
+    pub fn configure_v2(&mut self,geometry:Geometry,boundary:Boundary)->Result<(),&'static str>{
+        if self.v2_mapping.is_none()||boundary.sample_rate!=self.sample_rate{
+            return Err("v2 stream/rate mismatch");
+        }
+        let spec=geometry.spec();
+        geometry.resolve(spec.low,boundary).map_err(|_|"invalid v2 boundary")?;
+        self.settings=Settings{low:spec.low,high:spec.high,curvature:spec.curvature,invert:spec.invert,mode:spec.mode,quality:self.settings.quality};
+        self.outside=if boundary.outside==Outside::Pass{1}else{0};
+        self.v2_mapping=Some((geometry,boundary));
+        Ok(())
+    }
     /// No bypass of creative FX, B/C/D, or outside Kill. A zero mapping
     /// should be sample-identical once its existing N-1 latency is applied.
     fn strict_a_identity(&self)->bool{
-        self.engine==0 && self.settings.invert==0.0 && self.outside==1 &&
-        self.axis_shift==0.0 && self.axis_slope==1.0 &&
+        let neutral=match self.v2_mapping{
+            Some((geometry,_))=>geometry.is_identity(),
+            None=>self.settings.invert==0.0&&self.axis_shift==0.0&&self.axis_slope==1.0,
+        };
+        self.engine==0 && neutral && self.outside==1 &&
         !self.ring_enabled && !self.rational_enabled &&
         self.a_reverb_amount==0.0 && self.crusher_bits==0
     }
     pub fn latency(&self)->usize{self.n-1} // all engines now use the shared warp stage
     pub fn configure(&mut self,settings:Settings,outside:u32)->Result<(),&'static str>{
+        if self.v2_mapping.is_some(){return Err("use configure_v2 for v2 geometry");}
         if settings.quality!=self.settings.quality{
             return Err("quality change requires stream rebuild");
         }
@@ -146,6 +178,7 @@ impl Stream {
     }
     pub fn set_transform(&mut self,shift:f64,reference:f64,ring_enabled:u32,
         rational_enabled:u32)->Result<(),&'static str>{
+        if self.v2_mapping.is_some(){return Err("use configure_v2 for v2 geometry");}
         if !shift.is_finite()||shift.abs()>4.0||!reference.is_finite()
            ||reference<=0.0||ring_enabled>1||rational_enabled>1{
             return Err("invalid axis shift / effect parameters");
@@ -157,6 +190,7 @@ impl Stream {
         Ok(())
     }
     pub fn set_geometry(&mut self,pivot:f64,slope:f64)->Result<(),&'static str>{
+        if self.v2_mapping.is_some(){return Err("use configure_v2 for v2 geometry");}
         if !pivot.is_finite()||!(0.0..=20000.0).contains(&pivot)||
            !slope.is_finite()||!(-4.0..=4.0).contains(&slope) {
             return Err("invalid frequency pivot/slope");
@@ -192,6 +226,8 @@ impl Stream {
     /// budget and relative threshold change while playback continues.
     /// This does not promise full-band residual or transparent output.
     pub fn set_a_quality(&mut self,percent:u32)->Result<(),&'static str>{
+        // Residual bin relocation does not yet implement signed phase.
+        if self.v2_mapping.is_some()&&percent!=0{return Err("v2 residual is not validated");}
         if percent>100{return Err("invalid A quality");}
         let base=quality(self.settings.quality).ok_or("invalid quality profile")?;
         self.a_quality_percent=percent;
@@ -204,6 +240,7 @@ impl Stream {
     /// values attenuate only the reflected component. The legacy 0/1/2
     /// zero-mode behavior is untouched until this setter is called.
     pub fn set_zero_reflect_gain(&mut self,gain:f64)->Result<(),&'static str>{
+        if self.v2_mapping.is_some(){return Err("use configure_v2 for v2 boundary");}
         if !gain.is_finite()||!(0.0..=1.0).contains(&gain){
             return Err("invalid negative-target reflection gain");
         }
@@ -216,6 +253,7 @@ impl Stream {
     /// halves for each axisReference-Hz of distance below zero. At D=1
     /// all strictly negative targets are removed, no audio-thread alloc.
     pub fn set_zero_reflect_decay(&mut self,decay:f64)->Result<(),&'static str>{
+        if self.v2_mapping.is_some(){return Err("use configure_v2 for v2 boundary");}
         if !decay.is_finite()||!(0.0..=1.0).contains(&decay){
             return Err("invalid reflected frequency falloff");
         }
@@ -426,16 +464,7 @@ impl Stream {
                         self.mag[k]>=self.mag[k-d]&&self.mag[k]>self.mag[k+d]){
                     return false;
                 }
-                let base=map_frequency(f,self.settings).unwrap_or(f);
-                let staged=if self.rational_enabled{
-                    self.pitch_ratio*base+self.shift_hz
-                }else{base};
-                let target=if staged<=0.0{staged}else{
-                    translate_frequency_anchored(staged,source_anchor,
-                        self.axis_pivot,self.axis_slope,self.axis_reference,
-                        self.settings.curvature,self.axis_shift)
-                };
-                match self.resolve_all(f,target,step,source_anchor){
+                match self.resolve_component(f,step,source_anchor){
                     Some((resolved,_))=>resolved>0.0&&(resolved-f).abs()>1e-9&&
                         (resolved/step).round()==k as f64,
                     None=>false
@@ -475,21 +504,7 @@ impl Stream {
                         anchor=k;
                     }
                     let anchor_f=anchor as f64*step;
-                    let target=if anchor_f>=self.settings.low&&anchor_f<=self.settings.high {
-                        let base=map_frequency(anchor_f,self.settings).unwrap_or(anchor_f);
-                        let old=if self.rational_enabled {
-                            self.pitch_ratio*base+self.shift_hz
-                        }else{base};
-                        if old<=0.0 {old}else{
-                            translate_frequency_anchored(old,source_anchor,
-                                self.axis_pivot,self.axis_slope,
-                                self.axis_reference,self.settings.curvature,self.axis_shift)
-                        }
-                    }else{continue}; // Outside Pass is mixed AFTER in-band Ring Mod.
-                    // Exact same signed/DC policy used by the peak-resynthesis
-                    // engine. Previously FFT-bin mode *always killed* negative
-                    // targets (and clamped pre-shift negatives to 1e-7).
-                    let (target,_gain)=match self.resolve_all(anchor_f,target,step,source_anchor){
+                    let (target,_gain)=match self.resolve_component(anchor_f,step,source_anchor){
                         Some(v)=>v,None=>continue
                     };
                     if target>=self.sample_rate*0.5 {continue;}
@@ -583,21 +598,13 @@ impl Stream {
                 self.interpolate(k,step)
             };
             if !frequency.is_finite() ||frequency<self.settings.low||frequency>self.settings.high{continue;}
-            // Transform semantics are orthogonal to the resynthesis engine:
-            // g(f) -> optional Issue #24 rational lattice -> axis-translation.
-            let mapped=match map_frequency(frequency,self.settings){Ok(f)=>f,Err(_)=>continue};
-            let staged=if self.rational_enabled {
-                self.pitch_ratio*mapped+self.shift_hz
-            }else{mapped};
-            let target=if staged<=0.0 {staged}else {
-                translate_frequency_anchored(staged,source_anchor,
-                    self.axis_pivot,self.axis_slope,
-                    self.axis_reference,self.settings.curvature,self.axis_shift)
-            };
-            let (target,fade_gain)=match self.resolve_all(frequency,target,step,source_anchor){
+            // Both legacy and v2 resolve through their respective geometry owner.
+            // V2 preserves the sign in oscillator phase; negative targets
+            // are not rendered as positive frequencies with original phase.
+            let (target,fade_gain)=match self.resolve_component(frequency,step,source_anchor){
                 Some(v)=>v,None=>continue
             };
-            if !(target>0.0&&target<self.sample_rate/2.0){continue;}
+            if target==0.0||target.abs()>=self.sample_rate/2.0{continue;}
             let diff=target-frequency;
             let mut closest=None;
             let mut dist=f64::INFINITY;
@@ -666,18 +673,7 @@ impl Stream {
                     if self.synthesized_peak_mask[k]{continue;}
                     let f=k as f64*step;
                     if f<self.settings.low||f>self.settings.high{continue;}
-                    let base=match map_frequency(f,self.settings){
-                        Ok(value)=>value,Err(_)=>continue
-                    };
-                    let staged=if self.rational_enabled{
-                        self.pitch_ratio*base+self.shift_hz
-                    }else{base};
-                    let target=if staged<=0.0{staged}else{
-                        translate_frequency_anchored(staged,source_anchor,
-                            self.axis_pivot,self.axis_slope,self.axis_reference,
-                            self.settings.curvature,self.axis_shift)
-                    };
-                    let (target,fade_gain)=match self.resolve_all(f,target,step,source_anchor){
+                    let (target,fade_gain)=match self.resolve_component(f,step,source_anchor){
                         Some(v)=>v,None=>continue
                     };
                     if target>=self.sample_rate/2.0{continue;}
@@ -738,6 +734,20 @@ impl Stream {
         // rational pitch/Hz placement. Those shifts must remain audible.
         base
     }
+    fn resolve_component(&self,f:f64,step:f64,anchor:f64)->Option<(f64,f64)>{
+        if let Some((geometry,boundary))=self.v2_mapping{
+            let resolved=geometry.resolve(f,boundary).ok()?;
+            let raw=resolved.raw?;
+            let hz=resolved.output_hz?;
+            // Exact DC synthesis and collision/residual quality remain D4.
+            if hz==0.0{return None;}
+            return Some((hz.copysign(raw.signed_hz),resolved.gain));
+        }
+        let target=reflection::mapped_target(f,self.settings,self.rational_enabled,
+            self.pitch_ratio,self.shift_hz,anchor,self.axis_pivot,self.axis_slope,
+            self.axis_reference,self.axis_shift)?;
+        self.resolve_all(f,target,step,anchor)
+    }
     fn resolve_all(&self,f:f64,target:f64,step:f64,anchor:f64)->Option<(f64,f64)>{
         let (hz,legacy)=self.resolve_zero(target,step)?;
         if self.zero_mode!=3{return Some((hz,legacy));}
@@ -787,6 +797,39 @@ fn mode_from_number(mode:u32)->Progression{
 fn params(low:f64,high:f64,p:f64,amount:f64,mode:u32,quality_id:u32)->Settings{
     Settings{low,high,curvature:p,invert:amount,mode:mode_from_number(mode),quality:quality_id}
 }
+// Thin native/WASM candidate entrypoints; use the existing process/reset/free
+// ABI and buffers. No external module/interpreter changes.
+fn v2_configuration(rate:f64,low:f64,high:f64,p:f64,amount:f64,mode:u32,
+    anchor:f64,slope:f64,q:f64,shift:f64,outside:u32,reflection:f64,decay:f64)
+    ->Option<(Geometry,Boundary)>{
+    if mode>3||outside>1{return None;}
+    let geometry=Geometry::new(Spec{low,high,curvature:p,invert:amount,
+        mode:mode_from_number(mode),anchor,slope,shift_curvature:q,shift}).ok()?;
+    let boundary=Boundary{sample_rate:rate,outside:if outside==1{Outside::Pass}else{Outside::Kill},reflection,decay};
+    geometry.resolve(low,boundary).ok()?;
+    Some((geometry,boundary))
+}
+#[no_mangle]
+pub extern "C" fn warp_stream_create_v2(rate:f64,channels:u32,quality_id:u32,
+    low:f64,high:f64,p:f64,amount:f64,mode:u32,anchor:f64,slope:f64,
+    q:f64,shift:f64,outside:u32,reflection:f64,decay:f64)->*mut Stream{
+    let Some((geometry,boundary))=v2_configuration(rate,low,high,p,amount,mode,
+        anchor,slope,q,shift,outside,reflection,decay)else{return std::ptr::null_mut();};
+    match Stream::new_v2(channels as usize,geometry,boundary,quality_id){
+        Ok(stream)=>Box::into_raw(Box::new(stream)),Err(_)=>std::ptr::null_mut()
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn warp_stream_set_v2(ptr:*mut Stream,low:f64,high:f64,
+    p:f64,amount:f64,mode:u32,anchor:f64,slope:f64,q:f64,shift:f64,
+    outside:u32,reflection:f64,decay:f64)->i32{
+    if ptr.is_null(){return -1;}
+    let stream=&mut *ptr;
+    let Some((geometry,boundary))=v2_configuration(stream.sample_rate,low,high,p,
+        amount,mode,anchor,slope,q,shift,outside,reflection,decay)else{return -2;};
+    match stream.configure_v2(geometry,boundary){Ok(())=>0,Err(_)=>-2}
+}
+
 #[no_mangle]
 pub extern "C" fn warp_stream_create(
     sample_rate:f64,channels:u32,low:f64,high:f64,p:f64,
@@ -1157,6 +1200,74 @@ pub unsafe extern "C" fn warp_stream_render_f32_ext(
 #[cfg(test)]
 mod tests{
     use super::*;
+    const V2_RATE:f64=8192.0;
+    fn v2_fixture(shift:f64,reflection:f64)->(Geometry,Boundary){
+        (Geometry::new(Spec{low:20.0,high:3000.0,curvature:1.0,invert:0.0,
+            mode:Progression::Reciprocal,anchor:512.0,slope:1.0,shift_curvature:1.0,shift}).unwrap(),
+            Boundary{sample_rate:V2_RATE,outside:Outside::Pass,reflection,decay:0.0})
+    }
+    fn v2_audio(shift:f64,reflection:f64)->[Vec<f32>;2]{
+        let (g,b)=v2_fixture(shift,reflection);
+        let mut stream=Stream::new_v2(2,g,b,0).unwrap();
+        let mut result=[Vec::new(),Vec::new()];
+        let mut input=[0.0f32;256];let mut output=[0.0f32;256];
+        for block in 0..64{
+            for i in 0..128{
+                let phase=TAU*512.0*(block*128+i) as f64/V2_RATE;
+                input[i]=(0.25*phase.cos()) as f32;
+                input[128+i]=(0.25*(phase+PI/2.0).cos()) as f32;
+            }
+            stream.process(&input,&mut output,128).unwrap();
+            result[0].extend_from_slice(&output[..128]);result[1].extend_from_slice(&output[128..]);
+        }
+        result
+    }
+    fn v2_component(samples:&[f32],frequency:f64)->(f64,f64){
+        let x=&samples[4096..8192];let n=x.len() as f64;
+        let mut re=0.0;let mut im=0.0;
+        for (i,&v) in x.iter().enumerate(){
+            assert!(v.is_finite());
+            let phase=TAU*frequency*i as f64/V2_RATE;
+            re+=v as f64*phase.cos();im-=v as f64*phase.sin();
+        }
+        (2.0*re/n,2.0*im/n)
+    }
+    #[test]
+    fn v2_shared_geometry_actual_pcm_and_signed_stereo_phase(){
+        for (shift,target,sign) in [(0.25,640.0,1.0),(-1.5,256.0,-1.0)]{
+            let y=v2_audio(shift,1.0);
+            let (lr,li)=v2_component(&y[0],target);
+            let (rr,ri)=v2_component(&y[1],target);
+            let left=lr.hypot(li);let right=rr.hypot(ri);
+            let relative=(lr*ri-li*rr)/(left*right);
+            let (oldr,oldi)=v2_component(&y[0],512.0);
+            eprintln!("v2 target={target} amplitude={left} stereo_quadrature={relative} old={}",oldr.hypot(oldi));
+            assert!((0.20..0.30).contains(&left));
+            assert!((0.20..0.30).contains(&right));
+            assert!(sign*relative>0.95);
+            assert!(oldr.hypot(oldi)<0.01);
+        }
+        let killed=v2_audio(-1.5,0.0);
+        let (r,i)=v2_component(&killed[0],256.0);
+        assert!(r.hypot(i)<0.001);
+        let rejected=v2_audio(8.0,1.0);
+        let peak=rejected[0][4096..].iter().fold(0.0f32,|a,b|a.max(b.abs()));
+        assert!(peak<0.001,"Nyquist-rejected tone leaks: {peak}");
+    }
+    #[test]
+    fn v2_neutral_and_invalid_configuration_are_atomic(){
+        let (g,b)=v2_fixture(0.0,1.0);
+        let mut stream=Stream::new_v2(1,g,b,0).unwrap();
+        assert!(stream.strict_a_identity());
+        let (other,_)=v2_fixture(0.25,1.0);
+        let bad=Boundary{reflection:2.0,..b};
+        assert!(stream.configure_v2(other,bad).is_err());
+        assert!(stream.strict_a_identity());
+        let input:Vec<f32>=(0..2048).map(|i|((i%97) as f32-48.0)/100.0).collect();
+        let mut output=vec![0.0;2048];
+        stream.process(&input,&mut output,2048).unwrap();
+        assert_eq!(&output[stream.latency()..],&input[..2048-stream.latency()]);
+    }
     fn settings()->Settings{
         Settings{low:20.0,high:3000.0,curvature:1.0,invert:1.0,
             mode:Progression::FoldHigh,quality:0}
