@@ -205,3 +205,10 @@ pub extern "C" fn fw_v2_general_reflection(f:f64,low:f64,high:f64,p:f64,a:f64,mo
     Geometry::new(Spec{low,high,curvature:p,invert:a,mode,anchor,slope,shift_curvature:q,shift:u}).and_then(|g|g.point(f))
       .map(|point|if kind==0{point.reflection_distance()}else{point.reflection_gain(reflection,decay,anchor)}).unwrap_or(f64::NAN)
 }
+
+/// One-time migration of legacy affine processing bandwidth. This uses
+/// the same native default as the former affine Stream constructor.
+#[no_mangle]
+pub extern "C" fn fw_v2_legacy_high(rate:f64)->f64{
+    frequency_warp_core::default_frequency_high(rate)
+}

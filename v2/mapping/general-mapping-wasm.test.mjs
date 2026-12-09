@@ -156,3 +156,20 @@ test("logical band above Nyquist and external reference do not prevent audio ini
  approx(g.fw_v2_general_raw(1200,100,1000,1,1,1,1200,2,1,0),300);
  approx(g.fw_v2_general_raw(500,100,1000,1,1,1,1200,2,1,0),900);
 });
+
+test("unified persisted geometry and legacy migration use actual WASM",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const {initialState,resolve,command,migrate,finalizeLegacyBand}=await import("../web/workbench-model.mjs");
+ const old={f:350,m:4,n:1,virtual:null,manual:null,follow:true};
+ let p=resolve(w,migrate(old,w));assert.equal(p.model.geometry.high,null);
+ approx(p.target(350),87.5);approx(p.target(700),437.5);
+ const fixed=finalizeLegacyBand(p.model,w,8192);assert.ok(fixed.geometry.high<4096);assert.equal(finalizeLegacyBand(fixed,w,48000),fixed);
+ p=resolve(w,initialState());p=command(w,p,{type:"edit",key:"a",value:.5});p=command(w,p,{type:"edit",key:"high",value:2000});
+ const g=p.model.geometry,s=p.s;
+ p=command(w,p,{type:"edit",key:"n",value:1});assert.deepEqual(p.model.geometry,g);assert.equal(p.s,s);assert.equal(p.goalState,"unverified");
+ const snapshot=JSON.parse(JSON.stringify(p.model));assert.deepEqual(migrate(snapshot,w),p.model);
+ const legacy={...old,manual:{s:p.s,geometry:p.model.geometry}};
+ const migrated=resolve(w,migrate(legacy,w));for(const f of [100,350,700,1500])approx(migrated.raw(f),p.raw(f));
+ p=command(w,p,{type:"edit",key:"Q",value:p.Q+100});approx(p.Q,migrated.Q+100);
+ assert.ok(!("manual" in p.model)&&!("b" in p.model)&&!("Q" in p.model));
+});

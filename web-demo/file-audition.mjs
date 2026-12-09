@@ -17,10 +17,10 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
  timeout=setTimeout(()=>done(reject,Error("音源の読込が時間切れです")),10000);
  if(signal.aborted)abort();else if(media.error)fail();else ready();
 });
-export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{}}){
+export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{},onContextRate=()=>{}}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
  let ctx=null,core=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false,priorAudioSessionType;
- const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),slope:g.s,offset:g.b,general:g.geometryArgs}};
+ const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),general:g.geometryArgs}};
  const view=()=>{
   const p=active,media=p?.media;
   const playing=!!p&&(p.playIntent||p.tail);
@@ -43,7 +43,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  function tick(){frame=0;if(closed)return;view();if(active&&!active.media.paused||active?.tail)frame=requestAnimationFrame(tick)}
  function refresh(){view();if(!frame&&active&&(!active.media.paused||active.tail))frame=requestAnimationFrame(tick)}
  function context(){
-  if(!ctx){ctx=new AudioContext();ctx.addEventListener("statechange",()=>{if(active?.playIntent&&!active.disposed){if(ctx.state==="running")notice="";else notice="OSによる音声中断 · 再生意図を保持";}refresh()})}
+  if(!ctx){ctx=new AudioContext();onContextRate(ctx.sampleRate);ctx.addEventListener("statechange",()=>{if(active?.playIntent&&!active.disposed){if(ctx.state==="running")notice="";else notice="OSによる音声中断 · 再生意図を保持";}refresh()})}
   return ctx;
  }
  function prepare(){
