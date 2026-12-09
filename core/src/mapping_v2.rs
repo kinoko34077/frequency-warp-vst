@@ -152,7 +152,7 @@ mod tests{
  fn spec()->Spec{Spec{low:0.001,high:20000.,curvature:0.5,invert:0.,mode:Progression::Reciprocal,anchor:350.,slope:1.,shift_curvature:0.5,shift:0.}}
  fn boundary()->Boundary{Boundary{sample_rate:48000.,outside:Outside::Pass,reflection:1.,decay:0.}}
  #[test]fn signed_shift_independent_coordinate_oracle(){
-  for y in [-1000.,-25.,-0.001,0.,0.001,25.,1000.]{
+  for y in [-1000.0_f64,-25.,-0.001,0.,0.001,25.,1000.]{
    for q in [0.125,0.5,0.75,1.]{
     for u in [-2.,-0.3,0.,0.7,2.]{
      let r=100.;
@@ -167,7 +167,7 @@ mod tests{
   assert_eq!(signed_shift(-25.,100.,1.,0.25).unwrap(),0.);
  }
  #[test]fn logarithmic_limit_and_composition(){
-  for y in [-1000.,-25.,-0.001,0.,0.001,25.,1000.]{
+  for y in [-1000.0_f64,-25.,-0.001,0.,0.001,25.,1000.]{
    for u in [-2.,0.,2.]{
     let expected=if y==0.{0.}else{y*(y.signum()*u).exp()};
     approx(signed_shift(y,100.,0.,u).unwrap(),expected);
