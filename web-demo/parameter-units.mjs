@@ -4,6 +4,7 @@ const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const finite=x=>typeof x==="number"&&Number.isFinite(x);
 export const UNIT_KINDS=Object.freeze({
  frequency:Object.freeze(["hz","note","percent"]),
+ signedFrequency:Object.freeze(["hz","percent"]),
  frequencySamples:Object.freeze(["hz","note","percent","samples"]),
  ratio:Object.freeze(["ratio","semitones","cents","percent"]),
  fraction:Object.freeze(["percent"]),
@@ -19,7 +20,7 @@ export const PARAMETER_KIND=Object.freeze({
  invert:"fraction",curvature:"fraction","zero-reflect":"fraction",
  "zero-decay":"fraction",wet:"fraction","a-reverb":"fraction",
  "graph-log":"fraction","a-quality":"fraction",
- "axis-shift":"coordinate","crusher-bits":"integer","crusher-hold":"frequencySamples","a-band":"integer",
+ "axis-shift":"coordinate","affine-offset":"signedFrequency","crusher-bits":"integer","crusher-hold":"frequencySamples","a-band":"integer",
  denominator:"integer",numerator:"integer","harmonic-index":"integer"
 });
 export function compatibleUnits(parameter){

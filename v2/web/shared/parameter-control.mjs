@@ -1,0 +1,116 @@
+// Shared numeric-field extension (#79/#355), based on ATF's accepted direct
+// activation/draft contract. One owner for pointer recognition, not native
+// dblclick plus touch listeners. Consumer supplies validated atomic commands.
+import {parseView,formatView} from "../../parameter-units.mjs";
+import {snappedValue} from "../../parameter-binding.mjs";
+import {attachParameterContextMenu} from "../../parameter-context-menu.mjs";
+import {mountRangeStepButtons} from "./range-stepper.mjs";
+let tapCandidate=null;
+document.addEventListener("pointerdown",e=>{if(tapCandidate&&!tapCandidate.node.contains(e.target))tapCandidate=null;},true);
+function directActivation(node,activate){
+ let pressed=null,ready=false;
+ const clear=()=>{if(tapCandidate?.node===node)tapCandidate=null;pressed=null;ready=false;};
+ node.addEventListener("pointerdown",e=>{ready=false;if(e.button!==0||!node.readOnly){clear();return;}pressed={id:e.pointerId,x:e.clientX,y:e.clientY,at:performance.now()};});
+ node.addEventListener("pointercancel",clear);
+ node.addEventListener("pointerup",e=>{const p=pressed;pressed=null;if(!p||p.id!==e.pointerId||!node.readOnly){clear();return;}const now=performance.now();if(now-p.at>350||Math.hypot(e.clientX-p.x,e.clientY-p.y)>10){clear();return;}const first=tapCandidate;if(first?.node===node&&now-first.at<=450&&Math.hypot(e.clientX-first.x,e.clientY-first.y)<=18){tapCandidate=null;ready=true;}else tapCandidate={node,x:e.clientX,y:e.clientY,at:now};});
+ node.addEventListener("click",e=>{if(!ready||e.button!==0||!node.readOnly)return;clear();e.preventDefault();activate();});
+ node.addEventListener("contextmenu",clear);
+ node.addEventListener("keydown",e=>{if(node.readOnly&&(e.key==="Enter"||e.key==="F2")){clear();e.preventDefault();activate();}});
+}
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const formatNumber=x=>Math.abs(x)>=1e7||x!==0&&Math.abs(x)<.001?x.toExponential(3):String(Number(x.toPrecision(8)));
+export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,step,propose,begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
+ const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
+ root.className="parameter";
+ const head=doc.createElement("div");head.className="param-head";
+ const name=doc.createElement("span");name.className="param-label";name.textContent=label;
+ const main=doc.createElement("span");main.className="param-values";
+ head.append(name,main);root.append(head);
+ const secondary=doc.createElement("div");secondary.className="param-secondary";root.append(secondary);
+ const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
+ const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);
+ root.append(slider,message);
+ const fields=[];let draft=null,pointer=null,keys=false,stepPointer=null,stepPending=false;
+ function viewValue(unit,exact=false){
+  const v=binding.value;
+  if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "—";
+  if(unit==="hz"||unit==="ratio"||unit==="coordinate"||unit==="integer")return exact?String(v):formatNumber(v);
+  return String(formatView(v,unit,{id:d.id,toRail:rail.toPosition,digits:exact?10:unit==="note"?1:1}));
+ }
+ function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
+ function activate(field,unit){
+  if(draft){draft.field.focus({preventScroll:true});return;}
+  draft={field,unit,initial:viewValue(unit,true)};
+  if(doc.activeElement===field)field.blur();
+  field.readOnly=false;field.value=draft.initial==="—"?"":draft.initial;draft.initial=field.value;
+  field.focus({preventScroll:true});try{field.select()}catch{}
+ }
+ function commitDraft(){
+  if(!draft)return;
+  const {field,unit,initial}=draft,raw=field.value;
+  if(raw===initial){discard();field.blur();return;}
+  try{
+   if(!raw.trim())throw Error("値を入力してください");
+   const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition});
+   if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
+   if(!propose(key,next))throw Error("変換可能範囲外");
+   discard();field.blur();
+  }catch(e){field.setAttribute("aria-invalid","true");message.textContent=e.message||"有効な値を指定してください";}
+ }
+ for(const [unit,index] of views.map((u,i)=>[u,i])){
+  const field=doc.createElement("input");field.type="text";field.id=unit==="note"?key+"-note":unit==="hz"?key+"-hz":unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":"offset";field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=unit==="note"?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
+  field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
+  const target=index===0?main:secondary;target.append(field);if(unit!=="note"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";target.append(u);}
+  fields.push({field,unit});
+  directActivation(field,()=>activate(field,unit));
+  field.addEventListener("input",()=>{if(draft?.field===field){field.removeAttribute("aria-invalid");message.textContent="";}});
+  field.addEventListener("change",e=>e.stopImmediatePropagation(),true);
+  field.addEventListener("keydown",e=>{if(field.readOnly||e.isComposing)return;if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.stopPropagation();if(e.key==="Enter")commitDraft();else{discard();field.blur();}}});
+  for(const type of ["pointerdown","contextmenu"])field.addEventListener(type,e=>{if(!field.readOnly)e.stopImmediatePropagation();},true);
+ }
+ const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.textContent="⌁";snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(d.units.includes("note")){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
+ function refresh(){
+  const pos=rail.toPosition(binding.value),outside=pos<0||pos>1;
+  slider.dataset.outside=String(outside);slider.value=String(clamp(pos,0,1));
+  slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";
+  slider.setAttribute("aria-valuetext",viewValue(views[0])+ (outside?"（レール範囲外）":""));
+  snapButton.setAttribute("aria-pressed",String(getSnap()));
+  slider.title=spanLabel(getSpan())+(outside?"・指定値は範囲外（保持）":"");
+  for(const {field,unit} of fields){
+   field.dataset.canonicalValue=String(binding.value);
+   if(field.readOnly)field.value=viewValue(unit);
+  }
+ }
+ const start=()=>{discard();begin();};
+ const changeRail=e=>{
+  const p=Number(slider.value);let v=rail.fromPosition(p);
+  if(d.units.includes("integer"))v=Math.round(v);
+  else if(d.units.includes("note")&&getSnap()&&!e.altKey&&!e.ctrlKey&&p>0&&p<1)v=snappedValue(d,v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
+  if(!propose(key,v))message.textContent="変換可能範囲外";else message.textContent="";
+  refresh();
+ };
+ slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;pointer=e.pointerId;start();});
+ slider.addEventListener("input",e=>{if(pointer===null&&!keys){start();changeRail(e);end();}else changeRail(e);});
+ slider.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key))return;if(!keys){keys=true;start();}});
+ slider.addEventListener("keyup",()=>{if(keys){keys=false;end();}});
+ slider.addEventListener("blur",()=>{if(keys){keys=false;end();}});
+ const finalizePointer=(e,abort=false)=>{if(pointer!==null&&(e===null||e.pointerId===pointer)){pointer=null;abort?cancel():end();}if(stepPointer!==null&&(e===null||e.pointerId===stepPointer)){stepPointer=null;queueMicrotask(()=>abort?cancel():end());}};
+ doc.addEventListener("pointerup",e=>finalizePointer(e),true);doc.addEventListener("pointercancel",e=>finalizePointer(e,true),true);
+ slider.addEventListener("lostpointercapture",e=>finalizePointer(e,true));
+ window.addEventListener("blur",()=>{if(keys){keys=false;end();}finalizePointer(null,true);});
+ doc.addEventListener("visibilitychange",()=>{if(doc.hidden){if(keys){keys=false;end();}finalizePointer(null,true);}});
+ const stepper=mountRangeStepButtons(slider,{onAttempt:()=>{if(stepPointer===null&&!stepPending){stepPending=true;start();queueMicrotask(()=>{stepPending=false;end();});}},onStep:direction=>{const next=clamp(step(binding.value,direction),d.min,d.max);return next!==binding.value&&propose(key,next);}});
+ stepper.root.addEventListener("pointerdown",e=>{if(!e.target.closest(".range-step")||e.button!==0)return;stepPointer=e.pointerId;start();},true);
+ // The common context-menu owner implements touch release-click suppression.
+ const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
+ attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
+  if(node.matches("input")&&!node.readOnly)return [];
+  return [...spans.map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{setSpan(span);refresh();onViewChange();}})),
+   ...(d.units.includes("note")?[{label:"音高吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
+   {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
+   {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields[0].field);}}];
+ }});
+ for(const {field} of fields)field.addEventListener("keydown",e=>{if(field.readOnly&&e.altKey&&e.key==="ArrowDown"){e.preventDefault();openWheel(key,field);}});
+ refresh();
+ return {refresh,discard};
+}

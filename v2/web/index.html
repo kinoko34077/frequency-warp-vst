@@ -1,17 +1,14 @@
 <!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Frequency Warp v2 — Mapping Preview</title><link rel="stylesheet" href="./style.css"></head>
-<body><header><h1>Frequency Warp <small>v2 / α1</small></h1><a href="../">Legacy v1</a></header>
-<p class="notice">数理プレビュー · 線形倍音配置のみ（音響処理未接続）</p>
-<main><section class="visual" aria-label="周波数写像">
-<h2>周波数写像 <span>Hz</span></h2>
-<svg id="graph" viewBox="0 0 360 260" role="img" aria-label="入力周波数と符号付き変換先"><g id="grid"></g><line id="identity" class="identity"/><path id="curve" class="curve"/><g id="points"></g><text x="180" y="254" text-anchor="middle">入力周波数 Hz</text><text x="12" y="120" transform="rotate(-90 12 120)" text-anchor="middle">変換先 Hz</text></svg>
-<div class="legend"><span>── 変換</span><span>┄ 原音</span><span>● 倍音</span></div>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Frequency Warp v2 — Mapping Workbench</title><link rel="stylesheet" href="../parameter-context-menu.css"><link rel="stylesheet" href="../digit-wheel-picker.css"><link rel="stylesheet" href="./style.css"></head>
+<body><header class="toolbar"><h1>Frequency Warp <small>v2 / α2候補</small></h1><div class="toolbar-actions"><button id="undo" title="元に戻す" aria-label="元に戻す" disabled>↶</button><button id="redo" title="やり直す" aria-label="やり直す" disabled>↷</button><button id="reset" title="変換を初期値へ" aria-label="変換を初期値へ">⟲</button><details class="help"><summary aria-label="操作ヘルプ">ⓘ</summary><div>レールで調整。数値はダブルタップ／クリック・Enter・F2で編集、Enter確定・Esc取消。長押し／右クリックで範囲・吸着・桁ロール。グラフの点を動かすと変換が変化。＋／−で拡縮、全体で表示を調整。<br>倍音目標を調整すると連動し、手動変換を調整すると目標を保持したまま手動へ移る。<br><a href="../">旧版（実音響処理）</a></div></details></div></header>
+<main>
+<section class="visual" aria-label="周波数写像">
+<div class="section-heading"><h2>周波数写像</h2><span id="graph-mode"></span><div class="graph-actions"><button id="zoom-out" aria-label="グラフ縮小">−</button><button id="zoom-in" aria-label="グラフ拡大">＋</button><button id="fit" aria-label="グラフ全体表示">全体</button></div></div>
+<svg id="graph" viewBox="0 0 360 228" aria-label="入力周波数と符号付き変換先。操作点をドラッグして編集"><defs><clipPath id="plot-clip"><rect x="57" y="10" width="291" height="177"/></clipPath></defs><g id="grid"></g><g clip-path="url(#plot-clip)"><rect id="negative-zone" x="57" width="291" fill="#ad6363" opacity=".1"/><line id="zero-line" class="zero"/><line id="identity" class="identity"/><path id="curve" class="curve"/><g id="points"></g><g id="handles"><circle id="handle-first" class="handle" r="8" tabindex="0" role="button" aria-label="第1倍音操作点"/><circle id="handle-second" class="handle" r="8" tabindex="0" role="button" aria-label="傾き操作点"/></g></g><text x="201" y="224" text-anchor="middle">入力 Hz</text><text x="9" y="99" transform="rotate(-90 9 99)" text-anchor="middle">変換先 Hz</text></svg>
+<svg id="harmonic-plot" viewBox="0 0 360 68" aria-label="入力と変換先の倍音列"><g id="harmonic-lines"></g></svg>
+<div class="legend"><span>── 変換</span><span>┄ 原音</span><span>● 操作点</span><span>赤：負の変換先</span><span id="offscreen"></span></div>
 </section>
-<section class="goal"><h2>倍音配置 <span>目標 → 写像</span></h2>
-<div class="freq"><label for="f-note">元基音 F</label><input id="f-note" aria-label="元基音 音高" autocomplete="off"><input id="f-hz" aria-label="元基音 Hz" inputmode="decimal" autocomplete="off"><small>Hz</small></div>
-<div class="freq"><label for="v-note">仮想基音 V</label><input id="v-note" aria-label="仮想基音 音高" autocomplete="off"><input id="v-hz" aria-label="仮想基音 Hz" inputmode="decimal" autocomplete="off"><small>Hz</small></div>
-<div class="counts"><label>倍音番号間隔<input id="interval" inputmode="numeric" aria-label="倍音番号間隔"></label><label>開始倍音番号<input id="first" inputmode="numeric" aria-label="開始倍音番号"></label></div>
-<div class="actions"><button id="undo" disabled>戻す</button><button id="redo" disabled>やり直す</button><button id="reset">初期値</button></div>
-</section><section class="mapping"><h2>共通写像 <span>連動結果</span></h2><dl><dt>傾き s</dt><dd id="slope">—</dd><dt>移動量 b (Hz)</dt><dd id="offset">—</dd><dt>移動 u (基準 F)</dt><dd id="u">—</dd></dl><p id="equation"></p><p class="sub">負の変換先は境界処理前の値。反射・非線形変換は設計中。</p></section>
-<section class="harmonics"><h2>倍音対応 <span>理論値</span></h2><table><thead><tr><th>元</th><th>入力 Hz</th><th>先</th><th>出力 Hz</th><th>音高</th></tr></thead><tbody id="rows"></tbody></table></section>
-</main><footer><span id="status" role="status">数理エンジン読込中…</span><span>音響 DSP / WAV 未接続</span></footer><script type="module" src="./app.mjs"></script></body></html>
+<section class="mapping"><div class="section-heading"><h2>手動変換</h2><span id="mapping-mode"></span></div><div id="s-control"></div><div id="b-control"></div><details class="formula"><summary>数式・導出値</summary><output id="equation"></output><div>移動 u（基準 F の線形例） <output id="u"></output></div><div>符号付き理論値。境界処理前。</div></details></section>
+<section class="goal"><div class="section-heading"><h2>倍音配置</h2><label class="link"><input type="checkbox" id="goal-link" checked>連動</label></div><div id="f-control"></div><div id="v-control"></div><div id="m-control"></div><div id="n-control"></div><output id="goal-status" aria-live="polite"></output></section>
+<details class="harmonics"><summary>倍音対応・理論値</summary><table><thead><tr><th>元</th><th>入力 Hz</th><th>目標番号</th><th>出力 Hz</th><th>音高</th></tr></thead><tbody id="rows"></tbody></table></details>
+</main><footer><span id="status" role="status">数理エンジン読込中…</span><span>線形写像・理論表示のみ／音響未接続</span><a href="../">旧版</a></footer><script type="module" src="./app.mjs"></script></body></html>
