@@ -15,17 +15,11 @@ smtg_add_vst3plugin(FrequencyWarpShell
     src/win32_engine_editor.h)
 # Official Rust Wasmi engine is linked once into installed fixed shell.
 # User-provided .fwengine remains an isolated WASM package, never a native DLL.
-if(NOT DEFINED FW_NATIVE_ARCHIVE OR NOT EXISTS "${FW_NATIVE_ARCHIVE}")
-  message(FATAL_ERROR "Build fwengine-runtime staticlib and supply FW_NATIVE_ARCHIVE")
-endif()
-add_library(FrequencyWarpNativeRuntime STATIC IMPORTED GLOBAL)
-set_target_properties(FrequencyWarpNativeRuntime PROPERTIES
-  IMPORTED_LOCATION "${FW_NATIVE_ARCHIVE}")
+include(cmake/native-runtime.cmake)
+fw_import_native_runtime(FrequencyWarpNativeRuntime)
 target_link_libraries(FrequencyWarpShell PRIVATE sdk FrequencyWarpNativeRuntime)
 if(WIN32)
-  target_link_libraries(FrequencyWarpShell PRIVATE ws2_32 bcrypt userenv ntdll advapi32 user32 gdi32 comctl32 comdlg32 shell32)
-elseif(UNIX)
-  target_link_libraries(FrequencyWarpShell PRIVATE pthread dl m)
+  target_link_libraries(FrequencyWarpShell PRIVATE user32 gdi32 comctl32 comdlg32 shell32)
 endif()
 target_compile_features(FrequencyWarpShell PRIVATE cxx_std_17)
 # UI-2: explicit, pinned official WebView2 SDK prototype. This does not
@@ -109,10 +103,4 @@ add_test(NAME fw_stream_host_events_test COMMAND fw_stream_host_events_test)
 add_executable(fw_ui_digest_ffi_test tests/ui_digest_ffi_test.cpp)
 target_compile_features(fw_ui_digest_ffi_test PRIVATE cxx_std_17)
 target_link_libraries(fw_ui_digest_ffi_test PRIVATE FrequencyWarpNativeRuntime)
-if(WIN32)
-  target_link_libraries(fw_ui_digest_ffi_test PRIVATE
-    ws2_32 bcrypt userenv ntdll advapi32 user32 gdi32 comctl32 comdlg32 shell32)
-elseif(UNIX)
-  target_link_libraries(fw_ui_digest_ffi_test PRIVATE pthread dl m)
-endif()
 add_test(NAME fw_ui_digest_ffi_test COMMAND fw_ui_digest_ffi_test)
