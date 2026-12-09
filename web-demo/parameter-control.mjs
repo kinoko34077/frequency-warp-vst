@@ -1,10 +1,10 @@
 // Shared numeric-field extension (#79/#355), based on ATF's accepted direct
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
-import {parseView,formatView} from "../../parameter-units.mjs";
-import {snappedValue} from "../../parameter-binding.mjs";
-import {attachParameterContextMenu,parameterSnapBypassed} from "../../parameter-context-menu.mjs";
-import {mountRangeStepButtons} from "./range-stepper.mjs";
+import {parseView,formatView} from "./parameter-units.mjs";
+import {snappedValue} from "./parameter-binding.mjs";
+import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
+import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
 let tapCandidate=null;
 document.addEventListener("pointerdown",e=>{if(tapCandidate&&!tapCandidate.node.contains(e.target))tapCandidate=null;},true);
 function directActivation(node,activate){
@@ -41,7 +41,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
  function activate(field,unit){
   if(draft){draft.field.focus({preventScroll:true});return;}
-  draft={field,unit,initial:viewValue(unit,true),fromRail:rail.fromPosition,span:[...getSpan()]};
+  draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()]};
   if(doc.activeElement===field)field.blur();
   field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
   field.focus({preventScroll:true});try{field.select()}catch{}

@@ -3,7 +3,10 @@ on:
   pull_request:
     paths:
       - 'v2/**'
-      - 'web-demo/parameter-*.mjs'
+      - 'web-demo/parameter-*'
+      - 'web-demo/shared-control/**'
+      - 'web-demo/stage-pages*'
+      - 'web-demo/capability-reuse-check*'
       - 'web-demo/digit-wheel-picker*'
       - '.github/workflows/v2-mapping-tests.yml'
       - '.github/workflows/pages.yml'
@@ -11,7 +14,10 @@ on:
     branches: [main, 'v2/**']
     paths:
       - 'v2/**'
-      - 'web-demo/parameter-*.mjs'
+      - 'web-demo/parameter-*'
+      - 'web-demo/shared-control/**'
+      - 'web-demo/stage-pages*'
+      - 'web-demo/capability-reuse-check*'
       - 'web-demo/digit-wheel-picker*'
       - '.github/workflows/v2-mapping-tests.yml'
       - '.github/workflows/pages.yml'
@@ -32,9 +38,8 @@ jobs:
         with:
           node-version: '22'
       - run: |
-          node --test v2/web/workbench-model.test.mjs
+          node --test v2/web/workbench-model.test.mjs web-demo/capability-reuse-check.test.mjs
           node --test web-demo/stage-pages.test.mjs
-          node web-demo/stage-pages.mjs core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm
-          node --input-type=module -e 'import {stageSite} from "./web-demo/stage-pages.mjs"; await stageSite({sourceDir:"v2/web",outputDir:"_site/v2",wasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
+          node --input-type=module -e 'import {stageWorkbenchSite} from "./web-demo/stage-pages.mjs"; await stageWorkbenchSite({legacyWasmPath:"core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",mappingWasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
           npm install --no-save --no-package-lock puppeteer-core@24
           node --test v2/web/preview.test.mjs

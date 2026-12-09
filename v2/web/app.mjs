@@ -1,7 +1,7 @@
 import {hzToNoteCents,hzToMidi,midiToHz} from "../parameter-units.mjs";
 import {defineParameter,createParameterBinding} from "../parameter-binding.mjs";
 import {createDigitWheelPicker} from "../digit-wheel-picker.mjs";
-import {mountParameterControl} from "./shared/parameter-control.mjs";
+import {mountParameterControl} from "../parameter-control.mjs";
 import {initialState,resolve,createWorkbench,migrate} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 const $=id=>document.getElementById(id);
@@ -90,7 +90,7 @@ function render(){
  $("equation").textContent="f′ = "+fmt(g.s)+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
  $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked?"導出値":"手動";
  $("spacing-keep").setAttribute("aria-pressed",String(g.keep));$("spacing-target").setAttribute("aria-pressed",String(!g.keep));
- $("goal-status").textContent=g.linked?"":"未連動 · 目標設定のみ";
+ $("goal-status").textContent=g.linked?"":"目標のみ";
  $("goal-status").hidden=g.linked;
  renderGraph();renderHistory();
 }

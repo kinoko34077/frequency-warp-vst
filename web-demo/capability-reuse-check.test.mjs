@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {auditUnitConsumer,auditWebModuleTree,auditStaticMarkup,auditSharedControlStyles} from "./capability-reuse-check.mjs";
+import {auditUnitConsumer,auditWebModuleTree,auditStaticMarkup,auditSharedControlStyles,auditWorkbenchModuleTree,auditPinnedControlProvider} from "./capability-reuse-check.mjs";
 import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -86,3 +86,5 @@ test("G5: tree scan actually includes classic JS and static document/CSS",()=>{
     assert.match(result,/style\.css: shared standard range/);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test("purpose workbench uses canonical control and unchanged upstream pin",()=>{assert.deepEqual(auditWorkbenchModuleTree(),[]);assert.deepEqual(auditPinnedControlProvider(),[]);});
