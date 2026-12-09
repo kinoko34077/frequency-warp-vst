@@ -149,7 +149,28 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
   end(owner){if(!transaction||transaction.owner!==owner)return;const prior=transaction.initial;transaction=null;if(!equal(prior.model,current.model)){push(undo,prior);redo.length=0;commit();}else render();},
   cancel(owner){if(!transaction||transaction.owner!==owner)return;const prior=transaction.initial;transaction=null;set(prior);},
   history(back){if(transaction)return false;const from=back?undo:redo,to=back?redo:undo;if(!from.length)return false;push(to,current);current=from.pop();commit();return true;},
-  restore(model){if(transaction)return false;try{const p=resolve(engine,model);if(equal(p.model,current.model))return true;push(undo,current);redo.length=0;current=p;commit();return true}catch{return false}}
+  // Restore a settings snapshot and optional view in one transaction.
+  // Validate before touching view/history; persist only after successful render.
+  restore(model,{applyView,rollbackView}={}){
+   if(transaction)return false;
+   lastError="";
+   let next;try{next=resolve(engine,model)}catch(e){lastError=e.message;return false;}
+   const changed=!equal(next.model,current.model);
+   if(!changed&&!applyView)return true;
+   const prior=current,oldUndo=[...undo],oldRedo=[...redo];
+   try{
+    applyView?.();
+    if(changed){push(undo,prior);redo.length=0;current=next;}
+    render();onCommit(current.model);
+    return true;
+   }catch(e){
+    current=prior;undo.splice(0,undo.length,...oldUndo);redo.splice(0,redo.length,...oldRedo);
+    lastError=e.message||"復元できない記録";
+    try{rollbackView?.()}catch{}
+    try{render()}catch{}
+    return false;
+   }
+  }
  };
 }
 
