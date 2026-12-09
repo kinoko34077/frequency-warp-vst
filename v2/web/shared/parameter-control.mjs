@@ -82,7 +82,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
    if(field.readOnly)field.value=viewValue(unit);
   }
  }
- const start=()=>{discard();begin();};
+ const start=()=>{if(!begin())return false;discard();return true;};
  const changeRail=e=>{
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
@@ -90,12 +90,12 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   if(!propose(key,v))message.textContent="変換可能範囲外";else message.textContent="";
   refresh();
  };
- slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;pointer=e.pointerId;start();});
- slider.addEventListener("input",e=>{if(pointer===null&&!keys){start();changeRail(e);end();}else changeRail(e);});
+ slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;if(!start()){e.preventDefault();return;}pointer=e.pointerId;});
+ slider.addEventListener("input",e=>{if(pointer===null&&!keys){if(!start()){refresh();return;}changeRail(e);end();}else changeRail(e);});
  slider.addEventListener("keydown",e=>{
   if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key))return;
   e.preventDefault();
-  if(!keys){keys=true;start();}
+  if(!keys){if(!start())return;keys=true;}
   const direction=["ArrowLeft","ArrowDown","PageDown"].includes(e.key)?-1:1;
   let next=binding.value;
   if(e.key==="Home"||e.key==="End")next=rail.fromPosition(e.key==="Home"?0:1);
@@ -110,8 +110,8 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  slider.addEventListener("lostpointercapture",e=>finalizePointer(e,true));
  window.addEventListener("blur",()=>{if(keys){keys=false;end();}finalizePointer(null,true);});
  doc.addEventListener("visibilitychange",()=>{if(doc.hidden){if(keys){keys=false;end();}finalizePointer(null,true);}});
- const stepper=mountRangeStepButtons(slider,{onAttempt:()=>{if(stepPointer===null&&!stepPending){stepPending=true;start();queueMicrotask(()=>{stepPending=false;end();});}},onStep:direction=>{const next=clamp(step(binding.value,direction),d.min,d.max);return next!==binding.value&&propose(key,next);}});
- stepper.root.addEventListener("pointerdown",e=>{if(!e.target.closest(".range-step")||e.button!==0)return;stepPointer=e.pointerId;start();},true);
+ const stepper=mountRangeStepButtons(slider,{onAttempt:()=>{if(stepPointer===null&&!stepPending){if(!start())return;stepPending=true;queueMicrotask(()=>{stepPending=false;end();});}},onStep:direction=>{const next=clamp(step(binding.value,direction),d.min,d.max);return next!==binding.value&&propose(key,next);}});
+ stepper.root.addEventListener("pointerdown",e=>{if(!e.target.closest(".range-step")||e.button!==0)return;if(!start()){e.preventDefault();e.stopImmediatePropagation();return;}stepPointer=e.pointerId;},true);
  // The common context-menu owner implements touch release-click suppression.
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
