@@ -55,7 +55,15 @@ function reset(k){if(k){const d=resolve(engine,initialState());propose(k,d[k]);}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
 function history(back){if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.history(back);}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
-const X=57,Y=10,W=291,H=291;
+const X=57,Y=10,W=291;let H=291;
+function fitGraphBox(){
+ const plot=$("graph"),width=plot.clientWidth,max=parseFloat(getComputedStyle(plot).maxHeight);
+ if(!width)return;
+ const height=Math.min(width*340/360,Number.isFinite(max)?max:Infinity),next=Math.max(120,Math.min(291,Math.floor(height/width*360-49)));
+ if(next===H)return;H=next;plot.setAttribute("viewBox","0 0 360 "+(H+49));
+ for(const id of ["graph-bg","clip-rect","band-zone"])$(id).setAttribute("height",H);
+ $("graph-x-label").setAttribute("y",H+46);const mid=Y+H/2;$("graph-y-label").setAttribute("y",mid);$("graph-y-label").setAttribute("transform","rotate(-90 9 "+mid+")");
+}
 const coord=f=>graphAxisCoordinate(f,2000,graphLog),hz=z=>graphAxisInverse(z,2000,graphLog);
 const blend=(a,b,t)=>a+(b-a)*t;
 const px=(x,v=view)=>X+W*(coord(x)-coord(v.xlo))/(coord(v.x)-coord(v.xlo));
@@ -94,7 +102,8 @@ function sampleHarmonics(g){
 }
 let gridKey="",lastSamples={rows:[],stride:1};
 function renderGraph(){
- const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLog]);
+ if(!graphGesture)fitGraphBox();
+ const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLog,H]);
  if(key!==gridKey){gridKey=key;const grid=$("grid");grid.replaceChildren();
   for(const {value:f,label} of projectionTicks(view.xlo,view.x,W*Math.abs(scale),56,f=>x(f)*Math.abs(scale))){
    const xx=x(f);grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("text",{x:xx,y:Y+H+12,"text-anchor":"middle"},label));
@@ -123,7 +132,7 @@ function renderGraph(){
  for(const [f,label] of [[g.low,"L"],[g.high,"H"],...(g.general?[[g.anchor,"A"]]:[])])if(f>=view.xlo&&f<=view.x){
   const xx=x(f);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"graph-guide"}),svg("text",{x:xx+2,y:Y+9,class:"graph-guide-label"},label));
  }
- const reflected=$("reflection-curve");reflected.replaceChildren();let main="",signed="",prev=null;
+ const reflected=$("reflection-curve"),reflectionPaths=new Map();let main="",signed="",prev=null;
  const n=Math.max(96,Math.min(512,Math.ceil(W*Math.abs(scale))));
  if(start<=end)for(let i=0;i<=n;i++){
   const f=i===0?start:i===n?end:fromX(blend(x(start),x(end),i/n)),raw=g.raw(f);
@@ -135,11 +144,12 @@ function renderGraph(){
    if(prev.distance>0||point.distance>0){
     signed+=d(prev.x,prev.y,point.x,point.y);
     const alpha=(prev.gain+point.gain)/2;
-    if(Number.isFinite(alpha)&&alpha>0&&[prev.out,point.out].every(Number.isFinite))reflected.append(svg("path",{d:d(prev.x,prev.out,point.x,point.out),class:"reflected-curve",opacity:clamp(alpha,0,1)}));
+    if(Number.isFinite(alpha)&&alpha>0&&[prev.out,point.out].every(Number.isFinite)){const bucket=Math.max(1,Math.round(clamp(alpha,0,1)*32))/32;reflectionPaths.set(bucket,(reflectionPaths.get(bucket)||"")+d(prev.x,prev.out,point.x,point.out));}
    }else main+=d(prev.x,prev.y,point.x,point.y);
   }
   prev=point;
  }
+ reflected.replaceChildren(...[...reflectionPaths].map(([opacity,d])=>svg("path",{d,class:"reflected-curve",opacity})));
  $("curve").setAttribute("d",main);$("signed-curve").setAttribute("d",signed);
  $("outside-curve").setAttribute("d",g.general&&g.outside?segment(l,Math.min(r,g.low),f=>f)+segment(Math.max(l,g.high),r,f=>f):"");
  const inside=(a,b)=>a>=view.xlo&&a<=view.x&&b>=view.lo&&b<=view.hi;
@@ -159,19 +169,20 @@ function renderGraph(){
  const strip=$("harmonic-lines"),lo=Math.min(view.xlo,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(coord(z)-coord(lo))/(coord(hi)-coord(lo));
  // One common multiplier for the whole output row, never a per-bar denominator.
  const gcd=(a,b)=>{while(b){const t=a%b;a=b;b=t}return a<0n?-a:a};
- const exact=g.linked&&g.goalExact;
+ const exact=g.linked&&g.goalExact&&rows.every(({k,y})=>{const expected=(g.n+(k-1)*g.m)*g.v;return Number.isFinite(expected)&&Math.abs(y-expected)<=64*Number.EPSILON*Math.max(1,Math.abs(y),Math.abs(expected));});
  const divisor=exact?gcd(BigInt(g.n),BigInt(g.m))||1n:1n;
- const unit=exact?Number(divisor)*g.v:g.f;
+ const unit=exact?Number(divisor)*g.v:g.f,common=exact&&g.keep,sourceUnit=common?unit:g.f;
+ const sourceLabel=k=>common?String(BigInt(k)*BigInt(g.m)/divisor):String(k);
  const ratioLabel=(k,hz)=>{
   if(exact)return String((BigInt(g.n)+(BigInt(k)-1n)*BigInt(g.m))/divisor);
   const v=hz/unit;if(!Number.isFinite(v))return "—";
   const label=fmt(v);return Number(label)===v?label:"≈"+label;
  };
  const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:60},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:51,x2:X+W,y2:51})];
- $("harmonic-plot").setAttribute("aria-label","倍音列。元はF単位、先は共通単位 "+fmt(unit)+" Hz。符号付き理論値");
- $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent="元：F　先："+fmt(unit)+" Hz/1";
+ $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値");
+ $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent=common?"共通単位 "+fmt(unit)+" Hz":"元：F　先："+fmt(unit)+" Hz/1";
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
- for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},String(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
+ for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},sourceLabel(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
  strip.replaceChildren(...children);
  if($("rows").closest("details").open)renderTable();
 }
@@ -232,7 +243,9 @@ function graphMove(e){
  const g=q.initial,f=g.general?g.anchor:(q.index+1)*g.f,y=g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
  if(g.general){const a=g.general,base=engine.fw_v2_general_raw(a.anchor,a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,0),u=engine.fw_v2_shift_for_target(base,g.raw(a.anchor)+dy,a.anchor,a.q);if(Number.isFinite(u))workbench.dispatch({type:"graph",u},"graph",g);}
  else if(g.linked&&g.goalExact){
-  const sx=dx?(p.x-q.start.x)/dx:W/(q.view.x-q.view.xlo),sy=dy?(q.start.y-p.y)/dy:H/(q.view.hi-q.view.lo);
+  const mx=p.x-q.start.x,my=q.start.y-p.y;
+  const sx=mx&&dx?mx/dx:graphLog===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);
+  const sy=my&&dy?my/dy:graphLog===0?H/(q.view.hi-q.view.lo):1/(fromY(py(y,q.view)-1,q.view)-y);
   if(sx>0&&sy>0)workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx,sy}),"graph",g);
  }
  else workbench.dispatch({type:"graph",s:q.index===0?g.s:g.s+dy/(2*g.f),b:q.index===0?g.b+dy:g.b},"graph",g);
