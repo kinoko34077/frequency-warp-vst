@@ -28,6 +28,7 @@ jobs:
       - name: Build native Rust Wasmi staticlib for real Windows plugin
         shell: bash
         run: |
+          cargo test --manifest-path fwengine-runtime/Cargo.toml --all-targets
           cargo build --release --lib --manifest-path fwengine-runtime/Cargo.toml
           test -f fwengine-runtime/target/release/fwengine_runtime.lib
       - name: Build shared canonical Rust core WASM and validate full website graph
