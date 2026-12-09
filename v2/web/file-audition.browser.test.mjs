@@ -42,20 +42,22 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   };
   await page.click("#audio-play");await page.waitForFunction(()=>!document.querySelector("audio").paused);
   await waitTone(512,249.5); // fresh neutral, original selected
+  assert.equal(await page.evaluate(()=>navigator.mediaSession?.playbackState),"playing");
   assert.equal(await page.$eval("#processing-engine",e=>e.value),"1");
   await page.click("#audio-wet");await waitTone(512,249.5);
-  // Explicit B maps a tone by exactly two bins at 48k/1024.
-  await page.focus("#offset");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("93.75");await page.keyboard.press("Enter");
-  await waitTone(605.75,512);
+  // Explicit B maps a tone by exactly two bins at the actual output Fs/1024.
+  const shift=await page.evaluate(()=>2*window.__actualOutput.context.sampleRate/1024);
+  await page.focus("#offset");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type(String(shift));await page.keyboard.press("Enter");
+  await waitTone(512+shift,512);
   await page.$eval("#processing-engine",e=>{e.value="0";e.dispatchEvent(new Event("change"))});
   const before=await page.$eval("audio",e=>e.currentTime);
-  await page.click("#audio-dry");await waitTone(512,605.75);
+  await page.click("#audio-dry");await waitTone(512,512+shift);
   assert.ok(await page.$eval("audio",e=>e.currentTime)>=before);
   await page.click("#audio-wet");
   await page.focus("#offset");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("128");await page.keyboard.press("Enter");
   await waitTone(640,512);
   await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
-  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);assert.equal(await page.evaluate(()=>navigator.mediaSession?.playbackState),"paused");
   await page.$eval("#audio-seek",e=>{e.value="4";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
   await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-4)<.05);
   assert.equal(await page.$eval("audio",e=>e.paused),true);

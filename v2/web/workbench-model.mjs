@@ -85,11 +85,12 @@ export function command(engine,current,action){
   if(!next.manual?.geometry)next={...next,manual:null,follow:true};
   else {const g=next.manual.geometry;if(g.a===0&&g.q===1){const v=next.virtual??next.f/next.m,s=engine.fw_v2_goal_slope(next.f,v,next.m,next.n),b=engine.fw_v2_goal_offset(next.f,v,next.m,next.n);next={...next,manual:{s,geometry:{...g,u:(b-(1-s)*g.anchor)/g.anchor}},follow:true};}}
  }
- if(p.linked&&(action.type==="edit"&&["s","b"].includes(action.key)||action.type==="graph"&&!p.goalExact&&!p.general)){
+ if(p.linked&&(action.type==="edit"&&(["s","b"].includes(action.key)||p.general&&geometryKeys.includes(action.key))||action.type==="graph"&&(!p.goalExact||p.general))){
   next={...next,follow:true};
   const c=resolve(engine,next),s=c.s,v=s*c.f/c.m,n=c.m+c.b/v,integer=Math.round(n);
-  if(!c.general&&v>0&&Number.isFinite(v)&&first(integer)&&Math.abs(n-integer)<=16*Number.EPSILON*Math.max(1,Math.abs(n))){
-   next={...next,n:integer,virtual:s===1&&p.keep?null:v};
+  if((!c.general||c.general.a===0&&c.general.q===1)&&v>0&&Number.isFinite(v)){
+   next={...next,virtual:s===1&&p.keep?null:v};
+   if(first(integer)&&Math.abs(n-integer)<=16*Number.EPSILON*Math.max(1,Math.abs(n)))next={...next,n:integer};
   }
  }
  if(p.linked&&action.type==="general"||p.linked&&p.general&&action.type==="edit"||p.linked&&p.general&&action.type==="graph")next={...next,follow:true};

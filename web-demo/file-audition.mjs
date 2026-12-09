@@ -139,7 +139,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  function startBridge(p,op){
   const el=p.mediaElement;if(!el||!p.bridgeRoute)return;
   p.bridgeInternalPause=false;
-  const fallback=()=>{if(p===active&&!p.disposed)switchAudioRoute(p,ctx,false);};
+  const fallback=()=>{if(p===active&&!p.disposed&&p.op===op&&p.playIntent)switchAudioRoute(p,ctx,false);};
   el.onpause=()=>{if(p!==active||p.bridgeInternalPause||!p.playIntent)return;if(document.hidden||navigator.mediaSession?.playbackState==="paused")stop(p);else fallback();};
   el.onwaiting=el.onstalled=el.onerror=fallback;
   el.onplaying=()=>{if(p===active&&p.playIntent&&!p.bridgeInternalPause)switchAudioRoute(p,ctx,true);};

@@ -56,7 +56,7 @@ const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.cr
 const X=57,Y=10,W=291,H=177;
 const px=(x,v=view)=>X+W*((x-v.xlo)/(v.x-v.xlo)),py=(y,v=view)=>Y+H*((v.hi-y)/(v.hi-v.lo));
 function fit(){const g=state(),x=g.general?Math.max(g.high,8*g.f):8*g.f,ys=g.general?Array.from({length:129},(_,i)=>g.raw(g.low+(g.high-g.low)*i/128)).filter(Number.isFinite):[g.b,g.target(g.f),g.target(x)],lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
-function zoom(scale){const mid=view.lo+(view.hi-view.lo)/2,half=(view.hi-view.lo)*scale/2,xw=(view.x-view.xlo)*scale,xlo=Math.max(0,view.xlo+((view.x-view.xlo)-xw)/2);const next={xlo,x:xlo+xw,lo:mid-half,hi:mid+half};if(validView(next)){view=next;renderGraph();save();}}
+function zoom(scale,axis){const mid=view.lo+(view.hi-view.lo)/2,half=(view.hi-view.lo)*scale/2,xw=(view.x-view.xlo)*scale,xlo=Math.max(0,view.xlo+((view.x-view.xlo)-xw)/2);const next=axis==="x"?{...view,xlo,x:xlo+xw}:axis==="y"?{...view,lo:mid-half,hi:mid+half}:{xlo,x:xlo+xw,lo:mid-half,hi:mid+half};if(validView(next)){view=next;renderGraph();save();}}
 /** Density-dependent sample indices; no fixed harmonic count. Include every
  * visible harmonic when legible, otherwise label the integer stride. */
 function sampleHarmonics(g){
@@ -135,7 +135,7 @@ function render(){
  $("link-label").textContent="連動";
  $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked&&g.goalExact?"連動":"直接変換";
  $("spacing-keep").setAttribute("aria-pressed",String(g.keep));$("spacing-target").setAttribute("aria-pressed",String(!g.keep));
- $("goal-status").textContent=g.linked?"目標と実際の配置に差あり":"目標のみ";
+ $("goal-status").textContent=g.linked?"目標との一致未確認":"目標のみ";
  $("goal-status").hidden=g.linked&&g.goalExact;
  renderGraph();renderHistory();audition?.update();
 }
@@ -154,7 +154,7 @@ function graphStart(e){
  }else{
   if(graphGesture?.kind==="edit")cancel("graph");
   const [a,b]=[...graphPointers.values()],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
-  graphGesture={kind:"pinch",view:{...view},mid,axisPinch:beginAxisPinch(a,b)};
+  graphGesture={kind:"pinch",view:{...view},mid,axisPinch:beginAxisPinch(a,b,Math.abs($("graph").getScreenCTM()?.a??1))};
  }
 }
 function changeView(next){if(validView(next)){view=next;renderGraph();}}
@@ -220,7 +220,7 @@ async function boot(){
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
  $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};
  $("spacing-keep").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:true}))render();};$("spacing-target").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:false}))render();};
- $("fit").onclick=fit;$("zoom-in").onclick=()=>zoom(.8);$("zoom-out").onclick=()=>zoom(1.25);
+ $("fit").onclick=fit;$("zoom-in").onclick=()=>zoom(.8,"x");$("zoom-out").onclick=()=>zoom(1.25,"x");$("zoom-y-in").onclick=()=>zoom(.8,"y");$("zoom-y-out").onclick=()=>zoom(1.25,"y");
  $("rows").closest("details").addEventListener("toggle",()=>{if($("rows").closest("details").open)renderTable();else $("rows").replaceChildren();});
  $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);resolve(engine,m);if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();loadView(item.data);if(workbench.restore(m)){render();save();$("recoveries").open=false;}}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
  const graph=$("graph");graph.addEventListener("pointerdown",graphStart);graph.addEventListener("pointermove",graphMove);graph.addEventListener("pointerup",e=>graphEnd(e));graph.addEventListener("pointercancel",e=>graphEnd(e,true));graph.addEventListener("lostpointercapture",e=>graphEnd(e,true));window.addEventListener("blur",graphAbort);document.addEventListener("visibilitychange",()=>{if(document.hidden)graphAbort();});
