@@ -8,6 +8,17 @@ export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295;
 export const MIN_V_HZ=MIN_F_HZ/MAX_HARMONIC;
 const frequency=(x,min)=>Number.isFinite(x)&&x>=min;
 const count=x=>Number.isInteger(x)&&x>=1&&x<=MAX_HARMONIC;
+export const geometryDefaults=()=>({low:MIN_F_HZ,high:16000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
+const geometryKeys=Object.keys(geometryDefaults());
+const sameGeometry=(a,b)=>a===b||!!a&&!!b&&geometryKeys.every(k=>Object.is(a[k],b[k]));
+export const geometryArgs=(g,s)=>[g.low,g.high,g.p,g.a,g.mode,g.anchor,s,g.q,g.u,g.outside,g.reflection,g.decay];
+function geometryRaw(engine,g,s,f){return engine.fw_v2_general_raw(f,...geometryArgs(g,s).slice(0,9))}
+function validateGeometry(engine,g,s){
+ if(!geometryKeys.every(k=>Number.isFinite(g[k]))||g.low<MIN_F_HZ||g.high<=g.low||g.anchor<g.low||g.anchor>g.high||
+ ![g.p,g.a,g.q,g.reflection,g.decay].every(x=>x>=0&&x<=1)||![0,1,2,3].includes(g.mode)||![0,1].includes(g.outside))
+  throw RangeError("帯域・基準点・変換係数の範囲を確認");
+ if(![g.low,g.anchor,g.high].every(f=>Number.isFinite(geometryRaw(engine,g,s,f))))throw RangeError("有限な一般写像を構成できません");
+}
 export function resolve(engine,model){
  const {f,m,n,virtual,manual}=model;
  if(!frequency(f,MIN_F_HZ))throw RangeError("元基音は0.001 Hz以上");
@@ -16,22 +27,36 @@ export function resolve(engine,model){
  const v=virtual===null?f/m:virtual;
  if(!frequency(v,MIN_V_HZ))throw RangeError("仮想基音が正の表現可能範囲外");
  const s=manual===null?engine.fw_v2_goal_slope(f,v,m,n):manual.s;
- const b=manual===null?engine.fw_v2_goal_offset(f,v,m,n):manual.b;
- const target=x=>engine.fw_v2_affine_target(s,b,x);
- if(![s,b,2*f,target(f),target(2*f)].every(Number.isFinite)||manual===null&&!(target(f)>0&&target(2*f)>0))throw RangeError("有限な線形写像を構成できません");
- return {model, f,v,m,n,s,b,linked:manual===null,keep:virtual===null,target};
+ const general=manual?.geometry??null;
+ if(general)validateGeometry(engine,general,s);
+ const b=general?geometryRaw(engine,general,s,general.anchor)-s*general.anchor:manual===null?engine.fw_v2_goal_offset(f,v,m,n):manual.b;
+ const raw=x=>general?geometryRaw(engine,general,s,x):engine.fw_v2_affine_target(s,b,x);
+ const target=x=>general&&(x<general.low||x>general.high)?general.outside?x:NaN:raw(x);
+ if(![s,b,2*f].every(Number.isFinite)||!general&&(![target(f),target(2*f)].every(Number.isFinite)||manual===null&&!(target(f)>0&&target(2*f)>0)))throw RangeError("有限な線形写像を構成できません");
+ return {model,f,v,m,n,s,b,...(general??geometryDefaults()),general,geometryArgs:general?geometryArgs(general,s):null,linked:manual===null,keep:virtual===null,target,raw};
 }
 export function command(engine,current,action){
  const p=current,model=p.model;
  let next=model;
  switch(action.type){
  case "reset": next=initialState(); break;
- case "link": next={...model,manual:action.value?null:{s:p.s,b:p.b}};break;
+ case "link": next={...model,manual:action.value?null:p.general?model.manual:{s:p.s,b:p.b}};break;
+ case "general":{
+  if(action.value===!!p.general)return p;
+  if(action.value){
+   const g=geometryDefaults();
+   g.u=(p.b-(1-p.s)*g.anchor)/g.anchor;
+   next={...model,manual:{s:p.s,geometry:g}};
+  }else next={...model,manual:{s:p.s,b:p.b}};
+  break;
+ }
  case "spacing": next={...model,virtual:action.value?null:p.v};break;
  case "edit":{
   const {key,value}=action;if(!Number.isFinite(value))throw RangeError("有限の数値を指定してください");
   if(Object.is(value,p[key]))return p;
-  if(key==="s"||key==="b")next={...model,manual:{s:p.s,b:p.b,[key]:value}};
+  if(p.general&&geometryKeys.includes(key))next={...model,manual:{s:p.s,geometry:{...p.general,[key]:value}}};
+  else if(key==="s"&&p.general)next={...model,manual:{s:value,geometry:p.general}};
+  else if(key==="s"||key==="b")next={...model,manual:{s:p.s,b:p.b,[key]:value}};
   else if(key==="v")next={...model,virtual:value};
   else if(["f","m","n"].includes(key))next={...model,[key]:value};
   else throw RangeError("未対応の操作");
@@ -39,7 +64,8 @@ export function command(engine,current,action){
  }
  case "graph":{
   const {f,v,s,b}=action;
-  if(p.linked)next={...model,f,virtual:p.keep?null:v};
+  if(p.general)next={...model,manual:{s:p.s,geometry:{...p.general,u:action.u}}};
+  else if(p.linked)next={...model,f,virtual:p.keep?null:v};
   else next={...model,manual:{s,b}};
   break;
  }
@@ -47,10 +73,10 @@ export function command(engine,current,action){
  }
  return equal(model,next)?p:resolve(engine,next);
 }
-export function equal(a,b){return ["f","m","n","virtual"].every(k=>Object.is(a[k],b[k]))&&(a.manual===null&&b.manual===null||a.manual!==null&&b.manual!==null&&Object.is(a.manual.s,b.manual.s)&&Object.is(a.manual.b,b.manual.b));}
+export function equal(a,b){return ["f","m","n","virtual"].every(k=>Object.is(a[k],b[k]))&&(a.manual===null&&b.manual===null||a.manual!==null&&b.manual!==null&&Object.is(a.manual.s,b.manual.s)&&Object.is(a.manual.b,b.manual.b)&&sameGeometry(a.manual.geometry,b.manual.geometry));}
 export function migrate(raw){
  if(!raw||typeof raw!=="object")throw RangeError("保存値がありません");
- if("virtual" in raw&&"manual" in raw)return {f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,manual:raw.manual===null?null:{s:raw.manual.s,b:raw.manual.b}};
+ if("virtual" in raw&&"manual" in raw)return {f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,manual:raw.manual===null?null:raw.manual.geometry?{s:raw.manual.s,geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.manual.geometry[k]]))}:{s:raw.manual.s,b:raw.manual.b}};
  // α2: preserve accepted values; do not infer keep-spacing from equality.
  if(typeof raw.linked!=="boolean")throw RangeError("保存形式が不明");
  return {f:raw.f,m:raw.m,n:raw.n,virtual:raw.v,manual:raw.linked?null:{s:raw.s,b:raw.b}};

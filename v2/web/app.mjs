@@ -2,20 +2,29 @@ import {hzToNoteCents,hzToMidi,midiToHz} from "../parameter-units.mjs";
 import {defineParameter,createParameterBinding} from "../parameter-binding.mjs";
 import {createDigitWheelPicker} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,linkedGraphDrag} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,linkedGraphDrag,geometryDefaults} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 const $=id=>document.getElementById(id);
-const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[1,64],s:[-4,4],b:[-2000,2000]};
+const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[1,64],s:[-4,4],b:[-2000,2000],low:[.001,20000],high:[20,24000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],u:[-4,4],reflection:[0,1],decay:[0,1]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
-const snaps={f:true,v:true};
+const snaps={f:true,v:true,low:true,high:true,anchor:true};
 const configs={
  f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
  v:["virtual-root-h","仮想基音 V",MIN_V_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
  m:["denominator","倍音番号間隔",1,MAX_HARMONIC,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
  n:["harmonic-index","開始倍音番号",1,MAX_HARMONIC,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
  s:["axis-slope","傾き s",-Number.MAX_VALUE,Number.MAX_VALUE,["ratio","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
- b:["affine-offset","移動 b",-Number.MAX_VALUE,Number.MAX_VALUE,["hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]]
+ b:["affine-offset","移動 b",-Number.MAX_VALUE,Number.MAX_VALUE,["hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]],
+ low:["low","下限 L",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
+ high:["high","上限 H",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[20,24000],[200,20000],[.001,20000]]],
+ anchor:["axis-pivot","基準 A",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
+ p:["curvature","反転曲率",0,1,["percent"],[[0,1]]],
+ a:["invert","反転量",0,1,["percent"],[[0,1]]],
+ q:["shift-curvature","移動曲率",0,1,["percent"],[[0,1]]],
+ u:["axis-shift","移動 u",-Number.MAX_VALUE,Number.MAX_VALUE,["coordinate","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
+ reflection:["zero-reflect","反射量",0,1,["percent"],[[0,1]]],
+ decay:["zero-decay","反射減衰",0,1,["percent"],[[0,1]]]
 };
 
 const keys=Object.keys(configs),bindings={},controls={};
@@ -30,7 +39,7 @@ function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinit
 function save(){if(workbench.owner!==null)return;storage.save({state:state().model,view,spans,snaps});}
 function loadView(raw){
  for(const k of keys){const s=raw?.spans?.[k];if(configs[k][5].some(a=>a[0]===s?.[0]&&a[1]===s?.[1]))spans[k]=s;}
- for(const k of ["f","v"])if(typeof raw?.snaps?.[k]==="boolean")snaps[k]=raw.snaps[k];
+ for(const k of Object.keys(snaps))if(typeof raw?.snaps?.[k]==="boolean")snaps[k]=raw.snaps[k];
  const candidate={xlo:0,...raw?.view};if(validView(candidate))view=candidate;
 }
 const begin=owner=>workbench.begin(owner),end=owner=>workbench.end(owner),cancel=owner=>workbench.cancel(owner);
@@ -41,7 +50,7 @@ function history(back){if(workbench.owner!==null)return;for(const c of Object.va
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
 const X=57,Y=10,W=291,H=177;
 const px=(x,v=view)=>X+W*((x-v.xlo)/(v.x-v.xlo)),py=(y,v=view)=>Y+H*((v.hi-y)/(v.hi-v.lo));
-function fit(){const g=state(),x=8*g.f,y1=g.target(g.f),y8=g.target(x),lo=Math.min(0,g.b,y1,y8),hi=Math.max(x,0,g.b,y1,y8),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
+function fit(){const g=state(),x=g.general?Math.max(g.high,8*g.f):8*g.f,ys=g.general?Array.from({length:129},(_,i)=>g.raw(g.low+(g.high-g.low)*i/128)).filter(Number.isFinite):[g.b,g.target(g.f),g.target(x)],lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
 function zoom(scale){const mid=view.lo+(view.hi-view.lo)/2,half=(view.hi-view.lo)*scale/2,xw=(view.x-view.xlo)*scale,xlo=Math.max(0,view.xlo+((view.x-view.xlo)-xw)/2);const next={xlo,x:xlo+xw,lo:mid-half,hi:mid+half};if(validView(next)){view=next;renderGraph();save();}}
 /** Density-dependent sample indices; no fixed harmonic count. Include every
  * visible harmonic when legible, otherwise label the integer stride. */
@@ -66,22 +75,28 @@ function renderGraph(){
   for(const [k,v] of Object.entries({x1:X,x2:X+W,y1:zero,y2:zero}))$("zero-line").setAttribute(k,v);
   for(const [k,v] of Object.entries({x1:x(view.xlo),y1:y(view.xlo),x2:x(view.x),y2:y(view.x)}))$("identity").setAttribute(k,v);
  }
- const samples=[Math.max(Number.MIN_VALUE,view.xlo||view.x*1e-9),view.x].map(a=>[x(a),y(g.target(a))]);
  const safe=a=>Number.isFinite(a)?clamp(a,-100000,100000):Math.sign(a)*100000;
- $("curve").setAttribute("d",samples.every(p=>p.every(a=>!Number.isNaN(a)))?samples.map(([a,b],i)=>(i?"L":"M")+safe(a)+" "+safe(b)).join(" "):"");
+ const segment=(start,end,fn,count=2)=>{
+  if(end<start)return "";
+  const pts=Array.from({length:count},(_,i)=>{const f=i===count-1?end:start+(end-start)*i/(count-1);return [x(f),y(fn(f))]});
+  return pts.every(p=>p.every(Number.isFinite))?pts.map(([a,b],i)=>(i?"L":"M")+safe(a)+" "+safe(b)).join(" "):"";
+ };
+ const l=Math.max(Number.MIN_VALUE,view.xlo||view.x*1e-9),r=view.x;
+ $("curve").setAttribute("d",g.general?segment(Math.max(l,g.low),Math.min(r,g.high),g.raw,192):segment(l,r,g.target));
+ $("outside-curve").setAttribute("d",g.general&&g.outside?segment(l,Math.min(r,g.low),f=>f)+segment(Math.max(l,g.high),r,f=>f):"");
  const inside=(a,b)=>a>=view.xlo&&a<=view.x&&b>=view.lo&&b<=view.hi;
  const {rows,stride}=lastSamples=sampleHarmonics(g),points=$("points");
  while(points.childElementCount<rows.length)points.append(svg("circle",{r:2.7,class:"point"}));
  while(points.childElementCount>rows.length)points.lastElementChild.remove();
  rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
- for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=k*g.f,hz=g.target(f),visible=inside(f,hz)&&(k===1||!g.linked);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(g.linked?(g.keep?"間隔維持・基音の制約線":"基音と仮想基音"):k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
+ for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=g.general?g.anchor:k*g.f,hz=g.target(f),visible=inside(f,hz)&&(k===1||!g.linked&&!g.general);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(g.general?"基準点の変換先・縦移動":g.linked?(g.keep?"間隔維持・基音の制約線":"基音と仮想基音"):k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
  const track=$("goal-track"),constrained=g.linked&&g.keep;
  track.setAttribute("visibility",constrained?"visible":"hidden");
  if(constrained){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
   track.setAttribute("d",right>=left?"M"+safe(x(left))+" "+safe(y(left*g.n/g.m))+"L"+safe(x(right))+" "+safe(y(right*g.n/g.m)):"");
  }
- $("graph-mode").textContent=constrained?"間隔維持・制約線":g.linked?"倍音連動":"手動";
+ $("graph-mode").textContent=g.general?"一般・符号付き":constrained?"間隔維持・制約線":g.linked?"倍音連動":"手動";
  $("offscreen").textContent=stride>1?stride+"倍音ごと":rows.length?rows.length+"倍音":"表示域に倍音なし";
  const strip=$("harmonic-lines"),lo=Math.min(view.xlo,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(z-lo)/(hi-lo);
  const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:54},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:61,x2:X+W,y2:61})];
@@ -93,8 +108,13 @@ function renderGraph(){
 function renderTable(){const g=state();$("target-col").hidden=!g.linked;$("rows").replaceChildren(...lastSamples.rows.map(({k,f,y})=>{const tr=document.createElement("tr");for(const v of [k,fmt(f),...(g.linked?[g.n+(k-1)*g.m]:[]),fmt(y),y>0?pitch(y):"—"]){const td=document.createElement("td");td.textContent=v;tr.append(td)}return tr}));}
 function render(){
  const g=state();for(const k of keys){bindings[k].setCanonical(g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
- $("u").textContent=Number.isFinite(g.b/g.f)?fmt(g.b/g.f):"—";
- $("equation").textContent="f′ = "+fmt(g.s)+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
+ $("u").textContent=g.general?fmt(g.u):Number.isFinite(g.b/g.f)?fmt(g.b/g.f):"—";
+ $("equation").textContent=g.general?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+fmt(g.s)+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
+ $("general-fields").hidden=!g.general;$("b-control").hidden=!!g.general;
+ $("general-toggle").textContent=g.general?"線形化":"一般変換";
+ $("general-toggle").setAttribute("aria-pressed",String(!!g.general));
+ $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
+ $("link-label").textContent=g.general?"連動（線形化）":"連動";
  $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked?"導出値":"手動";
  $("spacing-keep").setAttribute("aria-pressed",String(g.keep));$("spacing-target").setAttribute("aria-pressed",String(!g.keep));
  $("goal-status").textContent=g.linked?"":"目標のみ";
@@ -139,7 +159,8 @@ function graphMove(e){
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
  const dx=(p.x-q.start.x)/W*(q.view.x-q.view.xlo),dy=-(p.y-q.start.y)/H*(q.view.hi-q.view.lo),g=q.initial;
- if(g.linked){workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx:W/(q.view.x-q.view.xlo),sy:H/(q.view.hi-q.view.lo)}),"graph",g);}
+ if(g.general){const a=g.general,base=engine.fw_v2_general_raw(a.anchor,a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,0),u=engine.fw_v2_shift_for_target(base,g.raw(a.anchor)+dy,a.anchor,a.q);if(Number.isFinite(u))workbench.dispatch({type:"graph",u},"graph",g);}
+ else if(g.linked){workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx:W/(q.view.x-q.view.xlo),sy:H/(q.view.hi-q.view.lo)}),"graph",g);}
  else workbench.dispatch({type:"graph",s:q.index===0?g.s:g.s+dy/(2*g.f),b:q.index===0?g.b+dy:g.b},"graph",g);
 }
 function graphEnd(e,abort=false){
@@ -153,7 +174,8 @@ function graphEnd(e,abort=false){
 }
 function graphAbort(){if(graphGesture?.kind==="edit")cancel("graph");else if(graphGesture?.view)changeView(graphGesture.view);if(pinchFrame)cancelAnimationFrame(pinchFrame);pinchFrame=0;graphPointers.clear();graphGesture=null;}
 function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();const g=state(),dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
- if(g.linked){const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k])+dir*.01));}
+ if(g.general){if(e.key==="ArrowUp"||e.key==="ArrowDown")propose("u",g.u+dir*.01);}
+ else if(g.linked){const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k])+dir*.01));}
  else if(e.key==="ArrowUp"||e.key==="ArrowDown")propose(index===0?"b":"s",index===0?g.b+dir*.1:g.s+dir*.01);
 }
 async function boot(){
@@ -170,8 +192,10 @@ async function boot(){
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
  const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=state()[key],highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("save-status").textContent="桁ロール範囲外。直接編集できます。";$("save-status").hidden=false;}};
  for(const k of keys){const c=configs[k],freq=c[4].includes("note");
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>freq?midiToHz(hzToMidi(v)+dir*.01):v+dir*(c[4].includes("integer")?1:k==="s"?.01:.1),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>freq?midiToHz(hzToMidi(v)+dir*.01):v+dir*(c[4].includes("integer")?1:["s","p","a","q","u","reflection","decay"].includes(k)?.01:.1),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
  }
+ $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();if(workbench.dispatch({type:"general",value:!state().general}))fit();};
+ for(const [id,key] of [["inversion-mode","mode"],["outside-mode","outside"]])$(id).onchange=e=>{if(!propose(key,Number(e.target.value)))render();};
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
  $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};
  $("spacing-keep").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:true}))render();};$("spacing-target").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:false}))render();};
@@ -184,6 +208,6 @@ async function boot(){
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
  audition=mountFileAudition({root:$("audition"),getMapping:state});
  window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
- $("status").textContent="線形写像試聴候補";render();document.documentElement.dataset.v2Boot="ready";
+ $("status").textContent="周波数写像・音源試聴";render();document.documentElement.dataset.v2Boot="ready";
 }
 boot().catch(err=>{$("status").textContent="起動失敗: "+err.message;document.documentElement.dataset.v2Boot="failed";document.querySelectorAll("input,button").forEach(el=>el.disabled=true);});

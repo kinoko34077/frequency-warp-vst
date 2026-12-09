@@ -21,7 +21,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear()});await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
   const click=async id=>{await page.$eval(id,el=>el.scrollIntoView({block:"center"}));if(touch)await page.tap(id);else await page.click(id);};
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
-  assert.equal(await page.$$eval("main input[type=range]",e=>e.length),6);
+  assert.equal(await page.$$eval("main input[type=range]",e=>e.filter(x=>x.getClientRects().length).length),6);
   await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
   assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
   assert.equal(await val("#v-hz"),87.5);
@@ -108,6 +108,26 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Reproduce prior silent stale-session bug, using an established document anchor.
  await page.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(this===sessionStorage)throw Error("session unavailable");return original.call(this,k,v)}});
  await type("#v-hz","100");assert.equal(await val("#v-hz"),100);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);
+ await page.click("#reset");await page.click("#general-toggle");
+ assert.equal(await page.$eval("#goal-link",e=>e.checked),false);
+ await type("#low-hz","100");await type("#high-hz","2000");await type("#anchor-hz","512");await type("#u-coordinate","0");await type("#a-percent","100");
+ assert.equal(await val("#a-percent"),1);assert.ok(await page.$eval("#curve",e=>e.getAttribute("d").split("L").length>10));
+ await page.click("#fit");
+ const g0=await center("#handle-first"),u0=await val("#u-coordinate");
+ await page.mouse.move(g0.x,g0.y);await page.mouse.down();await page.mouse.move(g0.x,g0.y-18,{steps:6});await page.mouse.up();
+ const g1=await center("#handle-first");assert.ok(Math.abs(g1.x-g0.x)<1&&Math.abs(g1.y-(g0.y-18))<2,"anchor inverse drag");
+ assert.notEqual(await val("#u-coordinate"),u0);await page.click("#undo");assert.equal(await val("#u-coordinate"),u0);
+ for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1365,900]]){
+  await page.setViewport({width,height});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"general horizontal overflow "+width);
+  const r=await page.$eval("#a-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return [b.width,document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e]});
+  assert.ok(r[0]>=48&&r[1],"general rail inaccessible "+width);
+  console.log("V2_GENERAL_VIEWPORT",width,height,"PASS");
+ }
+ assert.equal(await page.evaluate(()=>{const ids=[...document.querySelectorAll("[id]")].map(e=>e.id);return new Set(ids).size===ids.length}),true);
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ assert.equal(await val("#a-percent"),1);assert.equal(await page.$eval("#general-fields",e=>e.hidden),false);
+ await page.click("#goal-link");assert.equal(await page.$eval("#general-fields",e=>e.hidden),true);await page.click("#undo");assert.equal(await val("#a-percent"),1);
+ await page.click("#reset");
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });

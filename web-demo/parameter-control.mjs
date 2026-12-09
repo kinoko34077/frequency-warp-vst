@@ -60,7 +60,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   }catch(e){field.setAttribute("aria-invalid","true");message.textContent=e.message||"有効な値を指定してください";}
  }
  for(const [unit,index] of views.map((u,i)=>[u,i])){
-  const field=doc.createElement("input");field.type="text";field.id=unit==="note"?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":"offset";field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=unit==="note"?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
+  const field=doc.createElement("input");field.type="text";field.id=unit==="note"?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":key+"-"+unit;field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=unit==="note"?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
   field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
   const target=index===0?main:secondary;target.append(field);if(unit!=="note"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";target.append(u);}
   fields.push({field,unit});

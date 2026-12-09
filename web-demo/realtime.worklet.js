@@ -49,9 +49,9 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       const options=data.settings;
       const mode=options.mode==="blend"?1:options.mode==="fold-l"?2:options.mode==="reciprocal"?3:0;
       const channels=data.channels;
-      this.v2Affine=data.geometry==="v2-affine";
+      this.v2Affine=data.geometry==="v2-affine"||data.geometry==="v2-geometry";
       if(this.v2Affine&&!["warp_stream_create_affine_v2","warp_stream_set_affine_v2","warp_stream_v2_high"].every(name=>typeof e[name]==="function"))throw Error("Missing v2 affine ABI");
-      const stream=this.v2Affine?e.warp_stream_create_affine_v2(sampleRate,channels,options.qualityIndex,options.slope,options.offset):e.warp_stream_create_ext(
+      const stream=this.v2Affine?(options.general?e.warp_stream_create_v2(sampleRate,channels,options.qualityIndex,...options.general):e.warp_stream_create_affine_v2(sampleRate,channels,options.qualityIndex,options.slope,options.offset)):e.warp_stream_create_ext(
         sampleRate,channels,options.low,options.high,options.curvature,
         options.invert,mode,options.qualityIndex,options.outside==="pass"?1:0,
         options.engine,options.pitchRatio,options.shiftHz,options.carrierHz,
@@ -120,7 +120,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
   // 128-frame rendering loop. Snapshot copies happen on parameter messages, never in the render loop.
   applySettings(p) {
     const e=this.exports,stream=this.stream;
-    if(this.v2Affine)return e.warp_stream_set_affine_v2(stream,p.slope,p.offset);
+    if(this.v2Affine)return p.general?e.warp_stream_set_v2(stream,...p.general):e.warp_stream_set_affine_v2(stream,p.slope,p.offset);
     const mode=p.mode==="blend"?1:p.mode==="fold-l"?2:p.mode==="reciprocal"?3:0;
     const code=e.warp_stream_set_ext(stream,p.low,p.high,p.curvature,p.invert,
       mode,p.qualityIndex,p.outside==="pass"?1:0,p.engine,p.pitchRatio,
@@ -167,7 +167,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       const code=this.applySettings(p);
       if(code===0){
         this.lastGoodSettings={...p};
-        this.port.postMessage({type:"parameters-applied",revision:data.revision});
+        this.port.postMessage({type:"parameters-applied",revision:data.revision,...(this.v2Affine?{processingHigh:e.warp_stream_v2_high(this.stream)}:{})});
         return;
       }
       // A later setter can fail after earlier setters changed the stream.
