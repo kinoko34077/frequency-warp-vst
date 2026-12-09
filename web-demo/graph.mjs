@@ -8,6 +8,24 @@ import {sampleHoldImage} from "./crusher-visual.mjs";
  * sample-hold response; amplitude quantization is nonlinear and is NEVER
  * represented as a single deterministic function of the input frequency.
  */
+/** Shared signed frequency coordinate; the legacy low-view special case remains
+ * a display option. No signal mapping depends on this coordinate. */
+export function graphAxisCoordinate(f,max,amount,lowView=false){
+  const v=Math.abs(f),linear=v/max;
+  const logarithmic=lowView?Math.max(0,Math.log(Math.max(.001,v)/.001)/Math.log(20000)):
+    Math.log1p(v/20)/Math.log1p(max/20);
+  return Math.sign(f)*((1-amount)*linear+amount*logarithmic);
+}
+export function graphAxisInverse(z,max,amount){
+  if(z===0)return 0;
+  const s=Math.sign(z),v=Math.abs(z);
+  if(amount===0)return z*max;
+  if(amount===1)return s*20*Math.expm1(v*Math.log1p(max/20));
+  let lo=0,hi=Math.min(v*max/(1-amount),20*Math.expm1(v*Math.log1p(max/20)/amount));
+  if(!Number.isFinite(hi))hi=Number.MAX_VALUE;
+  for(let j=0;j<72;j++){const mid=lo+(hi-lo)/2;if(graphAxisCoordinate(mid,max,amount)<v)lo=mid;else hi=mid;}
+  return s*(lo+(hi-lo)/2);
+}
 export function drawFrequencyGraph(canvas,settings,warp,translate,maxHz=DISPLAY_MAX,logAmount=0) {
   const ratio=Math.min(globalThis.devicePixelRatio||1,2);
   const MAX=maxHz;
@@ -23,10 +41,7 @@ export function drawFrequencyGraph(canvas,settings,warp,translate,maxHz=DISPLAY_
   // log1p keeps zero physically on both axes. Unlike ln(f/20),
   // there is no artificial discontinuity/clamp below 20Hz.
   const position=f=>{
-    const linear=Math.max(0,f)/MAX;
-    const logarithmic=MAX===20?Math.max(0,Math.log(Math.max(.001,f)/.001)/Math.log(20000)):
-      Math.log1p(Math.max(0,f)/20)/Math.log1p(MAX/20);
-    return Math.max(0,Math.min(1,(1-amount)*linear+amount*logarithmic));
+    return Math.max(0,Math.min(1,graphAxisCoordinate(Math.max(0,f),MAX,amount,MAX===20)));
   };
   const x=f=>left+position(f)*width;
   const y=f=>bottom-position(f)*height;

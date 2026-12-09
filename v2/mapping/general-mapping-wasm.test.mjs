@@ -123,3 +123,10 @@ test("actual WASM inverse signed shift preserves the requested anchor target",as
 });
 
 test("signed goal ABI preserves historical u32 positive domain without wrap",async()=>{const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;for(const n of [-4294967295,-2,0,1,4294967295]){assert.equal(w.fw_v2_goal_offset(350,87.5,4,n),(n-4)*87.5);approx(w.fw_v2_goal_target(350,87.5,4,n,350),n*87.5);}for(const n of [NaN,.5,4294967296,-4294967296])assert.ok(Number.isNaN(w.fw_v2_goal_offset(350,87.5,4,n)));});
+test("graph reflection uses the same signed crossing and actual fold gain",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const g=(f,kind,amount=1,decay=0)=>w.fw_v2_general_reflection(f,100,1000,1,0,3,350,1,1,-1,amount,decay,kind);
+ approx(g(200,0),150);approx(g(200,1,.5),.5);approx(g(400,0),0);approx(g(400,1,0),1);
+ const fold=(f,kind)=>w.fw_v2_general_reflection(f,100,1000,1,.5,0,350,1,1,0,.25,0,kind);
+ assert.ok(fold(900,0)>0);approx(fold(900,1),.25);approx(fold(200,0),0);
+});

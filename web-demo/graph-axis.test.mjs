@@ -1,0 +1,2 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {graphAxisCoordinate,graphAxisInverse} from "./graph.mjs";
+test("signed blended graph coordinate is monotone, zero preserving and invertible",()=>{for(const a of [0,.1,.5,.9,1]){let previous=-Infinity;for(const f of [-20000,-2000,-440,-20,-.001,0,.001,20,440,2000,20000]){const z=graphAxisCoordinate(f,2000,a);assert.ok(z>previous);assert.ok(Math.abs(graphAxisInverse(z,2000,a)-f)<1e-9*Math.max(1,Math.abs(f)));previous=z;}}});

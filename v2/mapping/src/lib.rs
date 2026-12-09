@@ -196,3 +196,12 @@ pub extern "C" fn fw_v2_signed_shift(y:f64,r:f64,q:f64,u:f64)->f64{
 
 #[no_mangle]
 pub extern "C" fn fw_v2_shift_for_target(y:f64,target:f64,r:f64,q:f64)->f64{frequency_warp_core::mapping_v2::shift_for_target(y,target,r,q).unwrap_or(f64::NAN)}
+
+/// Graph uses the same reflection classification and gain as Stream geometry.
+#[no_mangle]
+pub extern "C" fn fw_v2_general_reflection(f:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64,reflection:f64,decay:f64,kind:u32)->f64{
+    use frequency_warp_core::{mapping_v2::{Geometry,Spec},Progression};
+    let mode=match mode{0=>Progression::FoldHigh,1=>Progression::Blend,2=>Progression::FoldLow,3=>Progression::Reciprocal,_=>return f64::NAN};
+    Geometry::new(Spec{low,high,curvature:p,invert:a,mode,anchor,slope,shift_curvature:q,shift:u}).and_then(|g|g.point(f))
+      .map(|point|if kind==0{point.reflection_distance()}else{point.reflection_gain(reflection,decay,anchor)}).unwrap_or(f64::NAN)
+}

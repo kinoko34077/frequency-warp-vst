@@ -42,7 +42,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  function tick(){frame=0;if(closed)return;view();if(active&&!active.media.paused||active?.tail)frame=requestAnimationFrame(tick)}
  function refresh(){view();if(!frame&&active&&(!active.media.paused||active.tail))frame=requestAnimationFrame(tick)}
  function context(){
-  if(!ctx){ctx=new AudioContext();ctx.addEventListener("statechange",refresh)}
+  if(!ctx){ctx=new AudioContext();ctx.addEventListener("statechange",()=>{if(active?.playIntent&&!active.disposed){if(ctx.state==="running")notice="";else notice="OSによる音声中断 · 再生意図を保持";}refresh()})}
   return ctx;
  }
  function prepare(){
@@ -140,7 +140,9 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   const el=p.mediaElement;if(!el||!p.bridgeRoute)return;
   p.bridgeInternalPause=false;
   const fallback=()=>{if(p===active&&!p.disposed&&p.op===op&&p.playIntent)switchAudioRoute(p,ctx,false);};
-  el.onpause=()=>{if(p!==active||p.bridgeInternalPause||!p.playIntent)return;if(document.hidden||navigator.mediaSession?.playbackState==="paused")stop(p);else fallback();};
+  // MediaSession pause/stop is the explicit transport command. A bridge
+  // pause is also emitted by OS route negotiation, notably in background.
+  el.onpause=()=>{if(p!==active||p.bridgeInternalPause||!p.playIntent)return;fallback();};
   el.onwaiting=el.onstalled=el.onerror=fallback;
   el.onplaying=()=>{if(p===active&&p.playIntent&&!p.bridgeInternalPause)switchAudioRoute(p,ctx,true);};
   Promise.resolve(el.play()).then(()=>{if(p===active&&p.op===op&&p.playIntent&&!el.paused)switchAudioRoute(p,ctx,true);},fallback);
@@ -179,7 +181,16 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  seek.onchange=()=>{dragging=false;jump(Number(seek.value))};
  seek.onpointercancel=()=>{dragging=false;view()};
  function drop(e){if(!e.dataTransfer?.types.includes("Files"))return;e.preventDefault();if(e.type==="drop")void load(e.dataTransfer.files[0])}
+ function restoreRoute(){
+  const p=active;if(document.hidden||!p?.playIntent||p.disposed||p.media.ended)return;
+  const op=p.op;
+  if(ctx.state!=="running")void ctx.resume().catch(()=>{});
+  if(p.media.paused&&!p.media.seeking)void p.media.play().catch(()=>{if(p===active&&p.op===op){notice="音声再開に失敗 · 再生操作で再開";refresh()}});
+  if(p.mediaElement?.paused)startBridge(p,op);
+  refresh();
+ }
+ document.addEventListener("visibilitychange",restoreRoute);window.addEventListener("pageshow",restoreRoute);
  window.addEventListener("dragover",drop);window.addEventListener("drop",drop);
  refresh();
- return {update(){apply(active)},dispose(){closed=true;pending?.abort();mediaControls.dispose();dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);void ctx?.close()}};
+ return {update(){apply(active)},dispose(){closed=true;pending?.abort();mediaControls.dispose();dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);void ctx?.close()}};
 }
