@@ -33,7 +33,7 @@ export function resolve(engine,model){
  const raw=x=>general?geometryRaw(engine,general,s,x):engine.fw_v2_affine_target(s,b,x);
  const target=x=>general&&(x<general.low||x>general.high)?general.outside?x:NaN:raw(x);
  if(![s,b,2*f].every(Number.isFinite)||!general&&(![target(f),target(2*f)].every(Number.isFinite)||manual===null&&!(target(f)>0&&target(2*f)>0)))throw RangeError("有限な線形写像を構成できません");
- return {model,f,v,m,n,s,b,...(general??geometryDefaults()),general,linked:manual===null,keep:virtual===null,target,raw};
+ return {model,f,v,m,n,s,b,...(general??geometryDefaults()),general,geometryArgs:general?geometryArgs(general,s):null,linked:manual===null,keep:virtual===null,target,raw};
 }
 export function command(engine,current,action){
  const p=current,model=p.model;
