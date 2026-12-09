@@ -6,3 +6,6 @@ publish = false
 description = "Frequency Warp v2 mapping foundation; no audio or legacy ABI"
 [lib]
 crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+frequency-warp-core = { path = "../../core" }

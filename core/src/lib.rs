@@ -20,6 +20,8 @@ pub fn default_frequency_high(sample_rate:f64)->f64{
 }
 
 mod reflection;
+/// Shared candidate v2 mapping geometry. Legacy entrypoints are unchanged.
+pub mod mapping_v2;
 
 const TAU: f64 = PI * 2.0;
 
