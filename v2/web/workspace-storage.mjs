@@ -1,27 +1,55 @@
-/** Independent durable workspace records, not one shared mutable settings slot.
- * A tab reload uses its own session record. A new tab starts from the latest
- * workspace. Only the last-workspace pointer is shared; overwriting it cannot
- * destroy any saved work. Old records remain available on demand. */
+/** Each editing document owns one record. Before editing, write its
+ * session anchor; the durable and temporary copies share this identity and
+ * a monotonically increasing revision. On reload, compare copies only for
+ * that identity, never let a stale session snapshot beat a newer durable
+ * commit or merge another document's dependent musical parameters. */
 export function createWorkspaceStorage({local=()=>localStorage,session=()=>sessionStorage,id=()=>crypto.randomUUID(),now=()=>Date.now(),onStatus=()=>{}}={}){
  const prefix="fw-v2-workspace:2:",pointer=prefix+"latest",tab=prefix+"tab",legacy="frequency-warp-v2-workbench:1";
- let writer=null,last=null,lastId=null;
- function read(s,k){try{return JSON.parse(s().getItem(k)||"null")}catch{return null}}
+ let writer=null,revision=0,last=null,lastId=null,anchored=false,loaded=false,initial=null;
+ const read=(s,k)=>{try{return JSON.parse(s().getItem(k)||"null")}catch{return null}};
+ const valid=r=>r&&typeof r.id==="string"&&r.id.length>0;
+ const rev=r=>Number.isSafeInteger(r?.rev)&&r.rev>=0?r.rev:0;
+ const put=(s,k,v)=>{try{s().setItem(k,JSON.stringify(v));return true}catch{return false}};
  function load(){
-  const own=read(session,tab),recent=read(local,pointer);
-  const record=own?.data?own:typeof recent==="string"?read(local,prefix+recent):null;
-  if(record?.data){last=JSON.stringify(record.data);lastId=record.id;return record.data}
-  return read(local,legacy);
+  if(loaded)return initial;
+  loaded=true;
+  const own=read(session,tab);
+  let record=null;
+  if(valid(own)){
+   const durable=read(local,prefix+own.id);
+   // Equal revision means identical commit; prefer the durable record.
+   record=valid(durable)&&durable.id===own.id&&rev(durable)>=rev(own)?durable:own;
+   initial=record.data??null;
+  }else{
+   const recent=read(local,pointer);
+   record=typeof recent==="string"?read(local,prefix+recent):null;
+   initial=record?.data??read(local,legacy);
+  }
+  if(record?.data)lastId=record.id;
+  last=initial===null?null:JSON.stringify(initial);
+  // Fork once on document boot, not per edit. Duplicated tabs may have
+  // copied sessionStorage, so never reuse their writer id for new writes.
+  writer=id();
+  anchored=put(session,tab,{id:writer,rev:0,time:now(),data:initial});
+  return initial;
  }
  function save(data){
+  if(!loaded)load();
   const serialized=JSON.stringify(data);if(serialized===last)return true;
-  if(!writer)writer=id();
-  const record={id:writer,time:now(),data},raw=JSON.stringify(record);
-  let durable=false,temporary=false;
-  try{local().setItem(prefix+writer,raw);durable=true;local().setItem(pointer,JSON.stringify(writer));}catch{}
-  try{session().setItem(tab,raw);temporary=true}catch{}
-  if(durable){last=serialized;lastId=writer;onStatus("saved");return true}
+  const record={id:writer,rev:++revision,time:now(),data};
+  const durable=put(local,prefix+writer,record);
+  const latest=durable&&put(local,pointer,writer);
+  const temporary=put(session,tab,record);
+  if(temporary)anchored=true;
+  if(durable){
+   last=serialized;lastId=writer;
+   onStatus(!anchored?"recovery":!latest?"latest":"saved");
+   return anchored;
+  }
   onStatus(temporary?"session":"failed");return false;
  }
- function records(){try{const storage=local(),items=[];for(let i=0;i<storage.length;i++){const k=storage.key(i);if(!k?.startsWith(prefix)||k===pointer)continue;const r=read(local,k);if(r?.data&&r.id!==lastId)items.push(r)}return items.sort((a,b)=>b.time-a.time)}catch{return []}}
+ function records(){
+  try{const storage=local(),items=[];for(let i=0;i<storage.length;i++){const k=storage.key(i);if(!k?.startsWith(prefix)||k===pointer)continue;const r=read(local,k);if(r?.data&&r.id!==lastId)items.push(r)}return items.sort((a,b)=>b.time-a.time)}catch{return []}
+ }
  return {load,save,records};
 }

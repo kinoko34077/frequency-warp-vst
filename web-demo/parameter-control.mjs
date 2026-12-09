@@ -19,7 +19,7 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const formatNumber=x=>Math.abs(x)>=1e7||x!==0&&Math.abs(x)<.001?x.toExponential(3):String(Number(x.toPrecision(8)));
-export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,step,propose,begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
+export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,step,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className="parameter";
  const head=doc.createElement("div");head.className="param-head";
@@ -55,7 +55,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
    if(unit==="percent"&&span.some((n,i)=>n!==getSpan()[i]))throw Error("操作範囲が変わりました。取消して再編集してください");
    const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
-   if(!propose(key,next))throw Error("変換可能範囲外");
+   if(!propose(key,next))throw Error(errorMessage());
    discard();field.blur();
   }catch(e){field.setAttribute("aria-invalid","true");message.textContent=e.message||"有効な値を指定してください";}
  }
@@ -88,7 +88,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
   else if(d.units.includes("note")&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
-  if(!propose(key,v))message.textContent="変換可能範囲外";else message.textContent="";
+  if(!propose(key,v))message.textContent=errorMessage();else message.textContent="";
   refresh();
  };
  slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;if(!start()){e.preventDefault();return;}pointer=e.pointerId;});
@@ -101,7 +101,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   let next=binding.value;
   if(e.key==="Home"||e.key==="End")next=rail.fromPosition(e.key==="Home"?0:1);
   else for(let i=0;i<(e.key.startsWith("Page")?10:1);i++)next=clamp(step(next,direction),d.min,d.max);
-  if(!propose(key,next))message.textContent="変換可能範囲外";else message.textContent="";
+  if(!propose(key,next))message.textContent=errorMessage();else message.textContent="";
   refresh();
  });
  slider.addEventListener("keyup",()=>{if(keys){keys=false;end();}});

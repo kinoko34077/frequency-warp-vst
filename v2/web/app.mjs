@@ -2,17 +2,17 @@ import {hzToNoteCents,hzToMidi,midiToHz} from "../parameter-units.mjs";
 import {defineParameter,createParameterBinding} from "../parameter-binding.mjs";
 import {createDigitWheelPicker} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,linkedGraphDrag} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[1,64],s:[-4,4],b:[-2000,2000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
 const snaps={f:true,v:true};
 const configs={
- f:["virtual-root-f","元基音 F",.001,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
- v:["virtual-root-h","仮想基音 V",.001,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
- m:["denominator","倍音番号間隔",1,4294967295,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
- n:["harmonic-index","開始倍音番号",1,4294967295,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
+ f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
+ v:["virtual-root-h","仮想基音 V",MIN_V_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
+ m:["denominator","倍音番号間隔",1,MAX_HARMONIC,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
+ n:["harmonic-index","開始倍音番号",1,MAX_HARMONIC,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
  s:["axis-slope","傾き s",-Number.MAX_VALUE,Number.MAX_VALUE,["ratio","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
  b:["affine-offset","移動 b",-Number.MAX_VALUE,Number.MAX_VALUE,["hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]]
 };
@@ -22,7 +22,7 @@ let engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture
 const fmt=x=>String(Number(x.toPrecision(8))),pitch=x=>hzToNoteCents(x,1),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
 const storage=createWorkspaceStorage({onStatus:status=>{
- $("save-status").textContent=status==="saved"?"":status==="session"?"端末保存に失敗。このタブ内で保持中":"保存できません。現在の作業は保持中";
+ $("save-status").textContent=status==="saved"?"":status==="session"?"端末保存に失敗。このタブ内で保持中":status==="recovery"?"作業は端末に保存済み・自動復元不可。保存した作業から復元できます":status==="latest"?"このタブに保存済み・新規タブへの引継ぎに失敗":"保存できません。現在の作業は保持中";
  $("save-status").hidden=status==="saved";
 }});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
@@ -73,8 +73,14 @@ function renderGraph(){
  while(points.childElementCount<rows.length)points.append(svg("circle",{r:2.7,class:"point"}));
  while(points.childElementCount>rows.length)points.lastElementChild.remove();
  rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
- for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=k*g.f,hz=g.target(f),visible=inside(f,hz)&&(k===1||!g.linked);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(g.linked?"基音と仮想基音":k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
- $("graph-mode").textContent=g.linked?"倍音連動":"手動";
+ for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=k*g.f,hz=g.target(f),visible=inside(f,hz)&&(k===1||!g.linked);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(g.linked?(g.keep?"間隔維持・基音の制約線":"基音と仮想基音"):k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
+ const track=$("goal-track"),constrained=g.linked&&g.keep;
+ track.setAttribute("visibility",constrained?"visible":"hidden");
+ if(constrained){
+  const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
+  track.setAttribute("d",right>=left?"M"+safe(x(left))+" "+safe(y(left*g.n/g.m))+"L"+safe(x(right))+" "+safe(y(right*g.n/g.m)):"");
+ }
+ $("graph-mode").textContent=constrained?"間隔維持・制約線":g.linked?"倍音連動":"手動";
  $("offscreen").textContent=stride>1?stride+"倍音ごと":rows.length?rows.length+"倍音":"表示域に倍音なし";
  const strip=$("harmonic-lines"),lo=Math.min(view.xlo,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(z-lo)/(hi-lo);
  const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:54},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:61,x2:X+W,y2:61})];
@@ -132,7 +138,7 @@ function graphMove(e){
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
  const dx=(p.x-q.start.x)/W*(q.view.x-q.view.xlo),dy=-(p.y-q.start.y)/H*(q.view.hi-q.view.lo),g=q.initial;
- if(g.linked){const f=Math.max(.001,g.f+dx),v=Math.max(.001,g.v+dy/g.n);workbench.dispatch({type:"graph",f,v},"graph",g);}
+ if(g.linked){workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx:W/(q.view.x-q.view.xlo),sy:H/(q.view.hi-q.view.lo)}),"graph",g);}
  else workbench.dispatch({type:"graph",s:q.index===0?g.s:g.s+dy/(2*g.f),b:q.index===0?g.b+dy:g.b},"graph",g);
 }
 function graphEnd(e,abort=false){
@@ -146,7 +152,7 @@ function graphEnd(e,abort=false){
 }
 function graphAbort(){if(graphGesture?.kind==="edit")cancel("graph");else if(graphGesture?.view)changeView(graphGesture.view);if(pinchFrame)cancelAnimationFrame(pinchFrame);pinchFrame=0;graphPointers.clear();graphGesture=null;}
 function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();const g=state(),dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
- if(g.linked){const k=e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k])+dir*.01));}
+ if(g.linked){const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k])+dir*.01));}
  else if(e.key==="ArrowUp"||e.key==="ArrowDown")propose(index===0?"b":"s",index===0?g.b+dir*.1:g.s+dir*.01);
 }
 async function boot(){
@@ -163,7 +169,7 @@ async function boot(){
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
  const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=state()[key],highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("save-status").textContent="桁ロール範囲外。直接編集できます。";$("save-status").hidden=false;}};
  for(const k of keys){const c=configs[k],freq=c[4].includes("note");
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>freq?midiToHz(hzToMidi(v)+dir*.01):v+dir*(c[4].includes("integer")?1:k==="s"?.01:.1),propose,begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>freq?midiToHz(hzToMidi(v)+dir*.01):v+dir*(c[4].includes("integer")?1:k==="s"?.01:.1),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
  }
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
  $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};

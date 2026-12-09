@@ -97,6 +97,17 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.click("#reset");await type("#f-hz","100");assert.ok(await page.$$eval("#points circle",e=>e.length)>6);await page.click("#reset");
  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.$eval("#m-rail",e=>e.scrollIntoView({block:"center"}));const beforeError=await rect("#m-rail");await type("#v-hz","-1");const afterError=await rect("#m-rail");assert.ok(beforeError.every((v,i)=>Math.abs(v-afterError[i])<1),"error shifted controls");await page.keyboard.press("Escape");
  await page.setViewport({width:1365,height:900,isMobile:false,hasTouch:false});await page.click("#reset");const tab=await browser.newPage();await tab.goto(url);await tab.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");await type("#v-hz","100");await type("#f-hz","440",tab);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),350);await tab.reload();await tab.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await tab.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),440);await tab.close();
+ // Keep-spacing drag stays on its visible constraint, without silently changing mode.
+ await page.click("#reset");const pt0=await center("#handle-first"),track=await page.$eval("#goal-track",e=>e.getAttribute("visibility"));assert.equal(track,"visible");
+ await page.mouse.move(pt0.x,pt0.y);await page.mouse.down();await page.mouse.move(pt0.x+30,pt0.y,{steps:8});await page.mouse.up();
+ assert.equal(await page.$eval("#spacing-keep",e=>e.getAttribute("aria-pressed")),"true");assert.ok(Math.abs(await val("#v-hz")-await val("#f-hz")/4)<1e-10);assert.ok(Math.abs(await val("#slope")-1)<1e-12);
+ const pt1=await center("#handle-first");assert.ok(pt1.x>pt0.x&&pt1.y<pt0.y);await page.click("#undo");assert.equal(await val("#f-hz"),350);
+ // Virtual reference is not the physical input floor.
+ await type("#f-hz","0.001");assert.equal(await val("#f-hz"),.001);assert.equal(await val("#v-hz"),.00025);assert.equal(await page.$eval("#f-hz",e=>e.getAttribute("aria-invalid")),null);
+ await page.click("#reset");
+ // Reproduce prior silent stale-session bug, using an established document anchor.
+ await page.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(this===sessionStorage)throw Error("session unavailable");return original.call(this,k,v)}});
+ await type("#v-hz","100");assert.equal(await val("#v-hz"),100);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });

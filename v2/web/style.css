@@ -6,3 +6,5 @@ main{display:grid;grid-template-columns:minmax(240px,1fr) minmax(300px,1.8fr) mi
 @media(max-height:549px) and (min-width:650px){main{grid-template-columns:minmax(240px,1.1fr) minmax(0,1fr);grid-template-areas:"visual goal" "visual mapping" "visual harmonics"}.visual{position:sticky;top:0;background:#15191e}.visual #graph{max-height:63dvh}.visual #harmonic-plot{max-height:42px}.mapping .pair{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:651px) and (min-height:550px) and (max-width:810px){.goal .pair{grid-template-columns:1fr}.mapping .pair{grid-template-columns:1fr}}
 @media(max-width:360px){.inline-value[data-view=note]{width:8.5ch;font-size:11px}.inline-value[data-view=hz]{width:7.5ch}.param-label{font-size:10px}.range-stepper{grid-template-columns:23px minmax(0,1fr) 23px}.mode-row button{font-size:10px}}
+
+.goal-track{fill:none;stroke:#e8bd7b;stroke-width:1;stroke-dasharray:2 4;pointer-events:none}
