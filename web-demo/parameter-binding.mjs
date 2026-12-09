@@ -19,6 +19,7 @@ export const UNIT_REGISTRY = Object.freeze({
   hz: Object.freeze({label:"Hz", dimension:"frequency", snapAxis:"hz"}),
   samples: Object.freeze({label:"サンプル数", dimension:"frequency", snapAxis:"samples"}),
   note: Object.freeze({label:"音名＋セント", dimension:"frequency", snapAxis:"midi"}),
+  signedNote: Object.freeze({label:"符号付き音高",dimension:"frequency",snapAxis:"signed-midi"}),
   percent: Object.freeze({label:"%", dimension:"rail", snapAxis:"rail", requiresRail:true}),
   ratio: Object.freeze({label:"倍", dimension:"ratio-or-slope", snapAxis:"canonical"}),
   semitones: Object.freeze({label:"半音", dimension:"ratio", snapAxis:"semitones"}),
@@ -128,6 +129,7 @@ export function snapPolicyForUnit(descriptor, unit){
     unit:"percent",mode:"step",step:1,origin:0,enabled:true,
     targets:undefined,thresholdPx:6,during:Object.freeze(["slider"])
   });
+  if(unit==="signedNote")return Object.freeze({unit:"signedNote",mode:"step",step:1,origin:0,enabled:true,thresholdPx:6,during:Object.freeze(["slider"])});
   if(unit==="note")return descriptor.snap?.unit==="note"?descriptor.snap:Object.freeze({
     unit:"note",mode:"step",step:1,origin:0,enabled:true,
     targets:undefined,thresholdPx:6,during:Object.freeze(["slider"])
@@ -141,6 +143,14 @@ export function snappedValue(descriptor, value, {origin="slider", railPixels, un
   if (!finite(railPixels) || railPixels <= 0)
     throw new RangeError("snapping requires positive railPixels");
   const rawPos = checkedRailPosition(descriptor, value);
+  if(spec.unit==="signedNote"){
+    if(value===0)return 0;
+    const reference=descriptor.reference?.()??440,sign=Math.sign(value),midi=69+12*(Math.log2(Math.abs(value))-Math.log2(reference));
+    const candidates=[0,...[Math.floor(midi),Math.ceil(midi)].map(m=>sign*reference*2**((m-69)/12))];
+    let best=value,distance=Infinity;
+    for(const candidate of candidates){if(candidate<descriptor.min||candidate>descriptor.max||!finite(candidate))continue;const p=descriptor.rail.toPosition(candidate);if(p<0||p>1||!finite(p))continue;const d=Math.abs(p-rawPos)*railPixels;if(d<=spec.thresholdPx&&d<distance){best=candidate;distance=d;}}
+    return best;
+  }
   const coord = toSnapCoordinate(value, spec.unit, descriptor);
   if (!finite(coord)) return value;
   const candidates = spec.mode === "targets" ? spec.targets : (() => {

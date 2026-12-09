@@ -5,17 +5,18 @@ import {mountParameterControl} from "../parameter-control.mjs";
 import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag,geometryDefaults} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
+import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],b:[-2000,2000],low:[.001,20000],high:[20,24000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],u:[-4,4],reflection:[0,1],decay:[0,1]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
-const snaps={f:true,v:true,low:true,high:true,anchor:true};
+const snaps={f:true,v:true,low:true,high:true,anchor:true,b:true};
 const configs={
  f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
  v:["virtual-root-h","仮想基音 V",MIN_V_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
  m:["denominator","倍音番号間隔",1,MAX_HARMONIC,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
  n:["harmonic-index","開始倍音番号",MIN_FIRST,MAX_FIRST,["integer"],[[-16,16],[-64,64],[-256,256],[-1024,1024]]],
  s:["axis-slope","傾き s",-Number.MAX_VALUE,Number.MAX_VALUE,["ratio","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
- b:["affine-offset","移動 b",-Number.MAX_VALUE,Number.MAX_VALUE,["hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]],
+ b:["affine-offset","移動 b",-Number.MAX_VALUE,Number.MAX_VALUE,["signedNote","hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]],
  low:["low","下限 L",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
  high:["high","上限 H",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[20,24000],[200,20000],[.001,20000]]],
  anchor:["axis-pivot","基準 A",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
@@ -29,7 +30,7 @@ const configs={
 
 const keys=Object.keys(configs),bindings={},controls={};
 let audition=null,engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
-let tuning=440;
+let tuning=440,processingEngine=1;
 const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
 const storage=createWorkspaceStorage({onStatus:status=>{
@@ -37,10 +38,11 @@ const storage=createWorkspaceStorage({onStatus:status=>{
  $("save-status").hidden=status==="saved";
 }});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
-function save(){if(workbench.owner!==null)return;storage.save({state:state().model,view,spans,snaps,tuning});}
+function save(){if(workbench.owner!==null)return;storage.save({state:state().model,view,spans,snaps,tuning,processingEngine});}
 function loadView(raw){
  if(Number.isFinite(raw?.tuning)&&raw.tuning>0)tuning=raw.tuning;
  $("tuning").value=String(tuning);
+ processingEngine=raw?.processingEngine===0?0:1; $("processing-engine").value=String(processingEngine);
  for(const k of keys){const s=raw?.spans?.[k];if(configs[k][5].some(a=>a[0]===s?.[0]&&a[1]===s?.[1]))spans[k]=s;}
  for(const k of Object.keys(snaps))if(typeof raw?.snaps?.[k]==="boolean")snaps[k]=raw.snaps[k];
  const candidate={xlo:0,...raw?.view};if(validView(candidate))view=candidate;
@@ -96,7 +98,7 @@ function renderGraph(){
  while(points.childElementCount>rows.length)points.lastElementChild.remove();
  rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
  for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=g.general?g.anchor:k*g.f,hz=g.target(f),visible=inside(f,hz)&&(k===1||!g.linked&&!g.general);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(g.general?"基準点の変換先・縦移動":g.linked?(g.keep?"間隔維持・基音の制約線":"基音と仮想基音"):k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
- const track=$("goal-track"),constrained=g.linked&&g.keep;
+ const track=$("goal-track"),constrained=g.linked&&g.goalExact&&g.keep&&!g.general;
  track.setAttribute("visibility",constrained?"visible":"hidden");
  if(constrained){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
@@ -105,9 +107,19 @@ function renderGraph(){
  $("graph-mode").textContent=g.general?"一般・符号付き":constrained?"間隔維持・制約線":g.linked?"倍音連動":"手動";
  $("offscreen").textContent=stride>1?stride+"倍音ごと":rows.length?rows.length+"倍音":"表示域に倍音なし";
  const strip=$("harmonic-lines"),lo=Math.min(view.xlo,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(z-lo)/(hi-lo);
- const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:54},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:61,x2:X+W,y2:61})];
+ const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:60},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:51,x2:X+W,y2:51})];
+ const gcd=(a,b)=>{while(b){const t=a%b;a=b;b=t}return a<0n?-a:a};
+ const frac=(n,d)=>{const g=gcd(n,d);return d/g===1n?String(n/g):String(n/g)+"/"+String(d/g)};
+ const ratioLabel=(k,hz)=>{
+  if(g.linked&&g.goalExact&&g.keep&&!g.general)return frac(BigInt(g.n)+(BigInt(k)-1n)*BigInt(g.m),BigInt(g.m));
+  const x=hz/g.f;if(!Number.isFinite(x))return "—";
+  if(x===0)return "0";let best=Math.round(x),den=1,err=Math.abs(x-best);
+  if(Math.abs(x)>1e9)return fmt(x);
+  for(let d=2;d<=64;d++){const n=Math.round(x*d),e=Math.abs(x-n/d);if(e<err){best=n;den=d;err=e;}if(err<1e-10)break;}
+  return (err>1e-10?"≈":"")+frac(BigInt(best),BigInt(den));
+ };
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
- for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:a,y1:25,y2:8,style:"stroke:#9ba9bc;stroke-width:2"}));if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:61,y2:43,style:"stroke:#79d7c4;stroke-width:2"}));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
+ for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},String(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
  strip.replaceChildren(...children);
  if($("rows").closest("details").open)renderTable();
 }
@@ -120,11 +132,11 @@ function render(){
  $("general-toggle").textContent=g.general?"線形化":"一般変換";
  $("general-toggle").setAttribute("aria-pressed",String(!!g.general));
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
- $("link-label").textContent=g.general?"連動（線形化）":"連動";
- $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked?"導出値":"手動";
+ $("link-label").textContent="連動";
+ $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked&&g.goalExact?"連動":"直接変換";
  $("spacing-keep").setAttribute("aria-pressed",String(g.keep));$("spacing-target").setAttribute("aria-pressed",String(!g.keep));
- $("goal-status").textContent=g.linked?"":"目標のみ";
- $("goal-status").hidden=g.linked;
+ $("goal-status").textContent=g.linked?"目標と実際の配置に差あり":"目標のみ";
+ $("goal-status").hidden=g.linked&&g.goalExact;
  renderGraph();renderHistory();audition?.update();
 }
 function point(e){const svg=$("graph"),p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse());}
@@ -142,7 +154,7 @@ function graphStart(e){
  }else{
   if(graphGesture?.kind==="edit")cancel("graph");
   const [a,b]=[...graphPointers.values()],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
-  graphGesture={kind:"pinch",view:{...view},mid,distance:Math.max(8,Math.hypot(a.x-b.x,a.y-b.y))};
+  graphGesture={kind:"pinch",view:{...view},mid,axisPinch:beginAxisPinch(a,b)};
  }
 }
 function changeView(next){if(validView(next)){view=next;renderGraph();}}
@@ -152,8 +164,9 @@ function panFrom(q,p){
 }
 function pinchFrom(q){
  const [a,b]=[...graphPointers.values()];if(!a||!b||q!==graphGesture)return;
- const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2},scale=clamp(q.distance/Math.max(8,Math.hypot(a.x-b.x,a.y-b.y)),.02,50);
- const xw=(q.view.x-q.view.xlo)*scale,yw=(q.view.hi-q.view.lo)*scale;
+ const p=advanceAxisPinch(q.axisPinch,a,b);if(!p)return;
+ const mid={x:p.mode==="zoom"&&p.axis==="y"?q.mid.x:p.mx,y:p.mode==="zoom"&&p.axis==="x"?q.mid.y:p.my};
+ const xw=(q.view.x-q.view.xlo)*p.sx,yw=(q.view.hi-q.view.lo)*p.sy;
  const anchorX=q.view.xlo+(q.mid.x-X)/W*(q.view.x-q.view.xlo),anchorY=q.view.hi-(q.mid.y-Y)/H*(q.view.hi-q.view.lo);
  const xlo=Math.max(0,anchorX-(mid.x-X)/W*xw),hi=anchorY+(mid.y-Y)/H*yw;
  changeView({xlo,x:xlo+xw,lo:hi-yw,hi});
@@ -166,7 +179,7 @@ function graphMove(e){
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
  const dx=(p.x-q.start.x)/W*(q.view.x-q.view.xlo),dy=-(p.y-q.start.y)/H*(q.view.hi-q.view.lo),g=q.initial;
  if(g.general){const a=g.general,base=engine.fw_v2_general_raw(a.anchor,a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,0),u=engine.fw_v2_shift_for_target(base,g.raw(a.anchor)+dy,a.anchor,a.q);if(Number.isFinite(u))workbench.dispatch({type:"graph",u},"graph",g);}
- else if(g.linked){workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx:W/(q.view.x-q.view.xlo),sy:H/(q.view.hi-q.view.lo)}),"graph",g);}
+ else if(g.linked&&g.goalExact){workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx:W/(q.view.x-q.view.xlo),sy:H/(q.view.hi-q.view.lo)}),"graph",g);}
  else workbench.dispatch({type:"graph",s:q.index===0?g.s:g.s+dy/(2*g.f),b:q.index===0?g.b+dy:g.b},"graph",g);
 }
 function graphEnd(e,abort=false){
@@ -181,7 +194,7 @@ function graphEnd(e,abort=false){
 function graphAbort(){if(graphGesture?.kind==="edit")cancel("graph");else if(graphGesture?.view)changeView(graphGesture.view);if(pinchFrame)cancelAnimationFrame(pinchFrame);pinchFrame=0;graphPointers.clear();graphGesture=null;}
 function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();const g=state(),dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
  if(g.general){if(e.key==="ArrowUp"||e.key==="ArrowDown")propose("u",g.u+dir*.01);}
- else if(g.linked){if(g.n===0&&!g.keep&&(e.key==="ArrowUp"||e.key==="ArrowDown"))return;const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k],tuning)+dir*.01,tuning));}
+ else if(g.linked&&g.goalExact){if(g.n===0&&!g.keep&&(e.key==="ArrowUp"||e.key==="ArrowDown"))return;const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k],tuning)+dir*.01*(k==="v"&&g.n<0?-1:1),tuning));}
  else if(e.key==="ArrowUp"||e.key==="ArrowDown")propose(index===0?"b":"s",index===0?g.b+dir*.1:g.s+dir*.01);
 }
 async function boot(){
@@ -200,6 +213,7 @@ async function boot(){
  for(const k of keys){const c=configs[k],freq=c[4].includes("note");
   controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>{if(freq){const m=hzToMidi(v,tuning);return midiToHz(snaps[k]?(dir>0?Math.floor(m+1e-10)+1:Math.ceil(m-1e-10)-1):m+dir*.01,tuning);}const step=c[4].includes("integer")?1:["p","a","q","reflection","decay"].includes(k)?.001:.01;return v+dir*step;},propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
  }
+ $("processing-engine").onchange=e=>{processingEngine=Number(e.target.value)===0?0:1;audition?.update();save();};
  $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}for(const c of Object.values(controls))c.discard();tuning=value;render();save();});
  $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();if(workbench.dispatch({type:"general",value:!state().general}))fit();};
  for(const [id,key] of [["inversion-mode","mode"],["outside-mode","outside"]])$(id).onchange=e=>{if(!propose(key,Number(e.target.value)))render();};
@@ -213,7 +227,7 @@ async function boot(){
  for(const [id,index] of [["handle-first",0],["handle-second",1]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
- audition=mountFileAudition({root:$("audition"),getMapping:state});
+ audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:()=>processingEngine});
  window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
  $("status").textContent="周波数写像・音源試聴";render();document.documentElement.dataset.v2Boot="ready";
 }
