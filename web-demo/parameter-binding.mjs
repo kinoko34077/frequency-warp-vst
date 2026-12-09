@@ -4,7 +4,7 @@
  */
 import {
   compatibleUnits, parseView, formatView, ratioToSemitones,
-  semitonesToRatio, compactView
+  semitonesToRatio, compactView, signedPitchCoordinate, signedPitchInverse, hzToMidi, midiToHz
 } from "./parameter-units.mjs";
 
 const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -27,6 +27,32 @@ export const UNIT_REGISTRY = Object.freeze({
   coordinate: Object.freeze({label:"座標", dimension:"coordinate", snapAxis:"canonical"}),
   integer: Object.freeze({label:"整数", dimension:"integer", snapAxis:"canonical"})
 });
+
+/** A selectable projection belongs to the physical rail, not the DSP value.
+ * Percent retains the current projection; selecting Hz/note changes it.
+ * Nonfrequency controls remain linear. No independent canonical state. */
+export function createUnitAwareRail(getSpan,{positivePitch=false,signedPitch=false,projection=positivePitch?"pitch":"linear"}={}){
+ const pitchCapable=positivePitch||signedPitch;
+ let mode=pitchCapable&&projection==="pitch"?"pitch":"linear";
+ const project=v=>mode==="linear"?v:signedPitch?signedPitchCoordinate(v):Math.log(v);
+ const inverse=v=>mode==="linear"?v:signedPitch?signedPitchInverse(v):Math.exp(v);
+ const api={
+  toPosition(value){
+   const [lo,hi]=getSpan();if(value===lo)return 0;if(value===hi)return 1;
+   const a=project(lo),b=project(hi);return (project(value)-a)/(b-a);
+  },
+  fromPosition(p){
+   const [lo,hi]=getSpan();if(p===0)return lo;if(p===1)return hi;
+   const a=project(lo),b=project(hi);return inverse(a+(b-a)*p);
+  }
+ };
+ if(pitchCapable)Object.assign(api,{
+  getProjection:()=>mode,
+  restoreProjection:next=>{mode=next==="pitch"?"pitch":"linear";},
+  selectUnit:unit=>{if(unit==="hz")mode="linear";else if(unit==="note"||unit==="signedNote")mode="pitch";}
+ });
+ return Object.freeze(api);
+}
 
 /** A rail maps canonical values to normalized physical positions, [0,1].
  * A discontinuous special value (e.g. pivot 0 Hz) must be handled by its
@@ -85,14 +111,14 @@ export function defineParameter({id, min, max, defaultValue, units, rail,
     unitSnaps[unit]=parseSnapSpec(rule);
   }
   return Object.freeze({id, min, max, defaultValue, units:Object.freeze([...units]),
-    rail:rail ? Object.freeze({toPosition:rail.toPosition,fromPosition:rail.fromPosition}) : null,
+    rail:rail ? Object.freeze({toPosition:rail.toPosition,fromPosition:rail.fromPosition,...(rail.selectUnit?{selectUnit:rail.selectUnit,getProjection:rail.getProjection,restoreProjection:rail.restoreProjection}:{})}) : null,
     digits, snap:snapConfig, snapByUnit:Object.freeze(unitSnaps),sampleRate,reference});
 }
 
 function toSnapCoordinate(value, unit, descriptor) {
   if (unit === "note") {
     if (value <= 0) return NaN; // no pitch representation for 0 Hz
-    return 69 + 12 * (Math.log2(value)-Math.log2(descriptor.reference?.()??440));
+    return hzToMidi(value,descriptor.reference?.()??440);
   }
   if (unit === "semitones" || unit === "cents")
     return ratioToSemitones(value) * (unit === "cents" ? 100 : 1);
@@ -100,7 +126,7 @@ function toSnapCoordinate(value, unit, descriptor) {
   return value;
 }
 function fromSnapCoordinate(value, unit, descriptor) {
-  if (unit === "note") return (descriptor.reference?.()??440) * 2 ** ((value - 69) / 12);
+  if (unit === "note") return midiToHz(value,descriptor.reference?.()??440);
   if (unit === "semitones" || unit === "cents")
     return semitonesToRatio(value / (unit === "cents" ? 100 : 1));
   if (unit === "percent") return descriptor.rail.fromPosition(value / 100);
@@ -186,8 +212,8 @@ export function snappedValue(descriptor, value, {origin="slider", railPixels, un
   const rawPos = checkedRailPosition(descriptor, value);
   if(spec.unit==="signedNote"){
     if(value===0)return 0;
-    const reference=descriptor.reference?.()??440,sign=Math.sign(value),midi=69+12*(Math.log2(Math.abs(value))-Math.log2(reference));
-    const candidates=[0,...[Math.floor(midi),Math.ceil(midi)].map(m=>sign*reference*2**((m-69)/12))];
+    const reference=descriptor.reference?.()??440,sign=Math.sign(value),midi=hzToMidi(Math.abs(value),reference);
+    const candidates=[0,...[Math.floor(midi),Math.ceil(midi)].map(m=>sign*midiToHz(m,reference))];
     let best=value,distance=Infinity;
     for(const candidate of candidates){if(candidate<descriptor.min||candidate>descriptor.max||!finite(candidate))continue;const p=descriptor.rail.toPosition(candidate);if(p<0||p>1||!finite(p))continue;const d=Math.abs(p-rawPos)*railPixels;if(d<=spec.thresholdPx&&d<distance){best=candidate;distance=d;}}
     return best;
@@ -218,6 +244,7 @@ export function createParameterBinding(descriptor, {initialValue=descriptor.defa
     throw new TypeError("invalid descriptor or callback");
   if (!descriptor.units.includes(initialUnit)) throw new RangeError("invalid initial unit");
   let canonical = requireFinite(initialValue, "initialValue"), unit = initialUnit;
+  descriptor.rail?.selectUnit?.(unit);
   if (canonical < descriptor.min || canonical > descriptor.max)
     throw new RangeError("initial value outside bounds");
   let notifying = false;
@@ -247,6 +274,7 @@ export function createParameterBinding(descriptor, {initialValue=descriptor.defa
     get descriptor(){return descriptor;},
     selectUnit(nextUnit){
       if (!descriptor.units.includes(nextUnit)) throw new RangeError("incompatible unit");
+      descriptor.rail?.selectUnit?.(nextUnit);
       unit = nextUnit; // never rounds/reassigns canonical DSP state
       return unit;
     },

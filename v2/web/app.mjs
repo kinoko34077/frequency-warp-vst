@@ -1,5 +1,5 @@
 import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../parameter-units.mjs";
-import {defineParameter,createParameterBinding,validFrequencySpan} from "../parameter-binding.mjs";
+import {defineParameter,createParameterBinding,validFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
 import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag,geometryDefaults} from "./workbench-model.mjs";
@@ -41,7 +41,8 @@ const storage=createWorkspaceStorage({onStatus:status=>{
 }});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
 function savedUnit(raw,k){const units=configs[k][4];return units.includes(raw?.units?.[k])?raw.units[k]:units[0];}
-function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),tuning,processingEngine,graphLog,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden}};}
+function savedProjection(raw,k){const p=raw?.railProjections?.[k];return p==="pitch"||p==="linear"?p:configs[k][4].includes("note")?"pitch":"linear";}
+function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),railProjections:Object.fromEntries(keys.filter(k=>bindings[k]?.descriptor.rail.getProjection).map(k=>[k,bindings[k].descriptor.rail.getProjection()])),tuning,processingEngine,graphLog,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden}};}
 function save(){if(workbench.owner!==null)return;storage.save({state:state().model,...viewSnapshot()});}
 function loadView(raw){
  tuning=Number.isFinite(raw?.tuning)&&raw.tuning>0?raw.tuning:440;
@@ -50,7 +51,7 @@ function loadView(raw){
  harmonicFirst=Number.isFinite(raw?.harmonicFirst)?clamp(raw.harmonicFirst,1,Number.MAX_SAFE_INTEGER-16):1;
  for(const key of ["mapping","goal"])setFold(key,!!raw?.folded?.[key]);
  processingEngine=raw?.processingEngine===0?0:1; $("processing-engine").value=String(processingEngine);
- for(const k of keys){const s=raw?.spans?.[k],c=configs[k];spans[k]=[...(c[4].includes("note")&&validFrequencySpan(s,c[2],c[3])?s:c[5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.selectUnit(savedUnit(raw,k));}
+ for(const k of keys){const s=raw?.spans?.[k],c=configs[k];spans[k]=[...(c[4].includes("note")&&validFrequencySpan(s,c[2],c[3])?s:c[5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.descriptor.rail.restoreProjection?.(savedProjection(raw,k));bindings[k]?.selectUnit(savedUnit(raw,k));}
  for(const k of Object.keys(snaps))snaps[k]=typeof raw?.snaps?.[k]==="boolean"?raw.snaps[k]:true;
  const candidate={xlo:0,...raw?.view};view=validView(candidate)?candidate:{...defaultView};
 }
@@ -71,7 +72,8 @@ function setFold(key,closed){
 }
 function reset(k){if(workbench.owner!==null)return;if(k){const d=resolve(engine,initialState());if(propose(k,d[k])){spans[k]=[...defaultsSpans[k]];if(k in snaps)snaps[k]=true;controls[k].refresh();save();}}else{for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});}}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
-function history(back){if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.history(back);}
+function discardHiddenDrafts(){for(const k of keys)if($(k+"-control").closest("[hidden]"))controls[k]?.discard();}
+function history(back){if(workbench.owner!==null)return;if(workbench.history(back))discardHiddenDrafts();}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
 const X=57,Y=10,W=291;let H=291;
 function fitGraphBox(){
@@ -274,6 +276,10 @@ function pinchFrom(q){
  const xlo=Math.max(0,anchorX-(mid.x-X)/W*xw),hi=anchorY+(mid.y-Y)/H*yw;
  changeView({xlo:hz(xlo),x:hz(xlo+xw),lo:hz(hi-yw),hi:hz(hi)});
 }
+function generalTargetAction(g,target){
+ const a=g.general,base=engine.fw_v2_general_raw(a.anchor,a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,0),u=engine.fw_v2_shift_for_target(base,target,a.anchor,a.q);
+ return Number.isFinite(u)?{type:"graph",u}:null;
+}
 function graphMove(e){
  if(!graphPointers.has(e.pointerId)||!graphGesture)return;
  const p=point(e);graphPointers.set(e.pointerId,p);const q=graphGesture;
@@ -281,7 +287,7 @@ function graphMove(e){
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
  const g=q.initial,f=g.general?g.anchor:(q.index+1)*g.f,y=g.general?g.raw(f):g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
- if(g.general){const a=g.general,base=engine.fw_v2_general_raw(a.anchor,a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,0),u=engine.fw_v2_shift_for_target(base,g.raw(a.anchor)+dy,a.anchor,a.q);if(Number.isFinite(u))workbench.dispatch({type:"graph",u},"graph",g);}
+ if(g.general){const action=generalTargetAction(g,g.raw(g.anchor)+dy);if(action)workbench.dispatch(action,"graph",g);}
  else if(g.linked&&g.goalExact){
   const mx=p.x-q.start.x,my=q.start.y-p.y;
   const sx=mx&&dx?mx/dx:graphLog===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);
@@ -300,15 +306,16 @@ function graphEnd(e,abort=false){
  if(!graphPointers.size)save();
 }
 function graphAbort(){if(graphGesture?.kind==="edit")cancel("graph");else if(graphGesture?.view)changeView(graphGesture.view);if(pinchFrame)cancelAnimationFrame(pinchFrame);pinchFrame=0;graphPointers.clear();graphGesture=null;}
-function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();const g=state(),dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
- if(g.general){if(e.key==="ArrowUp"||e.key==="ArrowDown")propose("u",g.u+dir*.01);}
- else if(g.linked&&g.goalExact){
-  const vertical=e.key==="ArrowUp"||e.key==="ArrowDown";
+function graphKeys(e,index){
+ if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
+ e.preventDefault();const g=state(),vertical=e.key==="ArrowUp"||e.key==="ArrowDown",dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
+ const step=(k,direction)=>{const b=bindings[k],next=stepParameterValue(b.descriptor,b.value,direction,{unit:b.unit,snapEnabled:!!snaps[k]});if(next!==b.value)propose(k,next);};
+ if(g.general){
+  if(vertical){const y=g.raw(g.anchor),scale=Math.abs($("graph").getScreenCTM()?.d??1),target=fromY(py(y)-dir/Math.max(scale,Number.EPSILON)),action=generalTargetAction(g,target);if(action)workbench.dispatch(action);}
+ }else if(g.linked&&g.goalExact){
   if(vertical&&g.n===0)return;
-  const k=vertical?"v":"f";
-  propose(k,midiToHz(hzToMidi(g[k],tuning)+dir*.01*(vertical&&g.n<0?-1:1),tuning));
- }
- else if(e.key==="ArrowUp"||e.key==="ArrowDown")propose(index===0?"b":"s",index===0?g.b+dir*.1:g.s+dir*.01);
+  step(vertical?"v":"f",dir*(vertical&&g.n<0?-1:1));
+ }else if(vertical)step(index===0?"b":"s",dir);
 }
 async function boot(){
  const r=await fetch("./dsp_core.wasm");if(!r.ok)throw Error("WASM "+r.status);engine=(await WebAssembly.instantiate(await r.arrayBuffer(),{})).instance.exports;
@@ -316,9 +323,8 @@ async function boot(){
  loadView(restored?raw:null);
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:save});
  for(const key of keys){
-  const [id,,min,max,units]=configs[key],freq=units.includes("note");
-  const rail={toPosition:v=>{const [a,b]=spans[key];return freq?(Math.log(v)-Math.log(a))/(Math.log(b)-Math.log(a)):(v-a)/(b-a);},
-  fromPosition:p=>{const [a,b]=spans[key];if(p===0)return a;if(p===1)return b;return freq?Math.exp(Math.log(a)+p*(Math.log(b)-Math.log(a))):a+p*(b-a);}};
+  const [id,,min,max,units]=configs[key];
+  const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note"),signedPitch:units.includes("signedNote"),projection:savedProjection(restored?raw:null,key)});
   bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,defaultValue:state()[key]}),{initialUnit:savedUnit(restored?raw:null,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
@@ -337,13 +343,13 @@ async function boot(){
  }
  $("processing-engine").onchange=e=>{processingEngine=Number(e.target.value)===0?0:1;audition?.update();save();};
  $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}tuning=value;render();save();});
- $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"general",value:!state().general});};
+ $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;if(workbench.dispatch({type:"general",value:!state().general}))discardHiddenDrafts();};
  for(const [id,key] of [["inversion-mode","mode"],["outside-mode","outside"]])$(id).onchange=e=>{if(!propose(key,Number(e.target.value)))render();};
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
  $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};
  $("spacing-link").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:!state().keep}))render();};
  $("graph-log").oninput=e=>{if(graphGesture)graphAbort();graphLog=Number(e.target.value)/100;renderGraph();save();};
- for(const key of ["mapping","goal"])$("fold-"+key).onclick=()=>{setFold(key,!$(""+key+"-content").hidden);save();};
+ for(const key of ["mapping","goal"])$("fold-"+key).onclick=()=>{setFold(key,!$(""+key+"-content").hidden);discardHiddenDrafts();save();};
  const strip=$("harmonic-plot");
  function moveStrip(value){harmonicFirst=clamp(value,1,Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/state().f)-STRIP_INTERVALS)));renderHarmonics(state());}
  strip.addEventListener("pointerdown",e=>{if(e.button!==0||stripGesture)return;stripGesture={id:e.pointerId,x:e.clientX,first:harmonicFirst,width:Math.max(1,strip.clientWidth*W/360)};strip.setPointerCapture(e.pointerId);});
