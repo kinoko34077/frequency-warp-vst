@@ -1,14 +1,26 @@
 /** Exclusive gain routing between direct WebAudio and HTMLMedia bridge.
  * During mediaElement.play() startup, the bridge stays nearly inaudible.
  */
+export function settleAudioRoute(player,context){
+  if(player.exclusiveMediaOutput&&player.outputRoute==="media"&&player.directOutputConnected){
+    try{player.directRoute.disconnect(context.destination);player.directOutputConnected=false;}catch{}
+  }
+}
 export function switchAudioRoute(player,context,media){
   const now=context.currentTime;
+  if(player.exclusiveMediaOutput){
+    clearTimeout(player.routeTimer);
+    if(!media&&!player.directOutputConnected){
+      try{player.directRoute.connect(context.destination);player.directOutputConnected=true;}catch{}
+    }
+  }
   player.directRoute.gain.cancelScheduledValues(now);
   player.bridgeRoute?.gain.cancelScheduledValues(now);
   player.directRoute.gain.setTargetAtTime(media?0:1,now,.008);
   if(player.bridgeRoute)player.bridgeRoute.gain.setTargetAtTime(media?1:0.0001,now,.008);
   player.outputRoute=media?"media":"direct";
   if(player.mediaElement)player.mediaElement.dataset.route=player.outputRoute;
+  if(media&&player.exclusiveMediaOutput)player.routeTimer=setTimeout(()=>settleAudioRoute(player,context),40);
 }
 
 // Shared ATF media-session ownership contract, reused without new transport.

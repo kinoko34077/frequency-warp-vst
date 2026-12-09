@@ -103,6 +103,12 @@ pub struct Geometry{
 }
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct RawPoint{pub signed_hz:f64,pub fold_distance_hz:f64,pub negative_distance_hz:f64}
+impl RawPoint{
+    pub fn reflection_distance(self)->f64{self.fold_distance_hz+self.negative_distance_hz}
+    pub fn reflection_gain(self,synthesis:f64,decay:f64,anchor:f64)->f64{
+        reflection::gain(self.reflection_distance(),synthesis,decay,anchor)
+    }
+}
 impl Geometry{
     pub fn new(spec:Spec)->Result<Self,Error>{
         if !spec.slope.is_finite()||!(0.0..=1.0).contains(&spec.shift_curvature)||!spec.shift.is_finite(){return Err(Error::Domain)}
@@ -143,8 +149,7 @@ impl Geometry{
         }
         let raw=self.point(f)?;
         let hz=raw.signed_hz.abs();
-        let distance=finite(raw.fold_distance_hz+raw.negative_distance_hz)?;
-        let gain=finite(reflection::gain(distance,b.reflection,b.decay,self.spec.anchor))?;
+        let gain=finite(raw.reflection_gain(b.reflection,b.decay,self.spec.anchor))?;
         let (kind,output_hz,gain)=if hz>=b.sample_rate*0.5{(Kind::NyquistRejected,None,0.0)}
             else if gain==0.0{(Kind::ReflectionSuppressed,None,0.0)}
             else if hz==0.0{(Kind::Dc,Some(0.0),gain)}

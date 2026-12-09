@@ -6,6 +6,7 @@ import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMO
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
+import {graphAxisCoordinate,graphAxisInverse} from "../graph.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],b:[-2000,2000],low:[.001,20000],high:[20,24000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],u:[-4,4],reflection:[0,1],decay:[0,1]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
@@ -30,7 +31,7 @@ const configs={
 
 const keys=Object.keys(configs),bindings={},controls={};
 let audition=null,engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
-let tuning=440,processingEngine=1;
+let tuning=440,processingEngine=1,graphLog=0;
 const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
 const storage=createWorkspaceStorage({onStatus:status=>{
@@ -38,10 +39,11 @@ const storage=createWorkspaceStorage({onStatus:status=>{
  $("save-status").hidden=status==="saved";
 }});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
-function save(){if(workbench.owner!==null)return;storage.save({state:state().model,view,spans,snaps,tuning,processingEngine});}
+function save(){if(workbench.owner!==null)return;storage.save({state:state().model,view,spans,snaps,tuning,processingEngine,graphLog});}
 function loadView(raw){
  if(Number.isFinite(raw?.tuning)&&raw.tuning>0)tuning=raw.tuning;
  $("tuning").value=String(tuning);
+ graphLog=Number.isFinite(raw?.graphLog)?clamp(raw.graphLog,0,1):0;$("graph-log").value=String(graphLog*100);
  processingEngine=raw?.processingEngine===0?0:1; $("processing-engine").value=String(processingEngine);
  for(const k of keys){const s=raw?.spans?.[k];if(configs[k][5].some(a=>a[0]===s?.[0]&&a[1]===s?.[1]))spans[k]=s;}
  for(const k of Object.keys(snaps))if(typeof raw?.snaps?.[k]==="boolean")snaps[k]=raw.snaps[k];
@@ -53,10 +55,42 @@ function reset(k){if(k){const d=resolve(engine,initialState());propose(k,d[k]);}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
 function history(back){if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.history(back);}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
-const X=57,Y=10,W=291,H=177;
-const px=(x,v=view)=>X+W*((x-v.xlo)/(v.x-v.xlo)),py=(y,v=view)=>Y+H*((v.hi-y)/(v.hi-v.lo));
+const X=57,Y=10,W=291;let H=291;
+function fitGraphBox(){
+ const plot=$("graph"),width=plot.clientWidth,max=parseFloat(getComputedStyle(plot).maxHeight);
+ if(!width)return;
+ const height=Math.min(width*340/360,Number.isFinite(max)?max:Infinity),next=Math.max(120,Math.min(291,Math.floor(height/width*360-49)));
+ if(next===H)return;H=next;plot.setAttribute("viewBox","0 0 360 "+(H+49));
+ for(const id of ["graph-bg","clip-rect","band-zone"])$(id).setAttribute("height",H);
+ $("graph-x-label").setAttribute("y",H+46);const mid=Y+H/2;$("graph-y-label").setAttribute("y",mid);$("graph-y-label").setAttribute("transform","rotate(-90 9 "+mid+")");
+}
+const coord=f=>graphAxisCoordinate(f,2000,graphLog),hz=z=>graphAxisInverse(z,2000,graphLog);
+const blend=(a,b,t)=>a+(b-a)*t;
+const px=(x,v=view)=>X+W*(coord(x)-coord(v.xlo))/(coord(v.x)-coord(v.xlo));
+const py=(y,v=view)=>Y+H*(coord(v.hi)-coord(y))/(coord(v.hi)-coord(v.lo));
+const fromX=(x,v=view)=>hz(blend(coord(v.xlo),coord(v.x),(x-X)/W));
+const fromY=(y,v=view)=>hz(blend(coord(v.hi),coord(v.lo),(y-Y)/H));
+function axisExtent(v,axis,scale,anchor=.5){
+ const [a,b]=axis==="x"?[coord(v.xlo),coord(v.x)]:[coord(v.lo),coord(v.hi)],width=(b-a)*scale;
+ const start=blend(a,b,anchor)-width*anchor,lo=axis==="x"?Math.max(0,start):start;
+ return [hz(lo),hz(lo+width)];
+}
+function projectionTicks(lo,hi,pixels,spacing,project){
+ if(graphLog===0)return niceHzTicks(lo,hi,pixels,spacing);
+ const candidates=new Map(niceHzTicks(lo,hi,pixels*2,spacing).map(t=>[t.value,t]));
+ const max=Math.max(Math.abs(lo),Math.abs(hi));
+ const min=lo<=0&&hi>=0?Math.min(.001,max):Math.min(Math.abs(lo),Math.abs(hi));
+ if(lo<=0&&hi>=0)candidates.set(0,{value:0,label:"0"});
+ for(let k=Math.max(-323,Math.floor(Math.log10(min||.001)));k<=Math.min(308,Math.ceil(Math.log10(max)));k++)for(const m of [1,2,5])for(const sign of [-1,1]){
+  const value=sign*m*10**k;if(Number.isFinite(value)&&value>=lo&&value<=hi)candidates.set(value,{value,label:fmt(value)});
+ }
+ const selected=[];for(const t of [...candidates.values()].sort((a,b)=>a.value-b.value)){
+  if(selected.every(x=>Math.abs(project(x.value)-project(t.value))>=spacing))selected.push(t);
+ }
+ return selected;
+}
 function fit(){const g=state(),x=g.general?Math.max(g.high,8*g.f):8*g.f,ys=g.general?Array.from({length:129},(_,i)=>g.raw(g.low+(g.high-g.low)*i/128)).filter(Number.isFinite):[g.b,g.target(g.f),g.target(x)],lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
-function zoom(scale,axis){const mid=view.lo+(view.hi-view.lo)/2,half=(view.hi-view.lo)*scale/2,xw=(view.x-view.xlo)*scale,xlo=Math.max(0,view.xlo+((view.x-view.xlo)-xw)/2);const next=axis==="x"?{...view,xlo,x:xlo+xw}:axis==="y"?{...view,lo:mid-half,hi:mid+half}:{xlo,x:xlo+xw,lo:mid-half,hi:mid+half};if(validView(next)){view=next;renderGraph();save();}}
+function zoom(scale,axis){const [xlo,x]=axisExtent(view,"x",scale),[lo,hi]=axisExtent(view,"y",scale);const next=axis==="x"?{...view,xlo,x}:axis==="y"?{...view,lo,hi}:{xlo,x,lo,hi};if(validView(next)){view=next;renderGraph();save();}}
 /** Density-dependent sample indices; no fixed harmonic count. Include every
  * visible harmonic when legible, otherwise label the integer stride. */
 function sampleHarmonics(g){
@@ -68,33 +102,59 @@ function sampleHarmonics(g){
 }
 let gridKey="",lastSamples={rows:[],stride:1};
 function renderGraph(){
- const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale]);
+ if(!graphGesture)fitGraphBox();
+ const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLog,H]);
  if(key!==gridKey){gridKey=key;const grid=$("grid");grid.replaceChildren();
-  for(const {value:f,label} of niceHzTicks(view.xlo,view.x,W*Math.abs(scale),56)){
-   const xx=x(f);grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("text",{x:xx,y:199,"text-anchor":"middle"},label));
-   if(f>0)grid.append(svg("text",{x:xx,y:209,"text-anchor":"middle"},pitch(f)));
+  for(const {value:f,label} of projectionTicks(view.xlo,view.x,W*Math.abs(scale),56,f=>x(f)*Math.abs(scale))){
+   const xx=x(f);grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("text",{x:xx,y:Y+H+12,"text-anchor":"middle"},label));
+   if(f>0)grid.append(svg("text",{x:xx,y:Y+H+22,"text-anchor":"middle"},pitch(f)));
   }
-  for(const {value:fy,label} of niceHzTicks(view.lo,view.hi,H*Math.abs(scale),28)){
+  for(const {value:fy,label} of projectionTicks(view.lo,view.hi,H*Math.abs(scale),28,f=>y(f)*Math.abs(scale))){
    const yy=y(fy);grid.append(svg("line",{x1:X,x2:X+W,y1:yy,y2:yy}),svg("text",{x:X-3,y:yy+2,"text-anchor":"end"},label));
    if(fy>0)grid.append(svg("text",{x:X-3,y:yy+10,"text-anchor":"end",class:"pitch-tick"},pitch(fy)));
   }
   const zero=clamp(y(0),Y,Y+H);$("negative-zone").setAttribute("y",zero);$("negative-zone").setAttribute("height",Y+H-zero);
   $("zero-line").setAttribute("visibility",view.lo<=0&&view.hi>=0?"visible":"hidden");
   for(const [k,v] of Object.entries({x1:X,x2:X+W,y1:zero,y2:zero}))$("zero-line").setAttribute(k,v);
-  for(const [k,v] of Object.entries({x1:x(view.xlo),y1:y(view.xlo),x2:x(view.x),y2:y(view.x)}))$("identity").setAttribute(k,v);
+  $("identity").setAttribute("d","M"+x(view.xlo)+" "+y(view.xlo)+"L"+x(view.x)+" "+y(view.x));
  }
  const safe=a=>Number.isFinite(a)?clamp(a,-100000,100000):Math.sign(a)*100000;
  const segment=(start,end,fn,count=2)=>{
   if(end<start)return "";
-  const pts=Array.from({length:count},(_,i)=>{const f=i===count-1?end:start+(end-start)*i/(count-1);return [x(f),y(fn(f))]});
+  const pts=Array.from({length:count},(_,i)=>{const f=i===0?start:i===count-1?end:fromX(blend(x(start),x(end),i/(count-1)));return [x(f),y(fn(f))]});
   return pts.every(p=>p.every(Number.isFinite))?pts.map(([a,b],i)=>(i?"L":"M")+safe(a)+" "+safe(b)).join(" "):"";
  };
  const l=Math.max(Number.MIN_VALUE,view.xlo||view.x*1e-9),r=view.x;
- $("curve").setAttribute("d",g.general?segment(Math.max(l,g.low),Math.min(r,g.high),g.raw,192):segment(l,r,g.target));
+ const start=g.general?Math.max(l,g.low):l,end=g.general?Math.min(r,g.high):r;
+ const bandLow=Math.max(view.xlo,g.low),bandHigh=Math.min(view.x,g.high),band=$("band-zone");
+ band.setAttribute("x",x(bandLow));band.setAttribute("width",bandHigh>bandLow?x(bandHigh)-x(bandLow):0);
+ const guides=$("guides");guides.replaceChildren();
+ for(const [f,label] of [[g.low,"L"],[g.high,"H"],...(g.general?[[g.anchor,"A"]]:[])])if(f>=view.xlo&&f<=view.x){
+  const xx=x(f);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"graph-guide"}),svg("text",{x:xx+2,y:Y+9,class:"graph-guide-label"},label));
+ }
+ const reflected=$("reflection-curve"),reflectionPaths=new Map();let main="",signed="",prev=null;
+ const n=Math.max(96,Math.min(512,Math.ceil(W*Math.abs(scale))));
+ if(start<=end)for(let i=0;i<=n;i++){
+  const f=i===0?start:i===n?end:fromX(blend(x(start),x(end),i/n)),raw=g.raw(f);
+  const distance=g.general?engine.fw_v2_general_reflection(f,...g.geometryArgs.slice(0,9),g.reflection,g.decay,0):Math.max(0,-raw);
+  const gain=g.general&&distance>0?engine.fw_v2_general_reflection(f,...g.geometryArgs.slice(0,9),g.reflection,g.decay,1):1;
+  const point={x:x(f),y:y(raw),out:y(Math.abs(raw)),distance,gain};
+  if(prev&&[prev.x,prev.y,point.x,point.y].every(Number.isFinite)){
+   const d=(a,b,c,d)=>"M"+safe(a)+" "+safe(b)+"L"+safe(c)+" "+safe(d);
+   if(prev.distance>0||point.distance>0){
+    signed+=d(prev.x,prev.y,point.x,point.y);
+    const alpha=(prev.gain+point.gain)/2;
+    if(Number.isFinite(alpha)&&alpha>0&&[prev.out,point.out].every(Number.isFinite)){const bucket=Math.max(1,Math.round(clamp(alpha,0,1)*32))/32;reflectionPaths.set(bucket,(reflectionPaths.get(bucket)||"")+d(prev.x,prev.out,point.x,point.out));}
+   }else main+=d(prev.x,prev.y,point.x,point.y);
+  }
+  prev=point;
+ }
+ reflected.replaceChildren(...[...reflectionPaths].map(([opacity,d])=>svg("path",{d,class:"reflected-curve",opacity})));
+ $("curve").setAttribute("d",main);$("signed-curve").setAttribute("d",signed);
  $("outside-curve").setAttribute("d",g.general&&g.outside?segment(l,Math.min(r,g.low),f=>f)+segment(Math.max(l,g.high),r,f=>f):"");
  const inside=(a,b)=>a>=view.xlo&&a<=view.x&&b>=view.lo&&b<=view.hi;
  const {rows,stride}=lastSamples=sampleHarmonics(g),points=$("points");
- while(points.childElementCount<rows.length)points.append(svg("circle",{r:2.7,class:"point"}));
+ while(points.childElementCount<rows.length)points.append(svg("circle",{r:1.15,class:"point"}));
  while(points.childElementCount>rows.length)points.lastElementChild.remove();
  rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
  for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=g.general?g.anchor:k*g.f,hz=g.target(f),visible=inside(f,hz)&&(k===1||!g.linked&&!g.general);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(g.general?"基準点の変換先・縦移動":g.linked?(g.keep?"間隔維持・基音の制約線":"基音と仮想基音"):k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
@@ -102,24 +162,27 @@ function renderGraph(){
  track.setAttribute("visibility",constrained?"visible":"hidden");
  if(constrained){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
-  track.setAttribute("d",right>=left?"M"+safe(x(left))+" "+safe(y(left*g.n/g.m))+"L"+safe(x(right))+" "+safe(y(right*g.n/g.m)):"");
+  track.setAttribute("d",segment(left,right,f=>f*g.n/g.m,graphLog?96:2));
  }
  $("graph-mode").textContent=g.general?"一般・符号付き":constrained?"間隔維持・制約線":g.linked?"倍音連動":"手動";
  $("offscreen").textContent=stride>1?stride+"倍音ごと":rows.length?rows.length+"倍音":"表示域に倍音なし";
- const strip=$("harmonic-lines"),lo=Math.min(view.xlo,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(z-lo)/(hi-lo);
- const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:60},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:51,x2:X+W,y2:51})];
+ const strip=$("harmonic-lines"),lo=Math.min(view.xlo,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(coord(z)-coord(lo))/(coord(hi)-coord(lo));
+ // One common multiplier for the whole output row, never a per-bar denominator.
  const gcd=(a,b)=>{while(b){const t=a%b;a=b;b=t}return a<0n?-a:a};
- const frac=(n,d)=>{const g=gcd(n,d);return d/g===1n?String(n/g):String(n/g)+"/"+String(d/g)};
+ const exact=g.linked&&g.goalExact&&rows.every(({k,y})=>{const expected=(g.n+(k-1)*g.m)*g.v;return Number.isFinite(expected)&&Math.abs(y-expected)<=64*Number.EPSILON*Math.max(1,Math.abs(y),Math.abs(expected));});
+ const divisor=exact?gcd(BigInt(g.n),BigInt(g.m))||1n:1n;
+ const unit=exact?Number(divisor)*g.v:g.f,common=exact&&g.keep,sourceUnit=common?unit:g.f;
+ const sourceLabel=k=>common?String(BigInt(k)*BigInt(g.m)/divisor):String(k);
  const ratioLabel=(k,hz)=>{
-  if(g.linked&&g.goalExact&&g.keep&&!g.general)return frac(BigInt(g.n)+(BigInt(k)-1n)*BigInt(g.m),BigInt(g.m));
-  const x=hz/g.f;if(!Number.isFinite(x))return "—";
-  if(x===0)return "0";let best=Math.round(x),den=1,err=Math.abs(x-best);
-  if(Math.abs(x)>1e9)return fmt(x);
-  for(let d=2;d<=64;d++){const n=Math.round(x*d),e=Math.abs(x-n/d);if(e<err){best=n;den=d;err=e;}if(err<1e-10)break;}
-  return (err>1e-10?"≈":"")+frac(BigInt(best),BigInt(den));
+  if(exact)return String((BigInt(g.n)+(BigInt(k)-1n)*BigInt(g.m))/divisor);
+  const v=hz/unit;if(!Number.isFinite(v))return "—";
+  const label=fmt(v);return Number(label)===v?label:"≈"+label;
  };
+ const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:60},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:51,x2:X+W,y2:51})];
+ $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値");
+ $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent=common?"共通単位 "+fmt(unit)+" Hz":"元：F　先："+fmt(unit)+" Hz/1";
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
- for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},String(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
+ for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},sourceLabel(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
  strip.replaceChildren(...children);
  if($("rows").closest("details").open)renderTable();
 }
@@ -134,7 +197,7 @@ function render(){
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
  $("link-label").textContent="連動";
  $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked&&g.goalExact?"連動":"直接変換";
- $("spacing-keep").setAttribute("aria-pressed",String(g.keep));$("spacing-target").setAttribute("aria-pressed",String(!g.keep));
+ $("spacing-link").setAttribute("aria-pressed",String(g.keep));
  $("goal-status").textContent=g.linked?"目標との一致未確認":"目標のみ";
  $("goal-status").hidden=g.linked&&g.goalExact;
  renderGraph();renderHistory();audition?.update();
@@ -159,17 +222,17 @@ function graphStart(e){
 }
 function changeView(next){if(validView(next)){view=next;renderGraph();}}
 function panFrom(q,p){
- const xw=q.view.x-q.view.xlo,yw=q.view.hi-q.view.lo,dx=(p.x-q.start.x)/W*xw,dy=(p.y-q.start.y)/H*yw,xlo=Math.max(0,q.view.xlo-dx);
- changeView({xlo,x:xlo+xw,lo:q.view.lo+dy,hi:q.view.hi+dy});
+ const dx=(p.x-q.start.x)/W*(coord(q.view.x)-coord(q.view.xlo)),dy=(p.y-q.start.y)/H*(coord(q.view.hi)-coord(q.view.lo)),left=Math.max(0,coord(q.view.xlo)-dx);
+ changeView({xlo:hz(left),x:hz(left+coord(q.view.x)-coord(q.view.xlo)),lo:hz(coord(q.view.lo)+dy),hi:hz(coord(q.view.hi)+dy)});
 }
 function pinchFrom(q){
  const [a,b]=[...graphPointers.values()];if(!a||!b||q!==graphGesture)return;
  const p=advanceAxisPinch(q.axisPinch,a,b);if(!p)return;
  const mid={x:p.mode==="zoom"&&p.axis==="y"?q.mid.x:p.mx,y:p.mode==="zoom"&&p.axis==="x"?q.mid.y:p.my};
- const xw=(q.view.x-q.view.xlo)*p.sx,yw=(q.view.hi-q.view.lo)*p.sy;
- const anchorX=q.view.xlo+(q.mid.x-X)/W*(q.view.x-q.view.xlo),anchorY=q.view.hi-(q.mid.y-Y)/H*(q.view.hi-q.view.lo);
+ const xw=(coord(q.view.x)-coord(q.view.xlo))*p.sx,yw=(coord(q.view.hi)-coord(q.view.lo))*p.sy;
+ const anchorX=blend(coord(q.view.xlo),coord(q.view.x),(q.mid.x-X)/W),anchorY=blend(coord(q.view.hi),coord(q.view.lo),(q.mid.y-Y)/H);
  const xlo=Math.max(0,anchorX-(mid.x-X)/W*xw),hi=anchorY+(mid.y-Y)/H*yw;
- changeView({xlo,x:xlo+xw,lo:hi-yw,hi});
+ changeView({xlo:hz(xlo),x:hz(xlo+xw),lo:hz(hi-yw),hi:hz(hi)});
 }
 function graphMove(e){
  if(!graphPointers.has(e.pointerId)||!graphGesture)return;
@@ -177,9 +240,14 @@ function graphMove(e){
  if(q.kind==="pinch"){if(!pinchFrame)pinchFrame=requestAnimationFrame(()=>{pinchFrame=0;pinchFrom(q);});return;}
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
- const dx=(p.x-q.start.x)/W*(q.view.x-q.view.xlo),dy=-(p.y-q.start.y)/H*(q.view.hi-q.view.lo),g=q.initial;
+ const g=q.initial,f=g.general?g.anchor:(q.index+1)*g.f,y=g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
  if(g.general){const a=g.general,base=engine.fw_v2_general_raw(a.anchor,a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,0),u=engine.fw_v2_shift_for_target(base,g.raw(a.anchor)+dy,a.anchor,a.q);if(Number.isFinite(u))workbench.dispatch({type:"graph",u},"graph",g);}
- else if(g.linked&&g.goalExact){workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx:W/(q.view.x-q.view.xlo),sy:H/(q.view.hi-q.view.lo)}),"graph",g);}
+ else if(g.linked&&g.goalExact){
+  const mx=p.x-q.start.x,my=q.start.y-p.y;
+  const sx=mx&&dx?mx/dx:graphLog===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);
+  const sy=my&&dy?my/dy:graphLog===0?H/(q.view.hi-q.view.lo):1/(fromY(py(y,q.view)-1,q.view)-y);
+  if(sx>0&&sy>0)workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx,sy}),"graph",g);
+ }
  else workbench.dispatch({type:"graph",s:q.index===0?g.s:g.s+dy/(2*g.f),b:q.index===0?g.b+dy:g.b},"graph",g);
 }
 function graphEnd(e,abort=false){
@@ -215,11 +283,12 @@ async function boot(){
  }
  $("processing-engine").onchange=e=>{processingEngine=Number(e.target.value)===0?0:1;audition?.update();save();};
  $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}for(const c of Object.values(controls))c.discard();tuning=value;render();save();});
- $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();if(workbench.dispatch({type:"general",value:!state().general}))fit();};
+ $("general-toggle").onclick=()=>{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"general",value:!state().general});};
  for(const [id,key] of [["inversion-mode","mode"],["outside-mode","outside"]])$(id).onchange=e=>{if(!propose(key,Number(e.target.value)))render();};
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
  $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};
- $("spacing-keep").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:true}))render();};$("spacing-target").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:false}))render();};
+ $("spacing-link").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:!state().keep}))render();};
+ $("graph-log").oninput=e=>{if(graphGesture)graphAbort();graphLog=Number(e.target.value)/100;renderGraph();save();};
  $("fit").onclick=fit;$("zoom-in").onclick=()=>zoom(.8,"x");$("zoom-out").onclick=()=>zoom(1.25,"x");$("zoom-y-in").onclick=()=>zoom(.8,"y");$("zoom-y-out").onclick=()=>zoom(1.25,"y");
  $("rows").closest("details").addEventListener("toggle",()=>{if($("rows").closest("details").open)renderTable();else $("rows").replaceChildren();});
  $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);resolve(engine,m);if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();loadView(item.data);if(workbench.restore(m)){render();save();$("recoveries").open=false;}}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
