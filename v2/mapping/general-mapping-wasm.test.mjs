@@ -91,6 +91,17 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
  assert.ok(Math.hypot(...component(process(args(-1.5,0)).left,256))<.001);
  assert.ok(process(args(8,1)).left.slice(4096).every(x=>Math.abs(x)<.001));
  for(const [shift,f,sign] of [[.25,640,1],[-1.5,256,-1]]){const {left,right}=process(args(shift,1),[[512,.25]],false,1);const [lr,li]=component(left,f),[rr,ri]=component(right,f),l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);assert.ok(l>.2&&l<.3&&r>.2&&r<.3&&sign*relative>.95,JSON.stringify({model:1,shift,f,l,r,relative}));console.log("v2 B STFT",JSON.stringify({shift,f,l,r,relative}));}
+ // Valid logical bounds beyond Nyquist retain the actual transform;
+ // an empty physical band has the documented outside pass/kill result.
+ const wide=[100,100000,1,0,3,200000,1,1,128/200000,1,1,0];
+ for(const model of [0,1]){
+  const {left}=process(wide,[[512,.25]],false,model);
+  assert.ok(Math.hypot(...component(left,640))>.2);
+  const outside=[5000,8000,1,0,3,350,1,1,0,1,1,0];
+  assert.ok(Math.hypot(...component(process(outside,[[512,.25]],false,model).left,512))>.2);
+  const killed=[...outside];killed[9]=0;
+  assert.ok(Math.hypot(...component(process(killed,[[512,.25]],false,model).left,512))<.001);
+ }
  const {left,reference}=process(args(0,1),[[512,.25]],true,1);
  assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
  // Non-affine, two simultaneous off-grid output partials. Expected targets
@@ -129,4 +140,19 @@ test("graph reflection uses the same signed crossing and actual fold gain",async
  approx(g(200,0),150);approx(g(200,1,.5),.5);approx(g(400,0),0);approx(g(400,1,0),1);
  const fold=(f,kind)=>w.fw_v2_general_reflection(f,100,1000,1,.5,0,350,1,1,0,.25,0,kind);
  assert.ok(fold(900,0)>0);approx(fold(900,1),.25);approx(fold(200,0),0);
+});
+
+test("logical band above Nyquist and external reference do not prevent audio initialization",async()=>{
+ const core=new URL("../../core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",import.meta.url);
+ const {instance}=await WebAssembly.instantiate(await readFile(core),{}),w=instance.exports;
+ for(const [rate,low,high,anchor] of [[44100,100,30000,20],[48000,100,30000,40000],[8192,5000,8000,350]]){
+  const args=[low,high,1,0,3,anchor,1,1,0,1,1,0],p=w.warp_stream_create_v2(rate,1,0,...args);
+  assert.ok(p,JSON.stringify({rate,low,high,anchor}));try{
+   assert.equal(w.warp_stream_v2_high(p),Math.min(high,rate/2));
+   assert.equal(w.warp_stream_set_v2(p,...args),0);
+  }finally{w.warp_stream_free(p)}
+ }
+ const {instance:m}=await WebAssembly.instantiate(await readFile(path),{}),g=m.exports;
+ approx(g.fw_v2_general_raw(1200,100,1000,1,1,1,1200,2,1,0),300);
+ approx(g.fw_v2_general_raw(500,100,1000,1,1,1,1200,2,1,0),900);
 });

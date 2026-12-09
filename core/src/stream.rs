@@ -119,8 +119,17 @@ impl Stream {
         let spec=geometry.spec();
         let settings=Settings{low:spec.low,high:spec.high,curvature:spec.curvature,invert:spec.invert,mode:spec.mode,quality:quality_id};
         let outside=if boundary.outside==Outside::Pass{1}else{0};
-        geometry.resolve(spec.low,boundary).map_err(|_|"invalid v2 boundary")?;
-        let mut stream=Self::new(boundary.sample_rate,channels,settings,outside)?;
+        geometry.resolve(0.0,boundary).map_err(|_|"invalid v2 boundary")?;
+        // The legacy allocator's validation requires an in-Nyquist band.
+        // Use an in-domain seed only for allocation if the logical band
+        // extends beyond available input. Never clamp the actual geometry:
+        // inversion depends on the original endpoints.
+        let allocation_settings=if spec.high<boundary.sample_rate*0.5{settings}else{
+            Settings{low:boundary.sample_rate*0.125,high:boundary.sample_rate*0.25,
+                curvature:1.0,invert:0.0,mode:Progression::Blend,quality:quality_id}
+        };
+        let mut stream=Self::new(boundary.sample_rate,channels,allocation_settings,outside)?;
+        stream.settings=settings;
         stream.v2_mapping=Some((geometry,boundary));
         stream.neutral_original_mix=if stream.strict_a_identity(){1.0}else{0.0};
         Ok(stream)
@@ -138,7 +147,7 @@ impl Stream {
             return Err("v2 stream/rate mismatch");
         }
         let spec=geometry.spec();
-        geometry.resolve(spec.low,boundary).map_err(|_|"invalid v2 boundary")?;
+        geometry.resolve(0.0,boundary).map_err(|_|"invalid v2 boundary")?;
         self.settings=Settings{low:spec.low,high:spec.high,curvature:spec.curvature,invert:spec.invert,mode:spec.mode,quality:self.settings.quality};
         self.outside=if boundary.outside==Outside::Pass{1}else{0};
         self.v2_mapping=Some((geometry,boundary));
@@ -813,7 +822,7 @@ fn v2_configuration(rate:f64,low:f64,high:f64,p:f64,amount:f64,mode:u32,
     let geometry=Geometry::new(Spec{low,high,curvature:p,invert:amount,
         mode:mode_from_number(mode),anchor,slope,shift_curvature:q,shift}).ok()?;
     let boundary=Boundary{sample_rate:rate,outside:if outside==1{Outside::Pass}else{Outside::Kill},reflection,decay};
-    geometry.resolve(low,boundary).ok()?;
+    geometry.resolve(0.0,boundary).ok()?;
     Some((geometry,boundary))
 }
 #[no_mangle]
@@ -872,7 +881,7 @@ pub unsafe extern "C" fn warp_stream_v2_high(ptr:*const Stream)->f64{
     if ptr.is_null(){return f64::NAN;}
     let stream=&*ptr;
     if stream.v2_mapping.is_none(){return f64::NAN;}
-    stream.settings.high
+    stream.settings.high.min(stream.sample_rate*0.5)
 }
 #[no_mangle]
 pub extern "C" fn warp_stream_create(

@@ -1,5 +1,5 @@
 import {test} from "node:test";import assert from "node:assert/strict";
-import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,editBand,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 const engine={fw_v2_goal_slope:(f,v,m)=>m*v/f,fw_v2_goal_offset:(f,v,m,n)=>(n-m)*v,fw_v2_affine_target:(s,b,x)=>s*x+b};
 test("one mapping owner; explicit off, spacing and direct target",()=>{let p=resolve(engine,{...initialState(),n:1});const doIt=(type,rest)=>p=command(engine,p,{type,...rest});assert.equal(p.s,1);doIt("link",{value:false});doIt("edit",{key:"f",value:440});assert.equal(p.linked,false);assert.equal(p.s,1);assert.equal(p.b,-262.5);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,-330);doIt("spacing",{value:false});doIt("edit",{key:"v",value:100});assert.equal(p.keep,false);assert.equal(p.s,400/440);doIt("edit",{key:"b",value:0});assert.equal(p.linked,true);assert.equal(p.n,4);assert.equal(p.model.virtual,100);doIt("spacing",{value:true});assert.equal(p.b,0);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,0);assert.equal(p.model.manual,null);});
@@ -69,4 +69,12 @@ test("both linked values undo and redo as one edit; invalid reverse values prese
  assert.ok(w.history(false));const prior=w.current;
  for(const value of [0,-1,1e-100,Number.MAX_VALUE]){assert.equal(w.dispatch({type:"edit",key:"v",value}),false);assert.equal(w.current,prior);}
  assert.ok(w.begin("v"));assert.ok(w.dispatch({type:"edit",key:"v",value:120},"v"));w.cancel("v");assert.equal(w.current,prior);
+});
+
+test("band crossing moves the companion, never the independent reference",()=>{
+ let g={low:100,high:1000,anchor:350};
+ g=editBand(g,"high",50);assert.equal(g.high,50);assert.ok(g.low<50);assert.equal(g.anchor,350);
+ g=editBand(g,"low",2000);assert.equal(g.low,2000);assert.ok(g.high>2000);assert.equal(g.anchor,350);
+ g=editBand(g,"high",.001);assert.equal(g.low,.001);assert.ok(g.high>g.low);
+ assert.throws(()=>editBand(g,"high",-1));assert.throws(()=>editBand(g,"low",0));
 });

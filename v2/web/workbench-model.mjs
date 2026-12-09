@@ -17,9 +17,9 @@ const sameGeometry=(a,b)=>a===b||!!a&&!!b&&geometryKeys.every(k=>Object.is(a[k],
 export const geometryArgs=(g,s)=>[g.low,g.high,g.p,g.a,g.mode,g.anchor,s,g.q,g.u,g.outside,g.reflection,g.decay];
 function geometryRaw(engine,g,s,f){return engine.fw_v2_general_raw(f,...geometryArgs(g,s).slice(0,9))}
 function validateGeometry(engine,g,s){
- if(!geometryKeys.every(k=>Number.isFinite(g[k]))||g.low<MIN_F_HZ||g.high<=g.low||g.anchor<g.low||g.anchor>g.high||
+ if(!geometryKeys.every(k=>Number.isFinite(g[k]))||g.low<MIN_F_HZ||g.high<=g.low||g.anchor<=0||
  ![g.p,g.a,g.q,g.reflection,g.decay].every(x=>x>=0&&x<=1)||![0,1,2,3].includes(g.mode)||![0,1].includes(g.outside))
-  throw RangeError("帯域・基準点・変換係数の範囲を確認");
+  throw RangeError("有限の正の周波数・順序のある帯域・有効な変換係数を指定してください");
  if(![g.low,g.anchor,g.high].every(f=>Number.isFinite(geometryRaw(engine,g,s,f))))throw RangeError("有限な一般写像を構成できません");
 }
 export function resolve(engine,model){
@@ -40,6 +40,19 @@ export function resolve(engine,model){
  const same=(a,b)=>Math.abs(a-b)<=16*Number.EPSILON*Math.max(1,Math.abs(a),Math.abs(b));
  const exact=manual===null||(!general||general.a===0&&general.q===1)&&same(s,m*v/f)&&same(b,(n-m)*v);
  return {model,f,v,m,n,s,b,...(general??geometryDefaults()),general,geometryArgs:general?geometryArgs(general,s):null,linked,goalExact:exact,keep:virtual===null,target,raw};
+}
+/** Keep endpoints ordered without coupling either to the reference.
+ * On a crossing the edited endpoint wins, with only the minimum
+ * floating-point separation needed by the inversion coordinate. */
+export function editBand(g,key,value){
+ if((key==="low"||key==="high")&&(!Number.isFinite(value)||value<MIN_F_HZ))throw RangeError("帯域は0.001 Hz以上の有限値を指定してください");
+ const gap=Math.max(Number.MIN_VALUE,Math.abs(value)*Number.EPSILON*2);
+ if(key==="low"&&value>=g.high)return {...g,low:value,high:value+gap};
+ if(key==="high"&&value<=g.low){
+  const low=Math.max(MIN_F_HZ,value-gap);
+  return {...g,low,high:value>low?value:low+gap};
+ }
+ return {...g,[key]:value};
 }
 export function command(engine,current,action){
  const p=current,model=p.model;
@@ -63,7 +76,7 @@ export function command(engine,current,action){
  case "edit":{
   const {key,value}=action;if(!Number.isFinite(value))throw RangeError("有限の数値を指定してください");
   if(Object.is(value,p[key]))return p;
-  if(p.general&&geometryKeys.includes(key))next={...model,manual:{s:p.s,geometry:{...p.general,[key]:value}}};
+  if(p.general&&geometryKeys.includes(key))next={...model,manual:{s:p.s,geometry:editBand(p.general,key,value)}};
   else if(key==="s"&&p.general)next={...model,manual:{s:value,geometry:p.general}};
   else if(key==="s"||key==="b")next={...model,manual:{s:p.s,b:p.b,[key]:value}};
   else if(key==="v"){

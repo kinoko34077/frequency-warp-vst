@@ -135,6 +135,19 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.$eval("#graph-log",e=>{e.value="0";e.dispatchEvent(new Event("input",{bubbles:true}))});
  await type("#offset","-440");assert.ok(await page.$$eval("#reflection-curve path",e=>e.length)>0);assert.ok(await page.$eval("#signed-curve",e=>e.getAttribute("d").length)>0);
  await page.click("#reset");
+ // Independent strip and disclosures: no graph or sound parameter change.
+ const stripHTML=()=>page.$eval("#harmonic-lines",e=>e.innerHTML);
+ const strip0=await stripHTML();await page.click("#zoom-out");assert.equal(await stripHTML(),strip0);
+ const grid0=await grid(),stripBox=await center("#harmonic-plot");
+ await page.mouse.move(stripBox.x,stripBox.y);await page.mouse.down();await page.mouse.move(stripBox.x-stripBox.w*.4,stripBox.y,{steps:12});await page.mouse.up();
+ assert.notEqual(await stripHTML(),strip0);assert.equal(await grid(),grid0);
+ assert.ok(Number(await page.$eval("#harmonic-plot",e=>e.dataset.first))>1);
+ await page.click("#fold-goal");assert.equal(await page.$eval("#goal-content",e=>e.hidden),true);await page.click("#fold-goal");assert.equal(await page.$eval("#goal-content",e=>e.hidden),false);
+ await page.click("#fold-mapping");assert.equal(await page.$eval("#mapping-content",e=>e.hidden),true);await page.click("#fold-mapping");
+ await page.click("#general-toggle");await type("#anchor-hz","40000");assert.equal(await val("#anchor-hz"),40000);
+ await type("#high-hz","30000");await type("#low-hz","40000");assert.equal(await val("#low-hz"),40000);assert.ok(await val("#high-hz")>40000);assert.equal(await val("#anchor-hz"),40000);
+ await type("#high-hz","50");assert.equal(await val("#high-hz"),50);assert.ok(await val("#low-hz")<50);assert.equal(await val("#anchor-hz"),40000);
+ await page.click("#reset");
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });

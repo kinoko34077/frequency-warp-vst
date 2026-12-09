@@ -33,7 +33,8 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    const position=!media.paused&&!p.tail?Math.max(p.start,media.currentTime-(p.directDry?0:p.latency/ctx.sampleRate)):media.currentTime;
    if(!dragging)seek.value=String(Math.min(media.duration,position));
    clock.textContent=format(dragging?Number(seek.value):position)+" / "+format(media.duration);
-   band.textContent=p.directDry?"原音へ退避":((p.applied?.general?.[0]??.001)+"–"+p.high.toFixed(0)+" Hz · "+(p.latency*1000/ctx.sampleRate).toFixed(1)+" ms");
+   const low=p.applied?.general?.[0]??.001;
+   band.textContent=p.directDry?"原音へ退避":((low>=p.high?"処理帯域なし":low+"–"+p.high.toFixed(0)+" Hz")+" · "+(p.latency*1000/ctx.sampleRate).toFixed(1)+" ms");
   }else{seek.value="0";clock.textContent="0:00 / 0:00";band.textContent=""}
   const shown=notice||(pending?"音源読込中…":p?.playIntent&&media.paused&&!p.tail?"再生準備中…":auditionFeedbackView({loaded:!!p,player:playing?p:null}).text);
   if(status.textContent!==shown){status.textContent=shown;status.title=shown;}
