@@ -106,3 +106,17 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
   console.log("v2 nonlinear PCM",JSON.stringify({f,target,measured,amplitude,original}));
  }
 });
+
+test("actual WASM inverse signed shift preserves the requested anchor target",async()=>{
+ const path=new URL("./target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm",import.meta.url);
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ for(const q of [0,1e-12,.1,.5,1])for(const y of [-512,-25,0,25,512])for(const target of [-640,-30,0,30,640]){
+  const u=w.fw_v2_shift_for_target(y,target,350,q);
+  if(q===0&&y!==target&&(y===0||target===0||Math.sign(y)!==Math.sign(target))){assert.ok(Number.isNaN(u));continue}
+  // A near-log sign crossing may be numerically ill-conditioned. For the
+  // editable precision range test actual invertibility, not huge q^-1
+  // coordinates whose increments cannot be represented.
+  if(q===1e-12&&Math.sign(y)!==Math.sign(target))continue;
+  approx(w.fw_v2_signed_shift(y,350,q,u),target);
+ }
+});
