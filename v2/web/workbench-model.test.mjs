@@ -2,7 +2,7 @@ import {test} from "node:test";import assert from "node:assert/strict";
 import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 const engine={fw_v2_goal_slope:(f,v,m)=>m*v/f,fw_v2_goal_offset:(f,v,m,n)=>(n-m)*v,fw_v2_affine_target:(s,b,x)=>s*x+b};
-test("one mapping owner; explicit off, spacing and direct target",()=>{let p=resolve(engine,{...initialState(),n:1});const doIt=(type,rest)=>p=command(engine,p,{type,...rest});assert.equal(p.s,1);doIt("link",{value:false});doIt("edit",{key:"f",value:440});assert.equal(p.linked,false);assert.equal(p.s,1);assert.equal(p.b,-262.5);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,-330);doIt("edit",{key:"v",value:100});assert.equal(p.keep,false);assert.equal(p.s,400/440);doIt("edit",{key:"b",value:0});assert.equal(p.linked,true);assert.equal(p.n,4);assert.equal(p.model.virtual,100);doIt("spacing",{value:true});assert.equal(p.b,0);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,0);assert.equal(p.model.manual,null);});
+test("one mapping owner; explicit off, spacing and direct target",()=>{let p=resolve(engine,{...initialState(),n:1});const doIt=(type,rest)=>p=command(engine,p,{type,...rest});assert.equal(p.s,1);doIt("link",{value:false});doIt("edit",{key:"f",value:440});assert.equal(p.linked,false);assert.equal(p.s,1);assert.equal(p.b,-262.5);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,-330);doIt("spacing",{value:false});doIt("edit",{key:"v",value:100});assert.equal(p.keep,false);assert.equal(p.s,400/440);doIt("edit",{key:"b",value:0});assert.equal(p.linked,true);assert.equal(p.n,4);assert.equal(p.model.virtual,100);doIt("spacing",{value:true});assert.equal(p.b,0);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,0);assert.equal(p.model.manual,null);});
 test("bounded transaction and rollback; one history step",()=>{let saves=0;const w=createWorkbench(engine,{limit:2,onCommit:()=>saves++});w.begin("v");for(let n=100;n<150;n++)assert.ok(w.dispatch({type:"edit",key:"v",value:n},"v"));assert.equal(saves,0);assert.equal(w.canUndo,false);w.end("v");assert.equal(saves,1);w.history(true);assert.equal(w.current.v,87.5);w.history(false);assert.equal(w.current.v,149);w.begin("v");assert.equal(w.dispatch({type:"edit",key:"v",value:-1},"v"),false);assert.equal(w.dispatch({type:"edit",key:"v",value:100},"f"),false);w.dispatch({type:"edit",key:"v",value:100},"v");w.cancel("v");assert.equal(w.current.v,149);for(let n=1;n<5;n++)w.dispatch({type:"edit",key:"n",value:n});assert.ok(w.history(true));assert.ok(w.history(true));assert.equal(w.history(true),false);});
 test("migrate without guessing prior intent",()=>{const m=migrate({f:350,v:87.5,m:4,n:1,s:1,b:-262.5,linked:true});assert.equal(m.virtual,87.5);assert.equal(m.manual,null)});
 function memory(){const m=new Map();return{get length(){return m.size},key:i=>[...m.keys()][i],getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)}}
@@ -39,5 +39,34 @@ test("failed session anchor is reported, duplicated document edits stay independ
 });
 
 test("signed start is a target, not an unsigned index or positive audio constraint",()=>{let p=resolve(engine,initialState());p=command(engine,p,{type:"edit",key:"n",value:-2});assert.equal(p.target(350),-175);p=command(engine,p,{type:"edit",key:"n",value:0});assert.equal(p.target(350),0);p=command(engine,p,{type:"spacing",value:false});assert.equal(linkedGraphDrag(p,{dx:10,dy:10,sx:1,sy:1}).v,p.v);});
-test("previous unsigned maximum is preserved and virtual reference is independent of input floor",()=>{let p=resolve(engine,{...initialState(),n:MAX_HARMONIC});assert.equal(p.n,MAX_HARMONIC);p=command(engine,p,{type:"edit",key:"n",value:-MAX_HARMONIC});assert.equal(p.n,-MAX_HARMONIC);p=command(engine,p,{type:"edit",key:"v",value:1e-15});assert.equal(p.v,1e-15);});
+test("previous unsigned maximum is preserved and virtual reference is independent of input floor",()=>{let p=resolve(engine,{...initialState(),n:MAX_HARMONIC});assert.equal(p.n,MAX_HARMONIC);p=command(engine,p,{type:"edit",key:"n",value:-MAX_HARMONIC});assert.equal(p.n,-MAX_HARMONIC);p=command(engine,p,{type:"spacing",value:false});p=command(engine,p,{type:"edit",key:"v",value:1e-15});assert.equal(p.v,1e-15);});
 test("fresh mapping is neutral and direct edits keep follow on",()=>{let p=resolve(engine,initialState());assert.equal(p.b,0);assert.equal(p.s,1);assert.equal(p.n,4);p=command(engine,p,{type:"edit",key:"b",value:-262.5});assert.equal(p.linked,true);assert.equal(p.n,1);assert.equal(p.b,-262.5);assert.equal(p.goalExact,true);p=command(engine,p,{type:"edit",key:"b",value:23.1});assert.equal(p.linked,true);assert.equal(p.b,23.1);assert.equal(p.goalExact,false);p=command(engine,p,{type:"edit",key:"n",value:2});assert.equal(p.linked,true);assert.equal(p.b,-175);assert.equal(p.goalExact,true);});
+
+test("spacing chain fixes the relation in both directions, independently of mapping follow",()=>{
+ let p=resolve(engine,initialState());
+ const edit=(key,value)=>p=command(engine,p,{type:"edit",key,value});
+ const spacing=value=>p=command(engine,p,{type:"spacing",value});
+ const follow=value=>p=command(engine,p,{type:"link",value});
+ edit("v",100);assert.deepEqual([p.f,p.v,p.m,p.keep,p.s],[400,100,4,true,1]);
+ edit("f",440);assert.deepEqual([p.f,p.v,p.keep],[440,110,true]);
+ edit("m",5);assert.deepEqual([p.f,p.v,p.keep],[440,88,true]);
+ follow(false);const s=p.s,b=p.b;edit("v",80);assert.deepEqual([p.f,p.v,p.keep,p.linked,p.s,p.b],[400,80,true,false,s,b]);
+ spacing(false);edit("v",100);assert.deepEqual([p.f,p.v,p.keep],[400,100,false]);
+ spacing(true);assert.deepEqual([p.f,p.v,p.keep],[400,80,true]);
+});
+test("direct mapping conflicts do not switch off a spacing lock or erase explicit mapping on unlock",()=>{
+ let p=resolve(engine,initialState());
+ p=command(engine,p,{type:"edit",key:"s",value:2});
+ assert.deepEqual([p.f,p.v,p.keep,p.linked,p.s,p.goalExact],[350,87.5,true,true,2,false]);
+ const b=p.b;
+ p=command(engine,p,{type:"spacing",value:false});
+ assert.deepEqual([p.f,p.v,p.keep,p.linked,p.s,p.b],[350,87.5,false,true,2,b]);
+});
+test("both linked values undo and redo as one edit; invalid reverse values preserve state",()=>{
+ const w=createWorkbench(engine);assert.ok(w.dispatch({type:"edit",key:"v",value:100}));
+ assert.deepEqual([w.current.f,w.current.v,w.current.keep],[400,100,true]);
+ assert.ok(w.history(true));assert.deepEqual([w.current.f,w.current.v,w.current.keep],[350,87.5,true]);
+ assert.ok(w.history(false));const prior=w.current;
+ for(const value of [0,-1,1e-100,Number.MAX_VALUE]){assert.equal(w.dispatch({type:"edit",key:"v",value}),false);assert.equal(w.current,prior);}
+ assert.ok(w.begin("v"));assert.ok(w.dispatch({type:"edit",key:"v",value:120},"v"));w.cancel("v");assert.equal(w.current,prior);
+});

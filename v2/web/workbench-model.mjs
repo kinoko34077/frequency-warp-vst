@@ -56,14 +56,21 @@ export function command(engine,current,action){
   }else next={...model,manual:{s:p.s,b:p.b}};
   break;
  }
- case "spacing": next={...model,virtual:action.value?null:p.v};break;
+ case "spacing": {
+  if(action.value===p.keep)return p;
+  next={...model,virtual:action.value?null:p.v};break;
+ }
  case "edit":{
   const {key,value}=action;if(!Number.isFinite(value))throw RangeError("有限の数値を指定してください");
   if(Object.is(value,p[key]))return p;
   if(p.general&&geometryKeys.includes(key))next={...model,manual:{s:p.s,geometry:{...p.general,[key]:value}}};
   else if(key==="s"&&p.general)next={...model,manual:{s:value,geometry:p.general}};
   else if(key==="s"||key==="b")next={...model,manual:{s:p.s,b:p.b,[key]:value}};
-  else if(key==="v")next={...model,virtual:value};
+  else if(key==="v"){
+   // The chain fixes a relation, not a source-of-truth direction.
+   // F is the stored coordinate; either endpoint can drive it while linked.
+   next=p.keep?{...model,f:value*model.m}:{...model,virtual:value};
+  }
   else if(["f","m","n"].includes(key))next={...model,[key]:value};
   else throw RangeError("未対応の操作");
   break;
@@ -80,17 +87,23 @@ export function command(engine,current,action){
  // Follow is an explicit user intent, not a consequence of an internal
  // coefficient representation. Direct edits feed the actual harmonic view.
  // Preserve integer goal semantics; derive exact goal values only if feasible.
- const goalEdit=action.type==="spacing"||action.type==="edit"&&["f","v","m","n"].includes(action.key)||action.type==="link"&&action.value;
+ const goalEdit=action.type==="spacing"&&action.value||action.type==="edit"&&["f","v","m","n"].includes(action.key)||action.type==="link"&&action.value;
  if((next.follow??p.linked)&&goalEdit){
   if(!next.manual?.geometry)next={...next,manual:null,follow:true};
   else {const g=next.manual.geometry;if(g.a===0&&g.q===1){const v=next.virtual??next.f/next.m,s=engine.fw_v2_goal_slope(next.f,v,next.m,next.n),b=engine.fw_v2_goal_offset(next.f,v,next.m,next.n);next={...next,manual:{s,geometry:{...g,u:(b-(1-s)*g.anchor)/g.anchor}},follow:true};}}
  }
  if(p.linked&&(action.type==="edit"&&(["s","b"].includes(action.key)||p.general&&geometryKeys.includes(action.key))||action.type==="graph"&&(!p.goalExact||p.general))){
   next={...next,follow:true};
-  const c=resolve(engine,next),s=c.s,v=s*c.f/c.m,n=c.m+c.b/v,integer=Math.round(n);
-  if((!c.general||c.general.a===0&&c.general.q===1)&&v>0&&Number.isFinite(v)){
-   next={...next,virtual:s===1&&p.keep?null:v};
-   if(first(integer)&&Math.abs(n-integer)<=16*Number.EPSILON*Math.max(1,Math.abs(n)))next={...next,n:integer};
+  const c=resolve(engine,next),s=c.s;
+  // An explicit spacing lock is independent of follow. A non-unit slope
+  // cannot satisfy that lock's target spacing; retain the user's relation
+  // and actual mapping rather than silently unlocking either.
+  if((!c.general||c.general.a===0&&c.general.q===1)&&(!p.keep||s===1)){
+   const v=p.keep?c.v:s*c.f/c.m,n=c.m+c.b/v,integer=Math.round(n);
+   if(v>0&&Number.isFinite(v)){
+    next={...next,virtual:p.keep?null:v};
+    if(first(integer)&&Math.abs(n-integer)<=16*Number.EPSILON*Math.max(1,Math.abs(n)))next={...next,n:integer};
+   }
   }
  }
  if(p.linked&&action.type==="general"||p.linked&&p.general&&action.type==="edit"||p.linked&&p.general&&action.type==="graph")next={...next,follow:true};
