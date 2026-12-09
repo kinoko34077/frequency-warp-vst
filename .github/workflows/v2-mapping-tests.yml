@@ -53,7 +53,7 @@ jobs:
         with:
           node-version: '22'
       - run: |
-          node --test web-demo/parameter-units.test.mjs web-demo/parameter-binding.test.mjs v2/web/workbench-model.test.mjs web-demo/capability-reuse-check.test.mjs web-demo/atf-source-pin.test.mjs
+          node --test v2/web/axis-pinch.test.mjs web-demo/parameter-units.test.mjs web-demo/parameter-binding.test.mjs v2/web/workbench-model.test.mjs web-demo/capability-reuse-check.test.mjs web-demo/atf-source-pin.test.mjs
           node --test v2/mapping/general-mapping-wasm.test.mjs web-demo/stage-pages.test.mjs
           node --input-type=module -e 'import {stageWorkbenchSite} from "./web-demo/stage-pages.mjs"; await stageWorkbenchSite({legacyWasmPath:"core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",mappingWasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
           npm install --no-save --no-package-lock puppeteer-core@24

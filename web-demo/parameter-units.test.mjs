@@ -58,3 +58,4 @@ test("compact normal values do not expose arbitrary canonical precision",()=>{
  assert.deepEqual(niceHzTicks(-1114.999,7850.0005,177,28).map(t=>t.label),["0","2000","4000","6000"]);
 });
 test("tuning and subnormal ratios remain representable",()=>{assert.equal(noteCentsToHz("A4",432),432);assert.ok(Math.abs(noteCentsToHz("A4+25¢",432)-432*2**(25/1200))<1e-10);const x=1e-200,ref=1e200;const text=hzToNoteCents(x,8,ref);assert.ok(Math.abs(noteCentsToHz(text,ref)/x-1)<1e-8);});
+test("signed displacement pitch is a magnitude with direction, not negative physical pitch",()=>{for(const [text,hz] of [["−A4",-440],["A4",440],["0",0]]){assert.equal(parseView(text,"signedNote",{id:"affine-offset"}),hz);assert.equal(compactView(hz,"signedNote"),text);}});
