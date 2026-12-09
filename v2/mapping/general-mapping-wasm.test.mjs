@@ -189,7 +189,7 @@ test("native prepared batch separates signed theory, reflection and physical bou
  const p=evaluateGeometry(w,args,freqs,8192),theory=evaluateGeometry(w,args,freqs);
  assert.deepEqual(p.map(x=>x.kind),[K.pass,K.pass,K.mapped,K.dc,K.mapped,K.mapped,K.pass,K.absent]);
  approx(p[2].raw,-250);approx(p[2].output,250);approx(p[2].distance,250);approx(p[2].physicalGain,1);
- assert.ok(Number.isNaN(p[7].output)&&Number.isNaN(theory[4].output));
+ assert.ok(Number.isNaN(p[7].output)&&Number.isNaN(theory[4].output));assert.equal(p[7].y,5000);assert.equal(theory[7].y,5000);
  const suppressed=evaluateGeometry(w,[...args.slice(0,10),0,0],[100],8192);assert.equal(suppressed[0].kind,K.suppressed);assert.ok(Number.isNaN(suppressed[0].output));
  const shifted=[...args];shifted[8]=20;assert.equal(evaluateGeometry(w,shifted,[512],8192)[0].kind,K.nyquist);
  const killed=[...args];killed[9]=0;assert.equal(evaluateGeometry(w,killed,[50],8192)[0].kind,K.kill);
