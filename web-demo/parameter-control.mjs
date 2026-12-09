@@ -1,7 +1,7 @@
 // Shared numeric-field extension (#79/#355), based on ATF's accepted direct
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
-import {parseView,formatView,compactView,compactNumber} from "./parameter-units.mjs";
+import {parseView,preciseView,compactView} from "./parameter-units.mjs";
 import {snappedValue,snapPolicyForUnit,stepParameterValue,extendFrequencySpan,validFrequencySpan} from "./parameter-binding.mjs";
 import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
 import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
@@ -30,28 +30,31 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
  const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);
  root.append(slider,message);
- const fields=[];let draft=null,pointer=null,keys=false,stepPointer=null,stepPending=false;
+ const fields=[],drafts=new Map();let pointer=null,keys=false,stepPointer=null,stepPending=false;
  function viewValue(unit,exact=false){
   const v=binding.value;
   if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
   const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440};
-  if(!exact)return compactView(v,unit,options);
-  if(unit==="note"||unit==="signedNote")return String(formatView(v,unit,{...options,digits:3}));
-  if(unit==="integer")return String(v);
-  if(unit==="percent")return compactNumber(100*rail.toPosition(v),{digits:3});
-  return compactNumber(v,{digits:3});
+  return exact?preciseView(v,unit,options):compactView(v,unit,options);
  }
- function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
+ function discard(field){
+  const targets=field?[field]:[...drafts.keys()];
+  for(const target of targets)if(drafts.delete(target)){target.readOnly=true;target.removeAttribute("aria-invalid");}
+  message.textContent="";refresh();
+ }
  function selectUnit(unit){if(binding.unit!==unit){binding.selectUnit(unit);refresh();onViewChange();}}
  const step=(value,direction)=>stepParameterValue(d,value,direction,{unit:binding.unit,snapEnabled:getSnap()});
  function activate(field,unit){
-  if(draft){draft.field.focus({preventScroll:true});return;}
-  draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()],basis:getDraftBasis(),value:binding.value,reference:d.reference?.()??440};
+  selectUnit(unit);
+  if(drafts.has(field)){field.focus({preventScroll:true});return;}
+  const draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()],basis:getDraftBasis(),value:binding.value,reference:d.reference?.()??440,error:""};
+  drafts.set(field,draft);
   if(doc.activeElement===field)field.blur();
   field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
   field.focus({preventScroll:true});try{field.select()}catch{}
+  showDraftMessage();
  }
- function draftConflict(){
+ function draftConflict(draft){
   if(!draft)return "";
   if((draft.unit==="note"||draft.unit==="signedNote")&&draft.reference!==(d.reference?.()??440))
    return "基準 A4 が "+draft.reference+" Hz から "+(d.reference?.()??440)+" Hz に変更。取消して再編集してください";
@@ -60,13 +63,18 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
    return "編集中に関連値が変更されました（開始時 "+draft.initial+"）。取消して再編集してください";
   return "";
  }
- function commitDraft(){
-  if(!draft)return;
-  const {field,unit,initial,reference}=draft,raw=field.value;
-  if(raw===initial){discard();field.blur();return;}
+ function showDraftMessage(){
+  const active=drafts.get(doc.activeElement);
+  const text=d=>draftConflict(d)||d?.error||"";
+  message.textContent=active?text(active):[...drafts.values()].map(text).find(Boolean)||"";
+ }
+ function commitDraft(field){
+  const draft=drafts.get(field);if(!draft)return;
+  const {unit,initial,reference}=draft,raw=field.value;
+  if(raw===initial){discard(field);field.blur();return;}
   try{
    if(!raw.trim())throw Error("値を入力してください");
-   const conflict=draftConflict();if(conflict)throw Error(conflict);
+   const conflict=draftConflict(draft);if(conflict)throw Error(conflict);
    const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition,reference});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
    if(!propose(key,next))throw Error(errorMessage());
@@ -74,20 +82,20 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
     const span=getSpan(),extended=extendFrequencySpan(span,binding.value,d.min,d.max);
     if(extended!==span){setSpan(extended);onViewChange();}
    }
-   discard();field.blur();
-  }catch(e){field.setAttribute("aria-invalid","true");message.textContent=e.message||"有効な値を指定してください";}
+   discard(field);field.blur();
+  }catch(e){field.setAttribute("aria-invalid","true");draft.error=e.message||"有効な値を指定してください";showDraftMessage();}
  }
  for(const unit of views){
   const field=doc.createElement("input");field.type="text";field.id=(unit==="note"||unit==="signedNote")?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":key+"-"+unit;field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=(unit==="note"||unit==="signedNote")?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",signedNote:"符号付き音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
   field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
   main.append(field);if(unit!=="note"&&unit!=="signedNote"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";main.append(u);}
   fields.push({field,unit});
-  field.addEventListener("focus",()=>selectUnit(unit));
+  field.addEventListener("focus",()=>{selectUnit(unit);showDraftMessage();});
   field.addEventListener("click",()=>selectUnit(unit));
   directActivation(field,()=>activate(field,unit));
-  field.addEventListener("input",()=>{if(draft?.field===field){field.removeAttribute("aria-invalid");message.textContent=draftConflict();}});
+  field.addEventListener("input",()=>{const draft=drafts.get(field);if(draft){field.removeAttribute("aria-invalid");draft.error="";showDraftMessage();}});
   field.addEventListener("change",e=>e.stopImmediatePropagation(),true);
-  field.addEventListener("keydown",e=>{if(field.readOnly||e.isComposing)return;if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.stopPropagation();if(e.key==="Enter")commitDraft();else{discard();field.blur();}}});
+  field.addEventListener("keydown",e=>{if(field.readOnly||e.isComposing)return;if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.stopPropagation();if(e.key==="Enter")commitDraft(field);else{discard(field);field.blur();}}});
   for(const type of ["pointerdown","contextmenu"])field.addEventListener(type,e=>{if(!field.readOnly)e.stopImmediatePropagation();},true);
  }
  const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18a2 2 0 0 0 2-2v-4a4 4 0 0 1 8 0v4a2 2 0 0 0 2 2h2v-6a8 8 0 0 0-16 0v6z"/><path d="M4 15h4m8 0h4"/></svg>';snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(views.length>1&&d.units.some(u=>snapPolicyForUnit(d,u)?.enabled)){head.insertBefore(snapButton,main);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
@@ -105,7 +113,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
    field.style.textDecoration=unit===binding.unit&&views.length>1?"underline":"";
    if(field.readOnly)field.value=viewValue(unit);
   }
-  if(draft){const conflict=draftConflict();if(conflict)message.textContent=conflict;}
+  if(drafts.size)showDraftMessage();
  }
  const start=()=>{if(!begin())return false;discard();return true;};
  const changeRail=e=>{
@@ -153,5 +161,5 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  }});
  for(const {field} of fields)field.addEventListener("keydown",e=>{if(field.readOnly&&e.altKey&&e.key==="ArrowDown"){e.preventDefault();openWheel(key,field);}});
  refresh();
- return {refresh,discard};
+ return {refresh,discard,editUnit(unit){const target=fields.find(x=>x.unit===unit);if(target)activate(target.field,unit);}};
 }

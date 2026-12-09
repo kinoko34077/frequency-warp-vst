@@ -1,6 +1,6 @@
 /** #77 Shared pure unit adapter: store only DSP canonical numbers.
  * Percent means normalized slider position (never percent of frequency). */
-const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+export const NOTE_NAMES=Object.freeze(["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]);
 const finite=x=>typeof x==="number"&&Number.isFinite(x);
 export const UNIT_KINDS=Object.freeze({
  frequency:Object.freeze(["hz","note","percent"]),
@@ -48,13 +48,17 @@ export function noteCentsToHz(note,reference=440){
  if(!finite(hz)||hz<=0)throw RangeError("pitch outside numeric range");
  return hz;
 }
-export function hzToNoteCents(hz,digits=2,reference=440){
+export function pitchComponents(hz,digits=2,reference=440){
  if(!finite(hz)||hz<=0||!finite(reference)||reference<=0)throw RangeError("pitch requires positive Hz");
  const midi=hzToMidi(hz,reference);let m=Math.round(midi);
  let cents=Number(((midi-m)*100).toFixed(digits));
  if(cents>=50){m++;cents-=100;}
  const oct=Math.floor(m/12)-1;
- return NOTES[((m%12)+12)%12]+oct+(cents===0?"":(cents>0?"+":"")+cents+"c");
+ return {note:NOTE_NAMES[((m%12)+12)%12],octave:oct,cents};
+}
+export function hzToNoteCents(hz,digits=2,reference=440){
+ const {note,octave,cents}=pitchComponents(hz,digits,reference);
+ return note+octave+(cents===0?"":(cents>0?"+":"")+cents+"c");
 }
 export const semitonesToRatio=s=>Math.pow(2,s/12);
 export function ratioToSemitones(r){
@@ -99,6 +103,18 @@ export function formatView(value,unit,{id,toRail,sampleRate,digits=3,reference=4
  if(unit==="hz"&&value>0&&value<.05&&digits<=1)
   return Number(value.toPrecision(3));
  return Number(value.toFixed(digits));
+}
+
+/** Explicit edit/readback, not the ordinary compact display. Hz, ratios and
+ * coordinates retain round-trip Float64 text; pitch is the codec's precision. */
+export function preciseView(value,unit,options={}){
+ if(unit==="note"||unit==="signedNote")return String(formatView(value,unit,{...options,digits:12}));
+ if(unit==="percent"){
+  const p=100*options.toRail(value);
+  return finite(p)&&p>=0&&p<=100?String(p):"範囲外";
+ }
+ if(unit==="hz"||unit==="integer"||unit==="ratio"||unit==="coordinate")return String(value);
+ return String(formatView(value,unit,{...options,digits:12}));
 }
 
 /** Compact ordinary display is a view policy, never a quantization operation.

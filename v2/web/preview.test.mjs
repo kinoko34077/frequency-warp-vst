@@ -48,7 +48,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.equal(await val("#v-hz"),100);assert.equal(await page.$eval("#v-hz",e=>e.getAttribute("aria-invalid")),"true");await page.keyboard.press("Escape");
   await page.focus("#f-note");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("A4");await page.keyboard.press("Enter");assert.equal(await val("#f-hz"),440);assert.equal(await val("#v-hz"),110);
   // Geometry is independent of digit count and link mode.
-  await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const a=await rect("#v-rail");await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("999.12345");await page.keyboard.press("Enter");await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const b=await rect("#v-rail");assert.equal(await page.$eval("#v-hz",e=>e.value),"999.12");assert.equal(await val("#v-hz"),999.12345);await page.focus("#v-hz");await page.keyboard.press("F2");assert.equal(await page.$eval("#v-hz",e=>e.value),"999.123");await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),999.12345);assert.ok(a.every((v,i)=>Math.abs(v-b[i])<1),"rail layout shifted "+width);
+  await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const a=await rect("#v-rail");await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("999.12345");await page.keyboard.press("Enter");await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const b=await rect("#v-rail");assert.equal(await page.$eval("#v-hz",e=>e.value),"999.12");assert.equal(await val("#v-hz"),999.12345);await page.focus("#v-hz");await page.keyboard.press("F2");assert.equal(await page.$eval("#v-hz",e=>e.value),"999.12345");await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),999.12345);assert.ok(a.every((v,i)=>Math.abs(v-b[i])<1),"rail layout shifted "+width);
   // Actual keyboard changes the direct mapping, no extra mode-switch step.
   await page.focus("#s-rail");await page.keyboard.press("ArrowRight");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
   await click("#undo");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
@@ -78,6 +78,18 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await new Promise(r=>setTimeout(r,100));await page.focus('.vr-wheel-track[data-wheel-place="-2"]');await page.keyboard.press("ArrowDown");
  assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
  await page.click("button[data-wheel-cancel]");assert.equal(await val("#slope"),1);assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
+ await page.focus("#v-percent");await page.keyboard.down("Alt");await page.keyboard.press("ArrowDown");await page.keyboard.up("Alt");
+ await page.waitForSelector("#vr-wheel-overlay:not([hidden])");assert.ok(await page.$eval("#vr-wheel-value",e=>e.textContent.endsWith("%")));
+ await page.focus('.vr-wheel-track[data-wheel-place="0"]');await page.keyboard.press("ArrowDown");
+ assert.notEqual(await val("#v-hz"),87.5);await page.click("button[data-wheel-cancel]");assert.equal(await val("#v-hz"),87.5);
+ await page.focus("#v-note");await page.keyboard.down("Alt");await page.keyboard.press("ArrowDown");await page.keyboard.up("Alt");
+ await page.waitForSelector("#vr-wheel-overlay:not([hidden])");await page.focus('.vr-wheel-track[data-wheel-place="note"]');await page.keyboard.press("ArrowDown");
+ assert.notEqual(await val("#v-hz"),87.5);await page.click("button[data-wheel-cancel]");assert.equal(await val("#v-hz"),87.5);
+ await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("100");
+ await page.focus("#v-note");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("A3");
+ assert.equal(await page.$eval("#v-hz",e=>e.value),"100");assert.equal(await page.$eval("#v-note",e=>e.value),"A3");
+ await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),220);
+ await page.focus("#v-hz");await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),220);assert.equal(await page.$eval("#v-hz",e=>e.getAttribute("aria-invalid")),"true");await page.keyboard.press("Escape");await page.click("#reset");
  // Actual two-finger CDP transition: rollback first-point edit, zoom view only.
  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
