@@ -1,0 +1,174 @@
+/** 1× local-file audition host. The browser owns decode, resampling and
+ * source time; the existing Worklet owns block DSP and aligned dry delay.
+ * No second source clock, full-file PCM array, FFT or mapping formula. */
+import {openWavChunkSource} from "./wav-chunk-source.mjs";
+import {createPlaybackFeedback} from "./playback-feedback.mjs";
+import {auditionFeedbackView} from "./audition-feedback-view.mjs";
+const format=t=>{t=Math.max(0,Number.isFinite(t)?t:0);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
+const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
+ let timeout;
+ const cleanup=()=>{clearTimeout(timeout);media.removeEventListener("canplay",ready);media.removeEventListener("error",fail);signal.removeEventListener("abort",abort)};
+ const done=(fn,v)=>{cleanup();fn(v)};
+ const ready=()=>{if(media.readyState>=3)done(resolve)};
+ const fail=()=>done(reject,Error("ブラウザで音源を再生できません"));
+ const abort=()=>done(reject,Error("読込取消"));
+ media.addEventListener("canplay",ready);media.addEventListener("error",fail);signal.addEventListener("abort",abort,{once:true});
+ timeout=setTimeout(()=>done(reject,Error("音源の読込が時間切れです")),10000);
+ if(signal.aborted)abort();else ready();
+});
+export function mountFileAudition({root,getMapping,onStatus=()=>{}}){
+ const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
+ let ctx=null,core=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
+ const settings=()=>{const g=getMapping();return {qualityIndex:0,slope:g.s,offset:g.b}};
+ const view=()=>{
+  const p=active,media=p?.media;
+  const playing=!!p&&(!media.paused||p.tail);
+  play.disabled=!p;play.textContent=playing?"Ⅱ":"▶";play.setAttribute("aria-label",playing?"一時停止":"再生");
+  dry.disabled=wet.disabled=!p;seek.disabled=!p;
+  dry.setAttribute("aria-pressed",String(mode==="dry"||!!p?.directDry));wet.setAttribute("aria-pressed",String(mode==="wet"&&!p?.directDry));
+  name.textContent=p?p.name:"音源なし";name.title=p?.name??"";
+  if(p){
+   seek.max=String(media.duration);
+   const position=playing&&!p.tail?Math.max(p.start,media.currentTime-p.latency/ctx.sampleRate):media.currentTime;
+   if(!dragging)seek.value=String(Math.min(media.duration,position));
+   clock.textContent=format(dragging?Number(seek.value):position)+" / "+format(media.duration);
+   band.textContent=p.directDry?"原音へ退避":("0.001–"+p.high.toFixed(0)+" Hz · "+(p.latency*1000/ctx.sampleRate).toFixed(1)+" ms");
+  }else{seek.value="0";clock.textContent="0:00 / 0:00";band.textContent=""}
+  const shown=notice||(pending?"音源読込中…":auditionFeedbackView({loaded:!!p,player:playing?p:null}).text);
+  if(status.textContent!==shown)status.textContent=shown;
+  onStatus({loaded:!!p,playing,phase:p?.feedback.current.phase??"idle"});
+ };
+ function tick(){frame=0;if(closed)return;view();if(active&&!active.media.paused||active?.tail)frame=requestAnimationFrame(tick)}
+ function refresh(){view();if(!frame&&active&&(!active.media.paused||active.tail))frame=requestAnimationFrame(tick)}
+ function context(){
+  if(!ctx){ctx=new AudioContext();ctx.addEventListener("statechange",refresh)}
+  return ctx;
+ }
+ function prepare(){
+  if(!core)core=Promise.all([ctx.audioWorklet.addModule(new URL("./realtime.worklet.js",import.meta.url)),fetch(new URL("./dsp_core.wasm",import.meta.url)).then(r=>{if(!r.ok)throw Error("DSP読込失敗");return r.arrayBuffer()})]).then(([,bytes])=>bytes).catch(e=>{core=null;throw e});
+  return core;
+ }
+ function dispose(p){
+  if(!p)return;
+  p.disposed=true;p.op++;clearTimeout(p.tailTimer);p.media.pause();p.node?.port.postMessage({type:"dispose"});
+  for(const node of [p.source,p.node,p.dry,p.wet,p.fallback,p.master]){try{node?.disconnect()}catch{}}
+  p.node?.port.close();p.media.removeAttribute("src");p.media.load();p.media.remove();URL.revokeObjectURL(p.url);
+ }
+ function gains(p){
+  const t=ctx.currentTime;
+  for(const [g,v] of [[p.dry,!p.directDry&&mode==="dry"?1:0],[p.wet,!p.directDry&&mode==="wet"?1:0],[p.fallback,p.directDry?1:0]]){
+   g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(v,t,.005);
+  }
+ }
+ function gate(p,value){p.master.gain.cancelScheduledValues(ctx.currentTime);p.master.gain.setValueAtTime(value,ctx.currentTime)}
+ function apply(p){
+  if(!p||p.disposed||p.directDry)return;
+  const next=settings(),previous=p.requested;
+  if(previous&&previous.slope===next.slope&&previous.offset===next.offset)return;
+  p.requested=next;
+  const revision=p.feedback.current.requestedRevision+1;p.feedback.request(revision);
+  p.node.port.postMessage({type:"params",settings:next,revision,activeQualityIndex:0});
+  refresh();
+ }
+ function fallback(p,message){
+  if(p!==active||p.disposed)return;
+  p.directDry=true;p.feedback.fail(undefined,message);notice="変換停止 · 原音を継続: "+message;
+  gains(p);refresh();
+ }
+ async function stage(blob,signal){
+  // The canonical bounded reader proves the first actual PCM range and
+  // exact channel metadata before any old source is retired.
+  const sourceInfo=await openWavChunkSource(blob,{signal});
+  const {channels,frames,sampleRate}=sourceInfo.info;
+  if(channels>2)throw Error("試聴候補はモノラル・ステレオWAVに対応");
+  if(!frames)throw Error("音声フレームがありません");
+  await sourceInfo.readFrames(0,Math.min(frames,4096),{signal});
+  if(signal.aborted)throw Error("読込取消");
+  const media=document.createElement("audio"),url=URL.createObjectURL(blob);
+  media.hidden=true;media.preload="auto";media.src=url;document.body.append(media);
+  const p={media,url,name:blob.name,sourceRate:sampleRate,latency:0,high:0,op:0,start:0,tail:false,disposed:false,directDry:false,mode,feedback:createPlaybackFeedback()};
+  try{
+   await waitMedia(media,signal);
+   if(!(Number.isFinite(media.duration)&&media.duration>0))throw Error("音源の長さが不明です");
+   const bytes=await prepare();if(signal.aborted)throw Error("読込取消");
+   p.source=ctx.createMediaElementSource(media);
+   p.node=new AudioWorkletNode(ctx,"frequency-warp-rust",{numberOfInputs:1,numberOfOutputs:2,outputChannelCount:[channels,channels],channelCount:channels,channelCountMode:"explicit"});
+   p.dry=ctx.createGain();p.wet=ctx.createGain();p.fallback=ctx.createGain();p.master=ctx.createGain();
+   p.master.gain.value=0;p.dry.gain.value=0;p.wet.gain.value=0;p.fallback.gain.value=0;
+   p.source.connect(p.node);p.source.connect(p.fallback);
+   p.node.connect(p.wet,0);p.node.connect(p.dry,1);p.dry.connect(p.master);p.wet.connect(p.master);p.fallback.connect(p.master);p.master.connect(ctx.destination);
+   p.requested=settings();
+   const ready=await new Promise((resolve,reject)=>{
+    let timer;
+    const finish=(fn,v)=>{clearTimeout(timer);signal.removeEventListener("abort",abort);p.node.port.onmessage=null;p.node.removeEventListener("processorerror",error);fn(v)};
+    const abort=()=>finish(reject,Error("読込取消")),error=()=>finish(reject,Error("AudioWorklet起動失敗"));
+    timer=setTimeout(()=>finish(reject,Error("AudioWorklet起動が時間切れです")),10000);
+    signal.addEventListener("abort",abort,{once:true});p.node.addEventListener("processorerror",error,{once:true});
+    p.node.port.onmessage=({data})=>{if(data.type==="ready")finish(resolve,data);else if(data.type==="error")finish(reject,Error(data.message))};
+    if(signal.aborted)abort();else p.node.port.postMessage({type:"init",geometry:"v2-affine",bytes,channels,settings:p.requested});
+   });
+   p.latency=ready.latencyFrames;p.high=ready.processingHigh;p.feedback.ready();
+   p.node.port.onmessage=({data})=>{
+    if(p!==active||p.disposed)return;
+    if(data.type==="parameters-applied"){p.feedback.ack(data.revision);refresh()}
+    else if(data.type==="error"){if(data.fatal)fallback(p,data.message);else{p.feedback.fail(data.revision,data.message);refresh()}}
+   };
+   p.node.addEventListener("processorerror",()=>fallback(p,"AudioWorklet処理エラー"));
+   media.addEventListener("error",()=>{if(p===active){gate(p,0);media.pause();notice="音源の再生エラー";refresh()}});
+   media.addEventListener("ended",()=>{if(p!==active)return;p.tail=!p.directDry;const op=++p.op;clearTimeout(p.tailTimer);
+    p.tailTimer=setTimeout(()=>{if(p===active&&p.op===op){p.tail=false;gate(p,0);refresh()}},p.directDry?0:p.latency*1000/ctx.sampleRate+20);refresh()});
+   for(const event of ["timeupdate","play","pause","seeked","durationchange"])media.addEventListener(event,()=>{if(p===active)refresh()});
+   return p;
+  }catch(e){dispose(p);throw e}
+ }
+ async function load(blob){
+  if(!blob||closed)return;
+  pending?.abort();const controller=new AbortController();pending=controller;notice="";refresh();
+  let p;
+  try{
+   context();await ctx.resume();p=await stage(blob,controller.signal);
+   if(closed||pending!==controller||controller.signal.aborted){dispose(p);return}
+   const old=active;active=p;pending=null;dispose(old);p.mode=mode;gains(p);apply(p);notice="";refresh();
+  }catch(e){
+   if(p)dispose(p);
+   if(pending===controller){pending=null;notice="読込失敗: "+e.message;refresh()}
+  }
+ }
+ function start(p){
+  if(p!==active||p.disposed)return;
+  const op=++p.op;clearTimeout(p.tailTimer);p.tail=false;notice="";
+  if(p.media.ended)p.media.currentTime=0;
+  p.start=p.media.currentTime;p.node.port.postMessage({type:"reset"});gate(p,1);
+  // Both calls are made in the initiating gesture, without an awaited
+  // rebuild between activation and the browser's native play request.
+  const resumed=ctx.resume(),playing=p.media.play();
+  Promise.all([resumed,playing]).catch(e=>{if(p===active&&op===p.op){gate(p,0);notice="再生失敗: "+e.message;refresh()}});
+  refresh();
+ }
+ function stop(p){
+  ++p.op;clearTimeout(p.tailTimer);gate(p,0);
+  const at=p.tail?p.media.duration:Math.max(p.start,p.media.currentTime-(p.directDry?0:p.latency/ctx.sampleRate));
+  p.tail=false;p.media.pause();p.media.currentTime=at;p.node.port.postMessage({type:"reset"});refresh();
+ }
+ function jump(position){
+  const p=active;if(!p)return;
+  const playing=!p.media.paused||p.tail,op=++p.op;clearTimeout(p.tailTimer);p.tail=false;
+  gate(p,0);p.media.pause();
+  p.media.currentTime=Math.max(0,Math.min(p.media.duration,position));p.start=p.media.currentTime;p.node.port.postMessage({type:"reset"});
+  const done=()=>{if(p!==active||p.op!==op)return;if(playing&&p.media.currentTime<p.media.duration)start(p);else refresh()};
+  if(p.media.seeking)p.media.addEventListener("seeked",done,{once:true});else done();
+  refresh();
+ }
+ choose.onclick=()=>file.click();
+ file.onchange=()=>{const blob=file.files?.[0];file.value="";void load(blob)};
+ play.onclick=()=>{if(active){if(!active.media.paused||active.tail)stop(active);else start(active)}};
+ dry.onclick=()=>{mode="dry";if(active){active.mode=mode;gains(active);refresh()}};
+ wet.onclick=()=>{mode="wet";if(active){active.mode=mode;gains(active);refresh()}};
+ seek.oninput=()=>{dragging=true;view()};
+ seek.onchange=()=>{dragging=false;jump(Number(seek.value))};
+ seek.onpointercancel=()=>{dragging=false;view()};
+ function drop(e){if(!e.dataTransfer?.types.includes("Files"))return;e.preventDefault();if(e.type==="drop")void load(e.dataTransfer.files[0])}
+ window.addEventListener("dragover",drop);window.addEventListener("drop",drop);
+ refresh();
+ return {update(){apply(active)},dispose(){closed=true;pending?.abort();dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);void ctx?.close()}};
+}

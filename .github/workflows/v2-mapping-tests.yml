@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'v2/**'
+      - 'core/src/**'
+      - 'web-demo/realtime.worklet.js'
+      - 'web-demo/file-audition.mjs'
+      - 'web-demo/wav-chunk-source.mjs'
       - 'web-demo/parameter-*'
       - 'web-demo/shared-control/**'
       - 'web-demo/stage-pages*'
@@ -14,6 +18,10 @@ on:
     branches: [main, 'v2/**']
     paths:
       - 'v2/**'
+      - 'core/src/**'
+      - 'web-demo/realtime.worklet.js'
+      - 'web-demo/file-audition.mjs'
+      - 'web-demo/wav-chunk-source.mjs'
       - 'web-demo/parameter-*'
       - 'web-demo/shared-control/**'
       - 'web-demo/stage-pages*'
@@ -28,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: cargo test --manifest-path core/Cargo.toml
       - run: cargo test --manifest-path v2/mapping/Cargo.toml
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo check --manifest-path v2/mapping/Cargo.toml --target wasm32-unknown-unknown
@@ -39,7 +48,7 @@ jobs:
           node-version: '22'
       - run: |
           node --test v2/web/workbench-model.test.mjs web-demo/capability-reuse-check.test.mjs
-          node --test web-demo/stage-pages.test.mjs
+          node --test v2/mapping/general-mapping-wasm.test.mjs web-demo/stage-pages.test.mjs
           node --input-type=module -e 'import {stageWorkbenchSite} from "./web-demo/stage-pages.mjs"; await stageWorkbenchSite({legacyWasmPath:"core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",mappingWasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
           npm install --no-save --no-package-lock puppeteer-core@24
-          node --test v2/web/preview.test.mjs
+          node --test v2/web/preview.test.mjs v2/web/file-audition.browser.test.mjs

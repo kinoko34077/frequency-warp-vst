@@ -21,7 +21,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear()});await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
   const click=async id=>{await page.$eval(id,el=>el.scrollIntoView({block:"center"}));if(touch)await page.tap(id);else await page.click(id);};
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
-  assert.equal(await page.$$eval("input[type=range]",e=>e.length),6);
+  assert.equal(await page.$eval("main input[type=range]",e=>e.length),6);
   await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
   assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
   assert.equal(await val("#v-hz"),87.5);

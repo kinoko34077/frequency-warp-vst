@@ -36,11 +36,8 @@ impl AffineMapping {
         if !positive(input_hz) {
             return Err(MappingError::InvalidFrequency);
         }
-        let target = self.slope.mul_add(input_hz, self.offset_hz);
-        if !target.is_finite() {
-            return Err(MappingError::NumericRange);
-        }
-        Ok(target)
+        frequency_warp_core::mapping_v2::affine_hz(input_hz,self.slope,self.offset_hz)
+            .map_err(|_|MappingError::NumericRange)
     }
 
     pub fn slope(self) -> f64 { self.slope }
@@ -179,4 +176,17 @@ mod direct_tests {
         assert!(fw_v2_affine_target(f64::NAN,0.,440.).is_nan());
         assert!(fw_v2_affine_target(1.,0.,0.).is_nan());
     }
+}
+
+/// Generalized candidate raw geometry; same Rust implementation as native.
+/// Mode: 0 Fold H, 1 Blend, 2 Fold L, 3 Reciprocal. Invalid => NaN.
+#[no_mangle]
+pub extern "C" fn fw_v2_general_raw(f:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
+    use frequency_warp_core::{mapping_v2::{Geometry,Spec},Progression};
+    let mode=match mode{0=>Progression::FoldHigh,1=>Progression::Blend,2=>Progression::FoldLow,3=>Progression::Reciprocal,_=>return f64::NAN};
+    Geometry::new(Spec{low,high,curvature:p,invert:a,mode,anchor,slope,shift_curvature:q,shift:u}).and_then(|g|g.raw_hz(f)).unwrap_or(f64::NAN)
+}
+#[no_mangle]
+pub extern "C" fn fw_v2_signed_shift(y:f64,r:f64,q:f64,u:f64)->f64{
+    frequency_warp_core::mapping_v2::signed_shift(y,r,q,u).unwrap_or(f64::NAN)
 }

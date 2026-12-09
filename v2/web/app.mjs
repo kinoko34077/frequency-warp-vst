@@ -4,6 +4,7 @@ import {createDigitWheelPicker} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
 import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,linkedGraphDrag} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
+import {mountFileAudition} from "../file-audition.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[1,64],s:[-4,4],b:[-2000,2000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
@@ -18,7 +19,7 @@ const configs={
 };
 
 const keys=Object.keys(configs),bindings={},controls={};
-let engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
+let audition=null,engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
 const fmt=x=>String(Number(x.toPrecision(8))),pitch=x=>hzToNoteCents(x,1),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
 const storage=createWorkspaceStorage({onStatus:status=>{
@@ -98,7 +99,7 @@ function render(){
  $("spacing-keep").setAttribute("aria-pressed",String(g.keep));$("spacing-target").setAttribute("aria-pressed",String(!g.keep));
  $("goal-status").textContent=g.linked?"":"目標のみ";
  $("goal-status").hidden=g.linked;
- renderGraph();renderHistory();
+ renderGraph();renderHistory();audition?.update();
 }
 function point(e){const svg=$("graph"),p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse());}
 const graphPointers=new Map();
@@ -181,6 +182,8 @@ async function boot(){
  for(const [id,index] of [["handle-first",0],["handle-second",1]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
- $("status").textContent="理論写像・音響未接続";render();document.documentElement.dataset.v2Boot="ready";
+ audition=mountFileAudition({root:$("audition"),getMapping:state});
+ window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
+ $("status").textContent="線形写像試聴候補";render();document.documentElement.dataset.v2Boot="ready";
 }
 boot().catch(err=>{$("status").textContent="起動失敗: "+err.message;document.documentElement.dataset.v2Boot="failed";document.querySelectorAll("input,button").forEach(el=>el.disabled=true);});

@@ -27,6 +27,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
     this.recentWetEnergy = 0;
     this.recentSamples = 0;
     this.lastGoodSettings = null;
+    this.v2Affine = false;
     this.streamFailed = false;
     this.port.onmessage = ({data}) => this.command(data);
   }
@@ -48,13 +49,16 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       const options=data.settings;
       const mode=options.mode==="blend"?1:options.mode==="fold-l"?2:options.mode==="reciprocal"?3:0;
       const channels=data.channels;
-      const stream=e.warp_stream_create_ext(
+      this.v2Affine=data.geometry==="v2-affine";
+      if(this.v2Affine&&!["warp_stream_create_affine_v2","warp_stream_set_affine_v2","warp_stream_v2_high"].every(name=>typeof e[name]==="function"))throw Error("Missing v2 affine ABI");
+      const stream=this.v2Affine?e.warp_stream_create_affine_v2(sampleRate,channels,options.qualityIndex,options.slope,options.offset):e.warp_stream_create_ext(
         sampleRate,channels,options.low,options.high,options.curvature,
         options.invert,mode,options.qualityIndex,options.outside==="pass"?1:0,
         options.engine,options.pitchRatio,options.shiftHz,options.carrierHz,
         options.zeroMode,options.hopDiv
       );
       if (!stream) throw Error("Rust streaming DSP initialization failed");
+      if(!this.v2Affine){
       if(e.warp_stream_set_transform(stream,options.axisShift,
         options.axisReference,options.ringEnabled?1:0,options.rationalEnabled?1:0)!==0){
         e.warp_stream_free(stream);throw Error("Rust frequency-axis mapping failed");
@@ -73,6 +77,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       }
       if(e.warp_stream_set_crusher_exact(stream,options.crusherBits,options.crusherRateHz)!==0){
         e.warp_stream_free(stream);throw Error("Rust bitcrusher initialization failed");
+      }
       }
       const frames=128*channels;
       const src=e.warp_alloc_f32(frames),dst=e.warp_alloc_f32(frames);
@@ -93,7 +98,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       // Created and configured in full before the first "ready" ACK.
       this.lastGoodSettings={...options};
       this.streamFailed=false;
-      this.port.postMessage({type:"ready",latencyFrames:this.latency,sampleRate});
+      this.port.postMessage({type:"ready",latencyFrames:this.latency,sampleRate,...(this.v2Affine?{processingHigh:e.warp_stream_v2_high(stream)}:{})});
     } catch(err) {
       this.port.postMessage({type:"error",message:String(err.message||err)});
     }
@@ -115,6 +120,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
   // 128-frame rendering loop. Snapshot copies happen on parameter messages, never in the render loop.
   applySettings(p) {
     const e=this.exports,stream=this.stream;
+    if(this.v2Affine)return e.warp_stream_set_affine_v2(stream,p.slope,p.offset);
     const mode=p.mode==="blend"?1:p.mode==="fold-l"?2:p.mode==="reciprocal"?3:0;
     const code=e.warp_stream_set_ext(stream,p.low,p.high,p.curvature,p.invert,
       mode,p.qualityIndex,p.outside==="pass"?1:0,p.engine,p.pitchRatio,

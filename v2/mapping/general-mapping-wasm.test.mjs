@@ -1,0 +1,108 @@
+/** Independent moderate-range mathematical oracle for the actual WASM. */
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {mapFrequency} from "../../web-demo/mapping-oracle.test-helper.mjs";
+const path=new URL("./target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm",import.meta.url);
+const shift=(y,r,q,u)=>{
+ if(q===0)return y===0?0:y*Math.exp(Math.sign(y)*u);
+ const z=Math.sign(y)*Math.pow(Math.abs(y)/r,q)+q*u;
+ return Math.sign(z)*r*Math.pow(Math.abs(z),1/q);
+};
+const approx=(a,b)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=1e-8*Math.max(1,Math.abs(b)),a+" != "+b);
+test("actual WASM geometry agrees with independent signed coordinate and inversion oracle",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{});
+ const wasm=instance.exports;
+ for(const y of [-1000,-25,-.001,0,.001,25,1000])for(const q of [0,.125,.5,1])for(const u of [-2,-.3,0,.7,2])approx(wasm.fw_v2_signed_shift(y,100,q,u),shift(y,100,q,u));
+ for(const mode of [0,1,2,3])for(const p of [0,.5,1])for(const a of [0,.25,.5,1])for(const slope of [-2,0,1,2])for(const q of [0,.5,1])for(const u of [-1,0,1]){
+  const name=["fold-h","blend","fold-l","reciprocal"][mode],low=100,high=1000,anchor=350,base=mapFrequency(anchor,low,high,p,a,name);
+  for(const f of [100,200,350,600,1000]){
+   const i=mapFrequency(f,low,high,p,a,name),y=base+slope*(i-base),expected=shift(y,anchor,q,u);
+   const actual=wasm.fw_v2_general_raw(f,low,high,p,a,mode,anchor,slope,q,u);
+   // At signed zero, q<1 has an unbounded coordinate derivative.
+   // Propagate a conservative roundoff envelope from the upstream map
+   // and affine cancellation through the monotone signed shift instead
+   // of loosening every output comparison.
+   const dy=64*Number.EPSILON*Math.max(1,Math.abs(base),Math.abs(i),Math.abs(slope*(i-base)))*(1+Math.abs(slope));
+   if(q>0&&q<1&&Math.abs(y)<=dy){
+    const lo=shift(y-dy,anchor,q,u),hi=shift(y+dy,anchor,q,u);
+    const tol=1e-8*Math.max(1,Math.abs(lo),Math.abs(hi));
+    assert.ok(Number.isFinite(actual)&&actual>=lo-tol&&actual<=hi+tol,JSON.stringify({f,p,a,mode,slope,q,u,y,actual,lo,hi}));
+   }else{
+    try{approx(actual,expected);}catch(e){throw new Error(JSON.stringify({f,p,a,mode,slope,q,u,y,actual,expected}),{cause:e});}
+   }
+  }
+ }
+ approx(wasm.fw_v2_signed_shift(0,350,.5,-1),-87.5);
+ assert.ok(Number.isNaN(wasm.fw_v2_general_raw(10,100,1000,.5,0,0,350,1,1,0)));
+ assert.ok(Number.isNaN(wasm.fw_v2_signed_shift(1,0,.5,1)));
+});
+
+test("actual core WASM uses shared geometry and signed phase in 128-frame PCM blocks",async()=>{
+ const path=new URL("../../core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",import.meta.url);
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}), w=instance.exports,rate=8192,frames=128;
+ const args=(shift,reflection)=>[20,3000,1,0,3,512,1,1,shift,1,reflection,0];
+ const process=(config,tones=[[512,.25]],invalid=false)=>{
+  const stream=w.warp_stream_create_v2(rate,2,0,...config);
+  assert.ok(stream);
+  const src=w.warp_alloc_f32(2*frames),dst=w.warp_alloc_f32(2*frames);
+  assert.ok(src&&dst);const left=[],right=[],reference=[];
+  try{
+   assert.equal(w.warp_stream_latency(stream),1023);
+   if(invalid)assert.equal(w.warp_stream_set_v2(stream,...args(.25,2)),-2);
+   for(let block=0;block<64;block++){
+    const input=new Float32Array(w.memory.buffer,src,2*frames);
+    for(let i=0;i<frames;i++){
+     let l=0,r=0;
+     for(const [frequency,amplitude] of tones){
+      const phase=2*Math.PI*frequency*(block*frames+i)/rate;
+      l+=amplitude*Math.cos(phase);r+=amplitude*Math.cos(phase+Math.PI/2);
+     }
+     input[i]=l;input[frames+i]=r;
+     reference.push(input[i]);
+    }
+    assert.equal(w.warp_stream_process(stream,src,dst,frames),0);
+    const output=new Float32Array(w.memory.buffer,dst,2*frames);
+    left.push(...output.subarray(0,frames));right.push(...output.subarray(frames));
+   }
+   assert.ok(left.every(Number.isFinite)&&right.every(Number.isFinite));
+   return {left,right,reference};
+  }finally{
+   w.warp_free_f32(src,2*frames);w.warp_free_f32(dst,2*frames);w.warp_stream_free(stream);
+  }
+ };
+ const component=(x,f)=>{
+  let r=0,i=0;
+  for(let k=4096;k<8192;k++){
+   const phase=2*Math.PI*f*(k-4096)/rate;
+   r+=x[k]*Math.cos(phase);i-=x[k]*Math.sin(phase);
+  }
+  return [r/2048,i/2048];
+ };
+ for(const [shift,f,sign] of [[.25,640,1],[-1.5,256,-1]]){
+  const {left,right}=process(args(shift,1));
+  const [lr,li]=component(left,f),[rr,ri]=component(right,f);
+  const l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);
+  const old=Math.hypot(...component(left,512));
+  assert.ok(l>.2&&l<.3&&r>.2&&r<.3&&sign*relative>.95&&old<.01,
+   JSON.stringify({shift,f,l,r,relative,old}));
+  console.log("v2 PCM",JSON.stringify({shift,f,l,r,relative,old}));
+ }
+ assert.ok(Math.hypot(...component(process(args(-1.5,0)).left,256))<.001);
+ assert.ok(process(args(8,1)).left.slice(4096).every(x=>Math.abs(x)<.001));
+ const {left,reference}=process(args(0,1),[[512,.25]],true);
+ assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
+ // Non-affine, two simultaneous off-grid output partials. Expected targets
+ // are computed from the independent oracle, not measured peaks or DSP output.
+ const low=20,high=3000,p=.5,a=.25,anchor=512,slope=1.3,q=.5,u=.2;
+ const tones=[[512,.18],[768,.12]],config=[low,high,p,a,3,anchor,slope,q,u,1,1,0];
+ const nonlinear=process(config,tones);
+ const base=mapFrequency(anchor,low,high,p,a,"reciprocal");
+ for(const [f,amplitude] of tones){
+  const y=base+slope*(mapFrequency(f,low,high,p,a,"reciprocal")-base),target=shift(y,anchor,q,u);
+  const measured=Math.hypot(...component(nonlinear.left,target));
+  const original=Math.hypot(...component(nonlinear.left,f));
+  assert.ok(Math.abs(measured-amplitude)<.015&&original<.01,JSON.stringify({f,target,measured,amplitude,original}));
+  console.log("v2 nonlinear PCM",JSON.stringify({f,target,measured,amplitude,original}));
+ }
+});
