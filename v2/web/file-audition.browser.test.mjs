@@ -11,8 +11,10 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(String(e)));
   // Observe actual destination signal without adding a production diagnostic path.
   await page.evaluateOnNewDocument(()=>{
-   const connect=AudioNode.prototype.connect;
+   const connect=AudioNode.prototype.connect,disconnect=AudioNode.prototype.disconnect;window.__destinationRoutes=new Set();
+   AudioNode.prototype.disconnect=function(target,...args){if(target instanceof AudioDestinationNode||target===undefined)window.__destinationRoutes.delete(this);return disconnect.apply(this,arguments)};
    AudioNode.prototype.connect=function(target,...args){
+    if(target instanceof AudioDestinationNode)window.__destinationRoutes.add(this);
     if(target instanceof MediaStreamAudioDestinationNode){
      const analyser=this.context.createAnalyser();analyser.fftSize=8192;analyser.smoothingTimeConstant=0;
      connect.call(this,analyser);window.__actualOutput=analyser;
@@ -42,6 +44,7 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   };
   await page.click("#audio-play");await page.waitForFunction(()=>!document.querySelector("audio").paused);
   await waitTone(512,249.5); // fresh neutral, original selected
+  await page.waitForFunction(()=>window.__destinationRoutes.size===0);
   assert.equal(await page.evaluate(()=>navigator.mediaSession?.playbackState),"playing");
   assert.equal(await page.$eval("#processing-engine",e=>e.value),"1");
   await page.click("#audio-wet");await waitTone(512,249.5);

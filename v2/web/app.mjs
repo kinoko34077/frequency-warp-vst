@@ -169,7 +169,7 @@ function renderGraph(){
  };
  const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:60},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:51,x2:X+W,y2:51})];
  $("harmonic-plot").setAttribute("aria-label","倍音列。元はF単位、先は共通単位 "+fmt(unit)+" Hz。符号付き理論値");
- $("harmonic-plot").dataset.outputUnit=String(unit);
+ $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent="元：F　先："+fmt(unit)+" Hz/1";
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
  for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},String(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
  strip.replaceChildren(...children);

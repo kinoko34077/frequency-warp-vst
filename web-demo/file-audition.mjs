@@ -4,7 +4,7 @@
 import {probeLocalAudio} from "./local-audio-source.mjs";
 import {createPlaybackFeedback} from "./playback-feedback.mjs";
 import {auditionFeedbackView} from "./audition-feedback-view.mjs";
-import {switchAudioRoute,bindAudioMediaSession} from "./audio-route.mjs";
+import {switchAudioRoute,settleAudioRoute,bindAudioMediaSession} from "./audio-route.mjs";
 const format=t=>{t=Math.max(0,Number.isFinite(t)?t:0);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
 const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
  let timeout;
@@ -19,7 +19,7 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
 });
 export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{}}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
- let ctx=null,core=null,active=null,pending=null,mode="dry",notice="",frame=0,dragging=false,closed=false;
+ let ctx=null,core=null,active=null,pending=null,mode="dry",notice="",frame=0,dragging=false,closed=false,priorAudioSessionType;
  const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),slope:g.s,offset:g.b,general:g.geometryArgs}};
  const view=()=>{
   const p=active,media=p?.media;
@@ -51,7 +51,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  }
  function dispose(p){
   if(!p)return;
-  p.disposed=true;p.op++;clearTimeout(p.tailTimer);p.media.pause();p.node?.port.postMessage({type:"dispose"});
+  p.disposed=true;p.op++;clearTimeout(p.tailTimer);clearTimeout(p.routeTimer);p.media.pause();p.node?.port.postMessage({type:"dispose"});
   for(const node of [p.source,p.node,p.dry,p.wet,p.fallback,p.master,p.directRoute,p.bridgeRoute]){try{node?.disconnect()}catch{}}
   p.bridgeInternalPause=true;if(p.mediaElement){p.mediaElement.pause();p.mediaElement.srcObject=null;p.mediaElement.remove();}
   p.node?.port.close();p.media.removeAttribute("src");p.media.load();p.media.remove();URL.revokeObjectURL(p.url);
@@ -94,7 +94,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    p.dry=ctx.createGain();p.wet=ctx.createGain();p.fallback=ctx.createGain();p.master=ctx.createGain();
    p.master.gain.value=0;p.dry.gain.value=0;p.wet.gain.value=0;p.fallback.gain.value=0;
    p.source.connect(p.node);p.source.connect(p.fallback);
-   p.node.connect(p.wet,0);p.node.connect(p.dry,1);p.dry.connect(p.master);p.wet.connect(p.master);p.fallback.connect(p.master);p.directRoute=ctx.createGain();p.master.connect(p.directRoute);p.directRoute.connect(ctx.destination);
+   p.node.connect(p.wet,0);p.node.connect(p.dry,1);p.dry.connect(p.master);p.wet.connect(p.master);p.fallback.connect(p.master);p.directRoute=ctx.createGain();p.master.connect(p.directRoute);p.directRoute.connect(ctx.destination);p.directOutputConnected=true;p.exclusiveMediaOutput=true;
    if(ctx.createMediaStreamDestination){try{p.bridgeDestination=ctx.createMediaStreamDestination();p.bridgeRoute=ctx.createGain();p.bridgeRoute.gain.value=0.0001;p.master.connect(p.bridgeRoute);p.bridgeRoute.connect(p.bridgeDestination);p.mediaElement=document.createElement("audio");p.mediaElement.hidden=true;p.mediaElement.srcObject=p.bridgeDestination.stream;document.body.append(p.mediaElement);}catch{p.bridgeRoute?.disconnect();p.bridgeRoute=null;}}
    p.requested=settings();
    const ready=await new Promise((resolve,reject)=>{
@@ -142,7 +142,11 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   const fallback=()=>{if(p===active&&!p.disposed&&p.op===op&&p.playIntent)switchAudioRoute(p,ctx,false);};
   // MediaSession pause/stop is the explicit transport command. A bridge
   // pause is also emitted by OS route negotiation, notably in background.
-  el.onpause=()=>{if(p!==active||p.bridgeInternalPause||!p.playIntent)return;fallback();};
+  el.onpause=()=>{if(p!==active||p.bridgeInternalPause||!p.playIntent)return;
+    if(navigator.mediaSession?.playbackState==="paused"){stop(p);return;}
+    if(document.hidden&&navigator.audioSession?.state==="interrupted"){notice="OSによる音声中断 · 再生意図を保持";refresh();return;}
+    fallback();
+  };
   el.onwaiting=el.onstalled=el.onerror=fallback;
   el.onplaying=()=>{if(p===active&&p.playIntent&&!p.bridgeInternalPause)switchAudioRoute(p,ctx,true);};
   Promise.resolve(el.play()).then(()=>{if(p===active&&p.op===op&&p.playIntent&&!el.paused)switchAudioRoute(p,ctx,true);},fallback);
@@ -154,6 +158,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   p.start=p.media.currentTime;p.node.port.postMessage({type:"reset"});gate(p,1);
   // Both calls are made in the initiating gesture, without an awaited
   // rebuild between activation and the browser's native play request.
+  try{if(navigator.audioSession&&navigator.audioSession.type!=="playback"){priorAudioSessionType??=navigator.audioSession.type;navigator.audioSession.type="playback";}}catch{}
   const resumed=ctx.resume(),playing=p.media.play();startBridge(p,op);mediaState();
   Promise.all([resumed,playing]).catch(e=>{if(p===active&&op===p.op){p.playIntent=false;p.media.pause();gate(p,0);notice="再生失敗: "+e.message;refresh()}});
   refresh();
@@ -182,7 +187,8 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  seek.onpointercancel=()=>{dragging=false;view()};
  function drop(e){if(!e.dataTransfer?.types.includes("Files"))return;e.preventDefault();if(e.type==="drop")void load(e.dataTransfer.files[0])}
  function restoreRoute(){
-  const p=active;if(document.hidden||!p?.playIntent||p.disposed||p.media.ended)return;
+  const p=active;if(!p?.playIntent||p.disposed||p.media.ended)return;
+  if(document.hidden){settleAudioRoute(p,ctx);return;}
   const op=p.op;
   if(ctx.state!=="running")void ctx.resume().catch(()=>{});
   if(p.media.paused&&!p.media.seeking)void p.media.play().catch(()=>{if(p===active&&p.op===op){notice="音声再開に失敗 · 再生操作で再開";refresh()}});
@@ -192,5 +198,5 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  document.addEventListener("visibilitychange",restoreRoute);window.addEventListener("pageshow",restoreRoute);
  window.addEventListener("dragover",drop);window.addEventListener("drop",drop);
  refresh();
- return {update(){apply(active)},dispose(){closed=true;pending?.abort();mediaControls.dispose();dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);void ctx?.close()}};
+ return {update(){apply(active)},dispose(){closed=true;pending?.abort();mediaControls.dispose();dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);try{if(priorAudioSessionType!==undefined&&navigator.audioSession?.type==="playback")navigator.audioSession.type=priorAudioSessionType;}catch{}void ctx?.close()}};
 }
