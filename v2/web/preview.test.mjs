@@ -176,7 +176,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const g1=await center("#handle-move");assert.ok(Math.abs(g1.x-g0.x)<1&&Math.abs(g1.y-(g0.y-18))<2,"anchor inverse drag");
  assert.notEqual(await val("#move-hz"),u0);await page.click("#undo");assert.equal(await val("#move-hz"),u0);
  for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1365,900]]){
-  await page.setViewport({width,height});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"general horizontal overflow "+width);
+  await page.setViewport({width,height});const overflow=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1?[]:[...document.querySelectorAll("body *")].filter(e=>{const b=e.getBoundingClientRect();return b.width&&b.right>innerWidth+1}).slice(0,12).map(e=>[e.id||e.className?.baseVal||e.className,e.getBoundingClientRect().right]));assert.deepEqual(overflow,[],"general horizontal overflow "+width);
   const r=await page.$eval("#a-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return [b.width,document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e]});
   assert.ok(r[0]>=48&&r[1],"general rail inaccessible "+width);
   console.log("V2_GENERAL_VIEWPORT",width,height,"PASS");
