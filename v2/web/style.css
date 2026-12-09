@@ -48,8 +48,7 @@ main{display:grid;grid-template-columns:minmax(240px,1fr) minmax(300px,1.8fr) mi
 .compact-parameter .range-stepper{display:flex;gap:1px;flex:none;position:relative}
 .compact-parameter .range-stepper input{position:absolute;width:1px;height:1px;min-height:0;opacity:0;pointer-events:none;clip-path:inset(50%);}
 .compact-parameter .range-stepper button{min-height:25px;width:23px;padding:0}
-@media(min-width:651px) and (max-width:1050px){.mapping-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:650px){.mapping-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.mapping-groups>.parameter-group:last-child{grid-column:1/-1}}
+@media(min-width:440px) and (max-width:650px){.mapping-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.mapping-groups>.parameter-group:last-child{grid-column:1/-1}}
 .visual .section-heading{gap:3px}
 .visual .graph-scale{margin-left:auto;padding:0;gap:2px;white-space:nowrap}
 .visual #fit{min-width:26px;font-size:10px;padding:0 2px}

@@ -212,6 +212,7 @@ test("one reference displacement across positive shift curvatures and logarithmi
    approx(p.move,value);approx(p.Q,p.J+value);assert.equal(p.q,q);
   }
   assert.ok(!("move" in p.model)&&!("Q" in p.model));
+  p=command(w,p,{type:"edit",key:"move",value:-700});p=command(w,p,{type:"edit",key:"q",value:.5});approx(p.move,-700);
  }
  let p=resolve(w,initialState());p=command(w,p,{type:"edit",key:"q",value:0});
  p=command(w,p,{type:"edit",key:"move",value:-700});

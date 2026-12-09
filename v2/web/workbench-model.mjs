@@ -64,6 +64,7 @@ export function resolve(engine,model){
  const {f,m,n,v}=goalValues(model),g=effectiveGeometry(model),s=model.s;
  validateGeometry(engine,g,s);
  const Q=geometryRaw(engine,g,s,g.anchor),J=geometryRaw(engine,{...g,u:0},s,g.anchor),move=g.q===1?g.anchor*g.u:Q-J,raw=x=>geometryRaw(engine,g,s,x);
+ if(!Number.isFinite(move))throw RangeError("移動量を数値で表現できません");
  const target=x=>x<g.low||x>g.high?g.outside?x:NaN:raw(x);
  const isLinear=linear(g),canEditB=bEditable(g),b=isLinear?affineOffset(engine,g,s):0;
  const range=targetRange(g,f);
@@ -118,7 +119,7 @@ function moveGeometry(engine,p,value){
  const g=p.geometry,target=p.J+value;
  if(Object.is(value,p.move)||!Number.isFinite(target))return p.model;
  const endpoint=g.q===0&&target<=0?Number.MIN_VALUE:target;
- const u=engine.fw_v2_shift_for_target(p.J,endpoint,g.anchor,g.q);
+ const u=g.q===1?value/g.anchor:engine.fw_v2_shift_for_target(p.J,endpoint,g.anchor,g.q);
  const candidate=coord=>{
   const next=setGeometry(p.model,{...g,u:coord});
   try{resolve(engine,next);return next}catch{return null}
@@ -151,6 +152,12 @@ export function command(engine,current,action){
    // Once a shape/band is explicitly edited, it uses the displayed
    // provisional bound as its definite bound rather than changing later.
    if(["low","high","a","p","mode","anchor","q"].includes(key))next.geometry={...next.geometry,high:edited.high};
+   if(key==="q"){
+    // Changing curvature changes the distribution, not the displacement
+    // at the reference. Re-express the same move in the new coordinate.
+    const zero=resolve(engine,{...next,geometry:{...next.geometry,u:0}});
+    next=moveGeometry(engine,zero,p.move);
+   }
    direct=!["reflection","decay","outside","low","high"].includes(key);
   }else if(key==="s"){next={...model,s:value};direct=true;}
   else if(key==="b"){

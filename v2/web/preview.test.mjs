@@ -24,6 +24,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.equal(await page.$$eval("main input[type=range]",e=>e.filter(x=>x.getClientRects().length&&!x.closest(".compact-parameter")).length),6);
   assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every(x=>Math.abs(x.y-r[0].y)<1&&x.width>20)&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
   assert.ok(await page.$eval("#graph-log",e=>e.getBoundingClientRect().width<=115),"compact log rail");
+  assert.ok(await page.evaluate(()=>{
+   const graph=document.querySelector("#graph"),area=document.querySelector("#graph-bg"),m=graph.getScreenCTM(),at=(x,y)=>{const p=graph.createSVGPoint();p.x=x;p.y=y;return p.matrixTransform(m)},center=id=>{const b=document.getElementById(id).getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}},l=at(+area.getAttribute("x"),+area.getAttribute("y")),r=at(+area.getAttribute("x") + +area.getAttribute("width"),+area.getAttribute("y") + +area.getAttribute("height"));
+   const xp=center("zoom-in"),xm=center("zoom-out"),yp=center("zoom-y-in"),ym=center("zoom-y-out");
+   return Math.abs(xp.x-r.x)<2&&Math.abs(xm.x-l.x)<2&&xp.y>r.y&&xm.y>r.y&&yp.x<l.x&&ym.x<l.x&&Math.abs(ym.y-r.y)<3&&yp.y<=l.y+13;
+  }),"axis-end button position "+width);
   await click("[aria-label=操作ヘルプ]");assert.ok(await page.$eval(".quick-help",e=>e.closest("details").open));await click("#reset");assert.ok(await page.$eval(".quick-help",e=>!e.closest("details").open));
   await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
   assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
@@ -203,7 +208,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const move=await page.$("#move-hz");
  await type("#q-percent","50");await type("#move-hz","-700");assert.ok(Math.abs(await val("#move-hz")+700)<1e-7);
  assert.ok(await page.evaluate(el=>el===document.querySelector("#move-hz"),move));
- await type("#q-percent","1");await type("#move-hz","-700");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);
+ await type("#q-percent","1");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);await type("#move-hz","-700");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);
  await page.click("#reset");
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
