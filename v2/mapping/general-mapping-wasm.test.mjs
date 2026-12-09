@@ -91,6 +91,17 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
  assert.ok(Math.hypot(...component(process(args(-1.5,0)).left,256))<.001);
  assert.ok(process(args(8,1)).left.slice(4096).every(x=>Math.abs(x)<.001));
  for(const [shift,f,sign] of [[.25,640,1],[-1.5,256,-1]]){const {left,right}=process(args(shift,1),[[512,.25]],false,1);const [lr,li]=component(left,f),[rr,ri]=component(right,f),l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);assert.ok(l>.2&&l<.3&&r>.2&&r<.3&&sign*relative>.95,JSON.stringify({model:1,shift,f,l,r,relative}));console.log("v2 B STFT",JSON.stringify({shift,f,l,r,relative}));}
+ // Valid logical bounds beyond Nyquist retain the actual transform;
+ // an empty physical band has the documented outside pass/kill result.
+ const wide=[100,100000,1,0,3,200000,1,1,128/200000,1,1,0];
+ for(const model of [0,1]){
+  const {left}=process(wide,[[512,.25]],false,model);
+  assert.ok(Math.hypot(...component(left,640))>.2);
+  const outside=[5000,8000,1,0,3,350,1,1,0,1,1,0];
+  assert.ok(Math.hypot(...component(process(outside,[[512,.25]],false,model).left,512))>.2);
+  const killed=[...outside];killed[9]=0;
+  assert.ok(Math.hypot(...component(process(killed,[[512,.25]],false,model).left,512))<.001);
+ }
  const {left,reference}=process(args(0,1),[[512,.25]],true,1);
  assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
  // Non-affine, two simultaneous off-grid output partials. Expected targets

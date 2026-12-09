@@ -176,19 +176,22 @@ function renderGraph(){
 const STRIP_INTERVALS=8;
 let stripSamples=[];
 function renderHarmonics(g){
- const strip=$("harmonic-lines"),first=harmonicFirst,last=first+STRIP_INTERVALS,rows=[];
+ const strip=$("harmonic-lines"),maxFirst=Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/g.f)-STRIP_INTERVALS)),first=clamp(harmonicFirst,1,maxFirst),last=first+STRIP_INTERVALS,rows=[];
  // A continuous independent window in harmonic-index space. Both rows
  // use the same frequency projection, not the main graph's zoom/log.
- for(let k=Math.max(1,Math.floor(first));k<=Math.ceil(last);k++){
+ for(let k=Math.ceil(first);k<=Math.floor(last);k++){
   const f=k*g.f;if(!Number.isFinite(f))break;rows.push({k,f,y:g.target(f)});
  }
  const ends=[first*g.f,last*g.f,g.target(first*g.f),g.target(last*g.f)];
- const values=[...ends,...rows.flatMap(r=>[r.f,r.y])].filter(Number.isFinite);
- const range=values.length?Math.max(...values)-Math.min(...values):g.f;
- const pad=Number.isFinite(range)&&range>0?range*.025:g.f*.025;
- const lo=Math.min(...values)-pad,hi=Math.max(...values)+pad;
- const pos=z=>X+W*((z-lo)/(hi-lo));
- stripSamples=rows.filter(r=>r.k>=Math.ceil(first)&&r.k<=Math.floor(last));
+ // Scale by F before subtracting extrema to retain stable positions
+ // even when frequency values are large; do not include offscreen rows
+ // in the extent or a fractional drag would jump at integer indices.
+ const values=[...ends,...rows.flatMap(r=>[r.f,r.y])].map(v=>v/g.f).filter(Number.isFinite);
+ const low=Math.min(...values),high=Math.max(...values),scale=Math.max(1,Math.abs(low),Math.abs(high));
+ const a=low/scale,b=high/scale,span=b-a,pad=span>0?span*.025:.025;
+ const lo=a-pad,hi=b+pad;
+ const pos=z=>X+W*((z/g.f/scale-lo)/(hi-lo));
+ stripSamples=rows;
  $("harmonic-plot").dataset.first=String(first);
  $("harmonic-range").textContent="第"+Math.ceil(first)+"–"+Math.floor(last)+"倍音";
  // One common multiplier for the whole output row, never a per-bar denominator.
@@ -203,7 +206,7 @@ function renderHarmonics(g){
   const label=fmt(v);return Number(label)===v?label:"≈"+label;
  };
  const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:60},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:51,x2:X+W,y2:51})];
- $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値");
+ $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値。左右ドラッグまたは矢印キーで移動");
  $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent=common?"共通単位 "+fmt(unit)+" Hz":"元：F　先："+fmt(unit)+" Hz/1";
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
  for(const {k,f,y:hz} of stripSamples){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},sourceLabel(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
@@ -320,7 +323,7 @@ async function boot(){
  $("graph-log").oninput=e=>{if(graphGesture)graphAbort();graphLog=Number(e.target.value)/100;renderGraph();save();};
  for(const key of ["mapping","goal"])$("fold-"+key).onclick=()=>{setFold(key,!$(""+key+"-content").hidden);save();};
  const strip=$("harmonic-plot");
- function moveStrip(value){harmonicFirst=clamp(value,1,Number.MAX_SAFE_INTEGER-16);renderHarmonics(state());}
+ function moveStrip(value){harmonicFirst=clamp(value,1,Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/state().f)-STRIP_INTERVALS)));renderHarmonics(state());}
  strip.addEventListener("pointerdown",e=>{if(e.button!==0||stripGesture)return;stripGesture={id:e.pointerId,x:e.clientX,first:harmonicFirst,width:Math.max(1,strip.clientWidth*W/360)};strip.setPointerCapture(e.pointerId);});
  strip.addEventListener("pointermove",e=>{if(stripGesture?.id===e.pointerId)moveStrip(stripGesture.first-(e.clientX-stripGesture.x)/stripGesture.width*STRIP_INTERVALS);});
  const finishStrip=(e,abort=false)=>{if(stripGesture?.id!==e.pointerId)return;const start=stripGesture.first;stripGesture=null;if(abort)moveStrip(start);else save();};

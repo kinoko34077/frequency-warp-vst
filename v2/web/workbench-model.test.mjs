@@ -76,4 +76,5 @@ test("band crossing moves the companion, never the independent reference",()=>{
  g=editBand(g,"high",50);assert.equal(g.high,50);assert.ok(g.low<50);assert.equal(g.anchor,350);
  g=editBand(g,"low",2000);assert.equal(g.low,2000);assert.ok(g.high>2000);assert.equal(g.anchor,350);
  g=editBand(g,"high",.001);assert.equal(g.low,.001);assert.ok(g.high>g.low);
+ assert.throws(()=>editBand(g,"high",-1));assert.throws(()=>editBand(g,"low",0));
 });

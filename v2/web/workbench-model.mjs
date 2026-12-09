@@ -45,6 +45,7 @@ export function resolve(engine,model){
  * On a crossing the edited endpoint wins, with only the minimum
  * floating-point separation needed by the inversion coordinate. */
 export function editBand(g,key,value){
+ if((key==="low"||key==="high")&&(!Number.isFinite(value)||value<MIN_F_HZ))throw RangeError("帯域は0.001 Hz以上の有限値を指定してください");
  const gap=Math.max(Number.MIN_VALUE,Math.abs(value)*Number.EPSILON*2);
  if(key==="low"&&value>=g.high)return {...g,low:value,high:value+gap};
  if(key==="high"&&value<=g.low){

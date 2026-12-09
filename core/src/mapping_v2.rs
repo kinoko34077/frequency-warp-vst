@@ -122,7 +122,9 @@ impl Geometry{
         map_frequency(spec.low,settings).map_err(|_|Error::Domain)?;
         let edge=spec.anchor.clamp(spec.low,spec.high);
         let mapped=map_frequency(edge,settings).map_err(|_|Error::Domain)?;
-        let anchor_mapped=finite(mapped+(spec.anchor-edge))?;
+        let anchor_mapped=finite(if spec.invert==0.0{spec.anchor}
+            else if spec.anchor<edge{spec.anchor+(mapped-edge)}
+            else{mapped+(spec.anchor-edge)})?;
         if !positive(anchor_mapped){return Err(Error::NumericRange)}
         let mut result=Self{spec,anchor_mapped,hinge:None};
         if spec.invert>0.0{
@@ -287,6 +289,9 @@ mod independent_band_tests {
   // I(H)=L; outside reference continues the displacement, not the audio.
   assert!((g.raw_hz(1200.).unwrap()-300.).abs()<1e-8);
   assert!((g.raw_hz(500.).unwrap()-900.).abs()<1e-8);
+  let tiny=Geometry::new(Spec::affine(100.,30000.,1e-100,1.,0.).unwrap()).unwrap();
+  assert_eq!(tiny.raw_hz(1e-100).unwrap(),1e-100);
+  assert_eq!(tiny.raw_hz(512.).unwrap(),512.);
   let empty=Geometry::new(Spec::affine(5000.,8000.,300.,1.,0.).unwrap()).unwrap();
   assert_eq!(empty.resolve(512.,b).unwrap().kind,Kind::OutsidePass);
   assert_eq!(empty.resolve(512.,Boundary{outside:Outside::Kill,..b}).unwrap().kind,Kind::OutsideKill);
