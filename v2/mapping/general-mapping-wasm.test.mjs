@@ -42,8 +42,8 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
  const path=new URL("../../core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",import.meta.url);
  const {instance}=await WebAssembly.instantiate(await readFile(path),{}), w=instance.exports,rate=8192,frames=128;
  const args=(shift,reflection)=>[20,3000,1,0,3,512,1,1,shift,1,reflection,0];
- const process=(shift,reflection,invalid=false)=>{
-  const stream=w.warp_stream_create_v2(rate,2,0,...args(shift,reflection));
+ const process=(config,tones=[[512,.25]],invalid=false)=>{
+  const stream=w.warp_stream_create_v2(rate,2,0,...config);
   assert.ok(stream);
   const src=w.warp_alloc_f32(2*frames),dst=w.warp_alloc_f32(2*frames);
   assert.ok(src&&dst);const left=[],right=[],reference=[];
@@ -53,8 +53,12 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
    for(let block=0;block<64;block++){
     const input=new Float32Array(w.memory.buffer,src,2*frames);
     for(let i=0;i<frames;i++){
-     const phase=2*Math.PI*512*(block*frames+i)/rate;
-     input[i]=.25*Math.cos(phase);input[frames+i]=.25*Math.cos(phase+Math.PI/2);
+     let l=0,r=0;
+     for(const [frequency,amplitude] of tones){
+      const phase=2*Math.PI*frequency*(block*frames+i)/rate;
+      l+=amplitude*Math.cos(phase);r+=amplitude*Math.cos(phase+Math.PI/2);
+     }
+     input[i]=l;input[frames+i]=r;
      reference.push(input[i]);
     }
     assert.equal(w.warp_stream_process(stream,src,dst,frames),0);
@@ -76,7 +80,7 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
   return [r/2048,i/2048];
  };
  for(const [shift,f,sign] of [[.25,640,1],[-1.5,256,-1]]){
-  const {left,right}=process(shift,1);
+  const {left,right}=process(args(shift,1));
   const [lr,li]=component(left,f),[rr,ri]=component(right,f);
   const l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);
   const old=Math.hypot(...component(left,512));
@@ -84,8 +88,21 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
    JSON.stringify({shift,f,l,r,relative,old}));
   console.log("v2 PCM",JSON.stringify({shift,f,l,r,relative,old}));
  }
- assert.ok(Math.hypot(...component(process(-1.5,0).left,256))<.001);
- assert.ok(process(8,1).left.slice(4096).every(x=>Math.abs(x)<.001));
- const {left,reference}=process(0,1,true);
+ assert.ok(Math.hypot(...component(process(args(-1.5,0)).left,256))<.001);
+ assert.ok(process(args(8,1)).left.slice(4096).every(x=>Math.abs(x)<.001));
+ const {left,reference}=process(args(0,1),[[512,.25]],true);
  assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
+ // Non-affine, two simultaneous off-grid output partials. Expected targets
+ // are computed from the independent oracle, not measured peaks or DSP output.
+ const low=20,high=3000,p=.5,a=.25,anchor=512,slope=1.3,q=.5,u=.2;
+ const tones=[[512,.18],[768,.12]],config=[low,high,p,a,3,anchor,slope,q,u,1,1,0];
+ const nonlinear=process(config,tones);
+ const base=mapFrequency(anchor,low,high,p,a,"reciprocal");
+ for(const [f,amplitude] of tones){
+  const y=base+slope*(mapFrequency(f,low,high,p,a,"reciprocal")-base),target=shift(y,anchor,q,u);
+  const measured=Math.hypot(...component(nonlinear.left,target));
+  const original=Math.hypot(...component(nonlinear.left,f));
+  assert.ok(Math.abs(measured-amplitude)<.015&&original<.01,JSON.stringify({f,target,measured,amplitude,original}));
+  console.log("v2 nonlinear PCM",JSON.stringify({f,target,measured,amplitude,original}));
+ }
 });
