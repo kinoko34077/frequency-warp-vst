@@ -1,15 +1,23 @@
 import {test} from "node:test";import assert from "node:assert/strict";
-import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,editBand,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,editBand,finalizeLegacyBand,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
-const engine={fw_v2_goal_slope:(f,v,m)=>m*v/f,fw_v2_goal_offset:(f,v,m,n)=>(n-m)*v,fw_v2_affine_target:(s,b,x)=>s*x+b};
-test("one mapping owner; explicit off, spacing and direct target",()=>{let p=resolve(engine,{...initialState(),n:1});const doIt=(type,rest)=>p=command(engine,p,{type,...rest});assert.equal(p.s,1);doIt("link",{value:false});doIt("edit",{key:"f",value:440});assert.equal(p.linked,false);assert.equal(p.s,1);assert.equal(p.b,-262.5);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,-330);doIt("spacing",{value:false});doIt("edit",{key:"v",value:100});assert.equal(p.keep,false);assert.equal(p.s,400/440);doIt("edit",{key:"b",value:0});assert.equal(p.linked,true);assert.equal(p.n,4);assert.equal(p.model.virtual,100);doIt("spacing",{value:true});assert.equal(p.b,0);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,0);assert.equal(p.model.manual,null);});
+// Moderate affine fake for state/transaction tests. Real nonlinear and
+// signed geometry/ABI parity is tested by the actual WASM suite below.
+const engine={fw_v2_goal_slope:(f,v,m)=>m*v/f,fw_v2_goal_offset:(f,v,m,n)=>(n-m)*v,
+ fw_v2_general_raw:(f,l,h,p,a,mode,A,s,q,u)=>a===0&&q===1?s*f+((1-s)+u)*A:NaN,
+ fw_v2_shift_for_target:(y,t,A,q)=>q===1?(t-y)/A:NaN,
+ fw_v2_affine_shift:(A,s,b)=>(b-(1-s)*A)/A,fw_v2_affine_offset:(A,s,u)=>((1-s)+u)*A,
+ fw_v2_legacy_high:r=>Math.min(16000,r/2-Number.EPSILON*r/2)};
+const goalInitial=n=>command(engine,resolve(engine,initialState()),{type:"edit",key:"n",value:n});
+const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-9*Math.max(1,Math.abs(b)),a+" != "+b);
+test("one mapping owner; explicit off, spacing and direct target",()=>{let p=goalInitial(1);const doIt=(type,rest)=>p=command(engine,p,{type,...rest});assert.equal(p.s,1);doIt("link",{value:false});doIt("edit",{key:"f",value:440});assert.equal(p.linked,false);assert.equal(p.s,1);assert.equal(p.b,-262.5);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,-330);doIt("spacing",{value:false});doIt("edit",{key:"v",value:100});assert.equal(p.keep,false);assert.equal(p.s,400/440);doIt("edit",{key:"b",value:0});assert.equal(p.linked,true);assert.equal(p.n,4);assert.equal(p.model.virtual,100);doIt("spacing",{value:true});assert.equal(p.b,0);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,0);assert.equal(p.model.geometry.a,0);assert.ok(!("manual" in p.model));});
 test("bounded transaction and rollback; one history step",()=>{let saves=0;const w=createWorkbench(engine,{limit:2,onCommit:()=>saves++});w.begin("v");for(let n=100;n<150;n++)assert.ok(w.dispatch({type:"edit",key:"v",value:n},"v"));assert.equal(saves,0);assert.equal(w.canUndo,false);w.end("v");assert.equal(saves,1);w.history(true);assert.equal(w.current.v,87.5);w.history(false);assert.equal(w.current.v,149);w.begin("v");assert.equal(w.dispatch({type:"edit",key:"v",value:-1},"v"),false);assert.equal(w.dispatch({type:"edit",key:"v",value:100},"f"),false);w.dispatch({type:"edit",key:"v",value:100},"v");w.cancel("v");assert.equal(w.current.v,149);for(let n=1;n<5;n++)w.dispatch({type:"edit",key:"n",value:n});assert.ok(w.history(true));assert.ok(w.history(true));assert.equal(w.history(true),false);});
-test("migrate without guessing prior intent",()=>{const m=migrate({f:350,v:87.5,m:4,n:1,s:1,b:-262.5,linked:true});assert.equal(m.virtual,87.5);assert.equal(m.manual,null)});
+test("migrate without guessing prior intent",()=>{const m=migrate({f:350,v:87.5,m:4,n:1,s:1,b:-262.5,linked:true},engine);assert.equal(m.virtual,87.5);assert.equal(m.geometry.high,null);assert.equal(resolve(engine,m).b,-262.5);assert.ok(!("manual" in m))});
 function memory(){const m=new Map();return{get length(){return m.size},key:i=>[...m.keys()][i],getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)}}
 test("independent tab snapshots and recoverable saved work",()=>{const l=memory(),a=memory(),b=memory();let n=0;const make=s=>createWorkspaceStorage({local:()=>l,session:()=>s,id:()=>String(++n)});const x=make(a),y=make(b);x.save({state:{f:350,v:100}});y.save({state:{f:440,v:87.5}});assert.equal(make(a).load().state.v,100);assert.equal(make(b).load().state.f,440);assert.equal(make(memory()).load().state.f,440);const reopened=make(b);reopened.load();assert.equal(reopened.records().length,1);});
 
 test("keep-spacing projected graph is one degree of freedom and low F is accepted",()=>{
- const p=resolve(engine,{...initialState(),n:1}),sx=.2,sy=.12,dx=30,dy=0;
+ const p=goalInitial(1),sx=.2,sy=.12,dx=30,dy=0;
  const action=linkedGraphDrag(p,{dx,dy,sx,sy}),q=command(engine,p,action);
  assert.equal(q.keep,true);assert.equal(q.v,q.f/q.m);assert.equal(q.s,1);
  const x=(q.f-p.f)*sx,y=(q.v-p.v)*sy;assert.ok(Math.abs((dx-x)*sx+(dy-y)*sy*p.n/p.m)<1e-10);
@@ -39,8 +47,8 @@ test("failed session anchor is reported, duplicated document edits stay independ
 });
 
 test("signed start is a target, not an unsigned index or positive audio constraint",()=>{let p=resolve(engine,initialState());p=command(engine,p,{type:"edit",key:"n",value:-2});assert.equal(p.target(350),-175);p=command(engine,p,{type:"edit",key:"n",value:0});assert.equal(p.target(350),0);p=command(engine,p,{type:"spacing",value:false});assert.equal(linkedGraphDrag(p,{dx:10,dy:10,sx:1,sy:1}).v,p.v);});
-test("previous unsigned maximum is preserved and virtual reference is independent of input floor",()=>{let p=resolve(engine,{...initialState(),n:MAX_HARMONIC});assert.equal(p.n,MAX_HARMONIC);p=command(engine,p,{type:"edit",key:"n",value:-MAX_HARMONIC});assert.equal(p.n,-MAX_HARMONIC);p=command(engine,p,{type:"spacing",value:false});p=command(engine,p,{type:"edit",key:"v",value:1e-15});assert.equal(p.v,1e-15);});
-test("fresh mapping is neutral and direct edits keep follow on",()=>{let p=resolve(engine,initialState());assert.equal(p.b,0);assert.equal(p.s,1);assert.equal(p.n,4);p=command(engine,p,{type:"edit",key:"b",value:-262.5});assert.equal(p.linked,true);assert.equal(p.n,1);assert.equal(p.b,-262.5);assert.equal(p.goalExact,true);p=command(engine,p,{type:"edit",key:"b",value:23.1});assert.equal(p.linked,true);assert.equal(p.b,23.1);assert.equal(p.goalExact,false);p=command(engine,p,{type:"edit",key:"n",value:2});assert.equal(p.linked,true);assert.equal(p.b,-175);assert.equal(p.goalExact,true);});
+test("previous unsigned maximum is preserved and virtual reference is independent of input floor",()=>{let p=goalInitial(MAX_HARMONIC);assert.equal(p.n,MAX_HARMONIC);p=command(engine,p,{type:"edit",key:"n",value:-MAX_HARMONIC});assert.equal(p.n,-MAX_HARMONIC);p=command(engine,p,{type:"spacing",value:false});p=command(engine,p,{type:"edit",key:"v",value:1e-15});assert.equal(p.v,1e-15);});
+test("fresh mapping is neutral and direct edits keep follow on",()=>{let p=resolve(engine,initialState());assert.equal(p.b,0);assert.equal(p.s,1);assert.equal(p.n,4);p=command(engine,p,{type:"edit",key:"b",value:-262.5});assert.equal(p.linked,true);assert.equal(p.n,1);assert.equal(p.b,-262.5);assert.equal(p.goalExact,true);p=command(engine,p,{type:"edit",key:"b",value:23.1});assert.equal(p.linked,true);approx(p.b,23.1);assert.equal(p.goalExact,false);p=command(engine,p,{type:"edit",key:"n",value:2});assert.equal(p.linked,true);assert.equal(p.b,-175);assert.equal(p.goalExact,true);});
 
 test("spacing chain fixes the relation in both directions, independently of mapping follow",()=>{
  let p=resolve(engine,initialState());
@@ -92,4 +100,16 @@ test("restore validates first, commits only after render and rolls model/history
  assert.ok(w.history(false));assert.equal(w.current.v,110);
  assert.ok(w.restore({...initialState(),f:800},options));assert.equal(w.current.v,200);assert.equal(w.canRedo,false);
  assert.ok(w.history(true));assert.equal(w.current.v,110);
+});
+
+test("one-time legacy affine bandwidth migration is not a second processing model",()=>{
+ const old={f:350,m:4,n:1,virtual:null,manual:null,follow:true};
+ const model=migrate(old,engine);assert.equal(model.geometry.high,null);assert.equal(resolve(engine,model).high,16000);
+ const w=createWorkbench(engine,{initial:model});assert.ok(w.dispatch({type:"edit",key:"b",value:-440}));
+ assert.ok(w.adoptLegacyRate(8192));const h=w.current.high;assert.ok(h<4096&&h>4095);
+ assert.equal(w.current.b,-440);assert.ok(w.adoptLegacyRate(48000));assert.equal(w.current.high,h);
+ assert.ok(w.history(true));assert.equal(w.current.high,h);assert.equal(w.current.b,-262.5);
+ const edited=command(engine,resolve(engine,model),{type:"edit",key:"high",value:16000});
+ assert.equal(edited.model.geometry.high,16000);assert.equal(finalizeLegacyBand(edited.model,engine,8192),edited.model);
+ assert.equal(initialState().geometry.high,16000);assert.ok(!("manual" in w.current.model));
 });

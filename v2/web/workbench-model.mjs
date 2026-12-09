@@ -1,45 +1,63 @@
-/** Affine workbench intent contract (#392/#386 D2). Domain state is NOT UI bindings.
- * virtual=null means keep spacing; manual=null means goal owns the mapping.
- * No duplicated solved coefficients or persisted derived virtual frequency. */
-export const initialState=()=>({f:350,m:4,n:4,virtual:null,manual:null,follow:true});
-export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295;
-// V is a virtual reference, not an actual processing frequency floor.
-export const MIN_V_HZ=Number.MIN_VALUE;
+/** One persisted geometry, independent goal intent, view and audio clock.
+ * A null high is only the unresolved legacy-affine migration boundary.
+ * b and Q are derived, never a second stored mapping. */
+export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295,MIN_V_HZ=Number.MIN_VALUE;
+export const MIN_FIRST=-MAX_HARMONIC,MAX_FIRST=MAX_HARMONIC;
 const frequency=(x,min)=>Number.isFinite(x)&&x>=min;
 const count=x=>Number.isInteger(x)&&x>=1&&x<=MAX_HARMONIC;
-// Retain all previously accepted positive u32 start values while admitting
-// the symmetric signed domain. Avoid an i32 migration that loses old work.
-export const MIN_FIRST=-MAX_HARMONIC,MAX_FIRST=MAX_HARMONIC;
 const first=x=>Number.isInteger(x)&&x>=MIN_FIRST&&x<=MAX_FIRST;
 export const geometryDefaults=()=>({low:MIN_F_HZ,high:16000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
+export const initialState=()=>({f:350,m:4,n:4,virtual:null,follow:true,s:1,geometry:geometryDefaults()});
 const geometryKeys=Object.keys(geometryDefaults());
-const sameGeometry=(a,b)=>a===b||!!a&&!!b&&geometryKeys.every(k=>Object.is(a[k],b[k]));
+const sameGeometry=(a,b)=>geometryKeys.every(k=>Object.is(a[k],b[k]));
 export const geometryArgs=(g,s)=>[g.low,g.high,g.p,g.a,g.mode,g.anchor,s,g.q,g.u,g.outside,g.reflection,g.decay];
 function geometryRaw(engine,g,s,f){return engine.fw_v2_general_raw(f,...geometryArgs(g,s).slice(0,9))}
+const linear=g=>g.a===0&&(g.q===1||g.u===0);
+const bEditable=g=>g.a===0&&g.q===1;
+const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=16*Number.EPSILON*Math.max(Number.MIN_VALUE,Math.abs(a),Math.abs(b));
 function validateGeometry(engine,g,s){
- if(!geometryKeys.every(k=>Number.isFinite(g[k]))||g.low<MIN_F_HZ||g.high<=g.low||g.anchor<=0||
+ if(!Number.isFinite(s)||!geometryKeys.every(k=>Number.isFinite(g[k]))||g.low<MIN_F_HZ||g.high<=g.low||g.anchor<=0||
  ![g.p,g.a,g.q,g.reflection,g.decay].every(x=>x>=0&&x<=1)||![0,1,2,3].includes(g.mode)||![0,1].includes(g.outside))
   throw RangeError("有限の正の周波数・順序のある帯域・有効な変換係数を指定してください");
- if(![g.low,g.anchor,g.high].every(f=>Number.isFinite(geometryRaw(engine,g,s,f))))throw RangeError("有限な一般写像を構成できません");
+ if(![g.low,g.anchor,g.high].every(f=>Number.isFinite(geometryRaw(engine,g,s,f))))throw RangeError("有限な写像を構成できません");
 }
-export function resolve(engine,model){
- const {f,m,n,virtual,manual}=model;
+function goalValues(model){
+ const {f,m,n,virtual}=model;
  if(!frequency(f,MIN_F_HZ))throw RangeError("元基音は0.001 Hz以上");
  if(!count(m)||!first(n))throw RangeError("番号間隔は正整数、開始番号は符号付き整数");
- if(virtual!==null&&!frequency(virtual,MIN_V_HZ))throw RangeError("仮想基音が正の表現可能範囲外");
  const v=virtual===null?f/m:virtual;
  if(!frequency(v,MIN_V_HZ))throw RangeError("仮想基音が正の表現可能範囲外");
- const s=manual===null?engine.fw_v2_goal_slope(f,v,m,n):manual.s;
- const general=manual?.geometry??null;
- if(general)validateGeometry(engine,general,s);
- const b=general?geometryRaw(engine,general,s,general.anchor)-s*general.anchor:manual===null?engine.fw_v2_goal_offset(f,v,m,n):manual.b;
- const raw=x=>general?geometryRaw(engine,general,s,x):engine.fw_v2_affine_target(s,b,x);
- const target=x=>general&&(x<general.low||x>general.high)?general.outside?x:NaN:raw(x);
- if(![s,b,2*f].every(Number.isFinite)||!general&&(![target(f),target(2*f)].every(Number.isFinite)||manual===null&&!(s>0)))throw RangeError("有限な線形写像を構成できません");
- const linked=model.follow??manual===null;
- const same=(a,b)=>Math.abs(a-b)<=16*Number.EPSILON*Math.max(1,Math.abs(a),Math.abs(b));
- const exact=manual===null||(!general||general.a===0&&general.q===1)&&same(s,m*v/f)&&same(b,(n-m)*v);
- return {model,f,v,m,n,s,b,...(general??geometryDefaults()),general,geometryArgs:general?geometryArgs(general,s):null,linked,goalExact:exact,keep:virtual===null,target,raw};
+ return {f,m,n,v};
+}
+function effectiveGeometry(model){return model.geometry.high===null?{...model.geometry,high:geometryDefaults().high}:model.geometry;}
+function targetRange(g,f){
+ // Avoid enumerating an unbounded number of harmonics. Boundary index
+ // arithmetic is only used for the zero/one cases if exactly representable.
+ const first=Math.max(1,Math.ceil(g.low/f)),last=Math.floor(g.high/f);
+ return {first,last,count:last<first?0:last===first&&Number.isSafeInteger(first)?1:2};
+}
+function affineOffset(engine,g,s){return engine.fw_v2_affine_offset(g.anchor,s,g.u);}
+function goalTarget({m,n,v},k){return (n+(k-1)*m)*v;}
+function goalCoefficients(engine,{f,v,m,n}){
+ return {s:engine.fw_v2_goal_slope(f,v,m,n),b:engine.fw_v2_goal_offset(f,v,m,n)};
+}
+function setAffineOffset(engine,g,s,b){
+ const u=engine.fw_v2_affine_shift(g.anchor,s,b);
+ if(!Number.isFinite(u))throw RangeError("有限な移動量を構成できません");
+ return {...g,u};
+}
+export function resolve(engine,model){
+ const {f,m,n,v}=goalValues(model),g=effectiveGeometry(model),s=model.s;
+ validateGeometry(engine,g,s);
+ const Q=geometryRaw(engine,g,s,g.anchor),raw=x=>geometryRaw(engine,g,s,x);
+ const target=x=>x<g.low||x>g.high?g.outside?x:NaN:raw(x);
+ const isLinear=linear(g),canEditB=bEditable(g),b=isLinear?affineOffset(engine,g,s):0;
+ const range=targetRange(g,f);
+ const goal={f,m,n,v},expected=goalCoefficients(engine,goal);
+ let goalState=range.count===0?"empty":"unverified";
+ if(range.count===1)goalState=close(raw(range.first*f),goalTarget(goal,range.first))?"exact":"mismatch";
+ else if(range.count>1&&isLinear)goalState=close(s,expected.s)&&close(b,expected.b)?"exact":"mismatch";
+ return {model,f,v,m,n,s,b,Q,...g,geometry:g,geometryArgs:geometryArgs(g,s),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
 }
 /** Keep endpoints ordered without coupling either to the reference.
  * On a crossing the edited endpoint wins, with only the minimum
@@ -54,81 +72,107 @@ export function editBand(g,key,value){
  }
  return {...g,[key]:value};
 }
+
+function setGeometry(model,g,s=model.s){
+ return {...model,s,geometry:{...g,high:model.geometry.high===null&&g.high===geometryDefaults().high?null:g.high}};
+}
+function solveGoal(engine,model){
+ const goal=goalValues(model),g=effectiveGeometry(model),range=targetRange(g,goal.f);
+ if(!range.count)return model;
+ if(range.count===1){
+  const k=range.first,at=k*goal.f,target=goalTarget(goal,k),now=geometryRaw(engine,g,model.s,at);
+  if(close(now,target))return model;
+  const base=geometryRaw(engine,{...g,u:0},model.s,at);
+  const u=engine.fw_v2_shift_for_target(base,target,g.anchor,g.q);
+  if(!Number.isFinite(u))return model;
+  const next=setGeometry(model,{...g,u});
+  try{return resolve(engine,next).goalExact?next:model}catch{return model}
+ }
+ if(bEditable(g)){
+  const {s,b}=goalCoefficients(engine,goal);
+  if(!Number.isFinite(s)||!(s>0)||!Number.isFinite(b))throw RangeError("有限な線形写像を構成できません");
+  return setGeometry(model,setAffineOffset(engine,g,s,b),s);
+ }
+ // Non-affine all-k proof remains D2. Never substitute a two-point fit,
+ // linearize silently, or discard the last mapping for an unproven goal.
+ return model;
+}
 export function command(engine,current,action){
  const p=current,model=p.model;
- let next=model;
+ let next=model,goalEdit=false,direct=false;
  switch(action.type){
- case "reset": next=initialState(); break;
- case "link": next={...model,follow:action.value,manual:action.value?(p.general?model.manual:null):p.general?model.manual:{s:p.s,b:p.b}};break;
- case "general":{
-  if(action.value===!!p.general)return p;
-  if(action.value){
-   const g=geometryDefaults();
-   g.u=(p.b-(1-p.s)*g.anchor)/g.anchor;
-   next={...model,manual:{s:p.s,geometry:g}};
-  }else next={...model,manual:{s:p.s,b:p.b}};
-  break;
- }
- case "spacing": {
-  if(action.value===p.keep)return p;
-  next={...model,virtual:action.value?null:p.v};break;
- }
+ case "reset":next=initialState();break;
+ case "link":if(action.value===p.linked)return p;next={...model,follow:action.value};goalEdit=action.value;break;
+ case "spacing":if(action.value===p.keep)return p;next={...model,virtual:action.value?null:p.v};goalEdit=action.value;break;
  case "edit":{
   const {key,value}=action;if(!Number.isFinite(value))throw RangeError("有限の数値を指定してください");
-  if(Object.is(value,p[key]))return p;
-  if(p.general&&geometryKeys.includes(key))next={...model,manual:{s:p.s,geometry:editBand(p.general,key,value)}};
-  else if(key==="s"&&p.general)next={...model,manual:{s:value,geometry:p.general}};
-  else if(key==="s"||key==="b")next={...model,manual:{s:p.s,b:p.b,[key]:value}};
-  else if(key==="v"){
-   // The chain fixes a relation, not a source-of-truth direction.
-   // F is the stored coordinate; either endpoint can drive it while linked.
-   next=p.keep?{...model,f:value*model.m}:{...model,virtual:value};
-  }
-  else if(["f","m","n"].includes(key))next={...model,[key]:value};
+  if(Object.is(value,p[key])&&!(key==="high"&&model.geometry.high===null))return p;
+  const g=p.geometry;
+  if(geometryKeys.includes(key)){
+   const edited=editBand(g,key,value);
+   next=setGeometry(model,edited);
+   // Once a shape/band is explicitly edited, it uses the displayed
+   // provisional bound as its definite bound rather than changing later.
+   if(["low","high","a","p","mode","anchor","q"].includes(key))next.geometry={...next.geometry,high:edited.high};
+   direct=!["reflection","decay","outside","low","high"].includes(key);
+  }else if(key==="s"){next={...model,s:value};direct=true;}
+  else if(key==="b"){
+   if(!p.bEditable)throw RangeError("この形状は基準点の変換先で編集してください");
+   next=setGeometry(model,setAffineOffset(engine,g,p.s,value));direct=true;
+  }else if(key==="Q"){
+   const start=geometryRaw(engine,{...g,u:0},p.s,g.anchor);
+   const u=engine.fw_v2_shift_for_target(start,value,g.anchor,g.q);
+   if(!Number.isFinite(u))throw RangeError("この移動曲率では指定した変換先に到達できません");
+   next=setGeometry(model,{...g,u});direct=true;
+  }else if(key==="v"){next=p.keep?{...model,f:value*model.m}:{...model,virtual:value};goalEdit=true;}
+  else if(["f","m","n"].includes(key)){next={...model,[key]:value};goalEdit=true;}
   else throw RangeError("未対応の操作");
   break;
  }
  case "graph":{
-  const {f,v,s,b}=action;
-  if(p.general)next={...model,manual:{s:p.s,geometry:{...p.general,u:action.u}}};
-  else if(p.linked&&p.goalExact)next={...model,f,virtual:p.keep?null:v,manual:null};
-  else next={...model,manual:{s,b}};
+  if("u" in action){next=setGeometry(model,{...p.geometry,u:action.u});direct=true;}
+  else if("f" in action){next={...model,f:action.f,virtual:p.keep?null:action.v};goalEdit=true;}
+  else {next=setGeometry(model,setAffineOffset(engine,p.geometry,action.s,action.b),action.s);direct=true;}
   break;
  }
  default:throw RangeError("未対応の操作");
  }
- // Follow is an explicit user intent, not a consequence of an internal
- // coefficient representation. Direct edits feed the actual harmonic view.
- // Preserve integer goal semantics; derive exact goal values only if feasible.
- const goalEdit=action.type==="spacing"&&action.value||action.type==="edit"&&["f","v","m","n"].includes(action.key)||action.type==="link"&&action.value;
- if((next.follow??p.linked)&&goalEdit){
-  if(!next.manual?.geometry)next={...next,manual:null,follow:true};
-  else {const g=next.manual.geometry;if(g.a===0&&g.q===1){const v=next.virtual??next.f/next.m,s=engine.fw_v2_goal_slope(next.f,v,next.m,next.n),b=engine.fw_v2_goal_offset(next.f,v,next.m,next.n);next={...next,manual:{s,geometry:{...g,u:(b-(1-s)*g.anchor)/g.anchor}},follow:true};}}
- }
- if(p.linked&&(action.type==="edit"&&(["s","b"].includes(action.key)||p.general&&geometryKeys.includes(action.key))||action.type==="graph"&&(!p.goalExact||p.general))){
-  next={...next,follow:true};
-  const c=resolve(engine,next),s=c.s;
-  // An explicit spacing lock is independent of follow. A non-unit slope
-  // cannot satisfy that lock's target spacing; retain the user's relation
-  // and actual mapping rather than silently unlocking either.
-  if((!c.general||c.general.a===0&&c.general.q===1)&&(!p.keep||s===1)){
-   const v=p.keep?c.v:s*c.f/c.m,n=c.m+c.b/v,integer=Math.round(n);
+ if(goalEdit&&next.follow)next=solveGoal(engine,next);
+ if(direct&&next.follow){
+  const c=resolve(engine,next);
+  if(c.linear&&(!p.keep||c.s===1)){
+   const v=p.keep?c.v:c.s*c.f/c.m,n=c.m+c.b/v,integer=Math.round(n);
    if(v>0&&Number.isFinite(v)){
     next={...next,virtual:p.keep?null:v};
-    if(first(integer)&&Math.abs(n-integer)<=16*Number.EPSILON*Math.max(1,Math.abs(n)))next={...next,n:integer};
+    if(first(integer)&&Math.abs(n-integer)<=16*Number.EPSILON*Math.max(1,Math.abs(n)))next.n=integer;
    }
   }
  }
- if(p.linked&&action.type==="general"||p.linked&&p.general&&action.type==="edit"||p.linked&&p.general&&action.type==="graph")next={...next,follow:true};
  return equal(model,next)?p:resolve(engine,next);
 }
-export function equal(a,b){return (a.follow??a.manual===null)===(b.follow??b.manual===null)&&["f","m","n","virtual"].every(k=>Object.is(a[k],b[k]))&&(a.manual===null&&b.manual===null||a.manual!==null&&b.manual!==null&&Object.is(a.manual.s,b.manual.s)&&Object.is(a.manual.b,b.manual.b)&&sameGeometry(a.manual.geometry,b.manual.geometry));}
-export function migrate(raw){
+export function equal(a,b){return ["f","m","n","virtual","follow","s"].every(k=>Object.is(a[k],b[k]))&&sameGeometry(a.geometry,b.geometry);}
+export function migrate(raw,engine,rate){
  if(!raw||typeof raw!=="object")throw RangeError("保存値がありません");
- if("virtual" in raw&&"manual" in raw)return {f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow??raw.manual===null,manual:raw.manual===null?null:raw.manual.geometry?{s:raw.manual.s,geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.manual.geometry[k]]))}:{s:raw.manual.s,b:raw.manual.b}};
- // α2: preserve accepted values; do not infer keep-spacing from equality.
- if(typeof raw.linked!=="boolean")throw RangeError("保存形式が不明");
- return {f:raw.f,m:raw.m,n:raw.n,virtual:raw.v,follow:raw.linked,manual:raw.linked?null:{s:raw.s,b:raw.b}};
+ if("geometry" in raw&&"s" in raw){
+  const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
+  return rate?finalizeLegacyBand(model,engine,rate):model;
+ }
+ const v2="virtual" in raw&&"manual" in raw;
+ if(!v2&&typeof raw.linked!=="boolean")throw RangeError("保存形式が不明");
+ const manual=v2?raw.manual:raw.linked?null:{s:raw.s,b:raw.b};
+ const model={f:raw.f,m:raw.m,n:raw.n,virtual:v2?raw.virtual:raw.v,follow:v2?(raw.follow??manual===null):raw.linked,s:1,geometry:geometryDefaults()};
+ if(manual?.geometry){
+  model.s=manual.s;model.geometry=Object.fromEntries(geometryKeys.map(k=>[k,manual.geometry[k]]));return model;
+ }
+ const {s,b}=manual??goalCoefficients(engine,goalValues(model));
+ model.s=s;model.geometry={...setAffineOffset(engine,model.geometry,s,b),high:null};
+ return rate?finalizeLegacyBand(model,engine,rate):model;
+}
+export function finalizeLegacyBand(model,engine,rate){
+ if(model.geometry.high!==null)return model;
+ const high=engine.fw_v2_legacy_high(rate);
+ if(!(Number.isFinite(high)&&high>model.geometry.low))throw RangeError("旧帯域を復元できません");
+ return {...model,geometry:{...model.geometry,high}};
 }
 export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},onCommit=()=>{},limit=128}={}){
  let current=resolve(engine,initial),transaction=null,lastError="";const undo=[],redo=[];
@@ -148,6 +192,15 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
   },
   end(owner){if(!transaction||transaction.owner!==owner)return;const prior=transaction.initial;transaction=null;if(!equal(prior.model,current.model)){push(undo,prior);redo.length=0;commit();}else render();},
   cancel(owner){if(!transaction||transaction.owner!==owner)return;const prior=transaction.initial;transaction=null;set(prior);},
+  adoptLegacyRate(rate){
+   if(transaction)return false;
+   try{
+    const convert=p=>p.model.geometry.high===null?resolve(engine,finalizeLegacyBand(p.model,engine,rate)):p;
+    const next=convert(current),u=undo.map(convert),r=redo.map(convert);
+    if(next===current&&u.every((p,i)=>p===undo[i])&&r.every((p,i)=>p===redo[i]))return true;
+    current=next;undo.splice(0,undo.length,...u);redo.splice(0,redo.length,...r);commit();return true;
+   }catch(e){lastError=e.message;return false;}
+  },
   history(back){if(transaction)return false;const from=back?undo:redo,to=back?redo:undo;if(!from.length)return false;push(to,current);current=from.pop();commit();return true;},
   // Restore a settings snapshot and optional view in one transaction.
   // Validate before touching view/history; persist only after successful render.

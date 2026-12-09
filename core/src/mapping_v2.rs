@@ -82,13 +82,24 @@ pub struct Spec {
     pub low:f64,pub high:f64,pub curvature:f64,pub invert:f64,pub mode:Progression,
     pub anchor:f64,pub slope:f64,pub shift_curvature:f64,pub shift:f64,
 }
+/// Affine specialization of the one geometry. Keep the two conversions
+/// together so the editor, migration and streaming DSP use the same value.
+pub fn affine_shift_coordinate(anchor:f64,slope:f64,offset_hz:f64)->Result<f64,Error>{
+    if !positive(anchor)||!slope.is_finite()||!offset_hz.is_finite(){return Err(Error::Domain)}
+    let direct=(offset_hz-(1.0-slope)*anchor)/anchor;
+    finite(if direct.is_finite(){direct}else{offset_hz/anchor-(1.0-slope)})
+}
+pub fn affine_offset_hz(anchor:f64,slope:f64,shift:f64)->Result<f64,Error>{
+    if !positive(anchor)||!slope.is_finite()||!shift.is_finite(){return Err(Error::Domain)}
+    finite(((1.0-slope)+shift)*anchor)
+}
 impl Spec{
     /// In the initial affine specialization, derive u from b rather than
     /// store b and an independently editable output pivot. Anchor is the
     /// physical input reference; its transformed value is derived.
     pub fn affine(low:f64,high:f64,anchor:f64,slope:f64,offset_hz:f64)->Result<Self,Error>{
         if !positive(anchor)||!slope.is_finite()||!offset_hz.is_finite(){return Err(Error::Domain)}
-        let shift=finite((offset_hz-(1.0-slope)*anchor)/anchor)?;
+        let shift=affine_shift_coordinate(anchor,slope,offset_hz)?;
         let spec=Self{low,high,curvature:1.0,invert:0.0,mode:Progression::Reciprocal,anchor,slope,shift_curvature:1.0,shift};
         Geometry::new(spec)?;
         Ok(spec)
@@ -138,6 +149,12 @@ impl Geometry{
     pub fn is_identity(self)->bool{self.spec.invert==0.0&&self.spec.slope==1.0&&self.spec.shift==0.0}
     pub fn raw_hz(self,f:f64)->Result<f64,Error>{
         let mapped=if f==self.spec.anchor{self.anchor_mapped}else{finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)?};
+        // In the affine specialization, combine the constant terms before
+        // evaluating f. Otherwise tiny slopes can be rounded to zero by
+        // cancellation around the anchor, even for a zero affine offset.
+        if self.spec.invert==0.0&&(self.spec.shift_curvature==1.0||self.spec.shift==0.0){
+            return affine_hz(mapped,self.spec.slope,affine_offset_hz(self.spec.anchor,self.spec.slope,self.spec.shift)?)
+        }
         let y=if self.spec.slope==1.0{mapped}else{finite(self.spec.slope.mul_add(mapped-self.anchor_mapped,self.anchor_mapped))?};
         signed_shift(y,self.spec.anchor,self.spec.shift_curvature,self.spec.shift)
     }
@@ -295,5 +312,17 @@ mod independent_band_tests {
   let empty=Geometry::new(Spec::affine(5000.,8000.,300.,1.,0.).unwrap()).unwrap();
   assert_eq!(empty.resolve(512.,b).unwrap().kind,Kind::OutsidePass);
   assert_eq!(empty.resolve(512.,Boundary{outside:Outside::Kill,..b}).unwrap().kind,Kind::OutsideKill);
+ }
+}
+
+#[cfg(test)]
+mod affine_precision_tests{
+ use super::*;
+ #[test]fn tiny_slope_keeps_nonzero_target(){
+  let slope=1e-20;let spec=Spec::affine(0.001,16000.,350.,slope,0.).unwrap();
+  let g=Geometry::new(spec).unwrap();
+  assert_eq!(affine_offset_hz(spec.anchor,spec.slope,spec.shift).unwrap(),0.);
+  assert_eq!(g.raw_hz(350.).unwrap(),350.*slope);
+  assert_eq!(g.raw_hz(700.).unwrap(),700.*slope);
  }
 }
