@@ -319,7 +319,7 @@ mod independent_band_tests {
 mod affine_precision_tests{
  use super::*;
  #[test]fn tiny_slope_keeps_nonzero_target(){
-  let slope=1e-20;let spec=Spec::affine(.001,16000.,350.,slope,0.).unwrap();
+  let slope=1e-20;let spec=Spec::affine(0.001,16000.,350.,slope,0.).unwrap();
   let g=Geometry::new(spec).unwrap();
   assert_eq!(affine_offset_hz(spec.anchor,spec.slope,spec.shift).unwrap(),0.);
   assert_eq!(g.raw_hz(350.).unwrap(),350.*slope);
