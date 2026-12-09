@@ -78,3 +78,18 @@ test("band crossing moves the companion, never the independent reference",()=>{
  g=editBand(g,"high",.001);assert.equal(g.low,.001);assert.ok(g.high>g.low);
  assert.throws(()=>editBand(g,"high",-1));assert.throws(()=>editBand(g,"low",0));
 });
+
+test("restore validates first, commits only after render and rolls model/history/view back",()=>{
+ let view="old",saves=0,failRender=false,rendered;
+ const w=createWorkbench(engine,{limit:2,onCommit:()=>saves++,onRender:p=>{if(failRender){failRender=false;throw Error("render failed")}rendered=[p.v,view]}});
+ w.dispatch({type:"edit",key:"v",value:100});w.dispatch({type:"edit",key:"v",value:110});w.history(true);
+ const prior=w.current,saveCount=saves;
+ const options={applyView:()=>{view="new"},rollbackView:()=>{view="old"}};
+ assert.equal(w.restore({...initialState(),f:-1},options),false);assert.equal(view,"old");
+ failRender=true;assert.equal(w.restore({...initialState(),f:800},options),false);
+ assert.equal(w.current,prior);assert.equal(view,"old");assert.equal(saves,saveCount);assert.ok(w.canUndo&&w.canRedo);assert.deepEqual(rendered,[100,"old"]);
+ assert.ok(w.restore(prior.model,options));assert.equal(view,"new");assert.equal(saves,saveCount+1);assert.ok(w.canRedo);
+ assert.ok(w.history(false));assert.equal(w.current.v,110);
+ assert.ok(w.restore({...initialState(),f:800},options));assert.equal(w.current.v,200);assert.equal(w.canRedo,false);
+ assert.ok(w.history(true));assert.equal(w.current.v,110);
+});

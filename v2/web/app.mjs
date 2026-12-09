@@ -312,14 +312,14 @@ function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"]
 }
 async function boot(){
  const r=await fetch("./dsp_core.wasm");if(!r.ok)throw Error("WASM "+r.status);engine=(await WebAssembly.instantiate(await r.arrayBuffer(),{})).instance.exports;
- const raw=storage.load();let initial=initialState();try{if(raw?.state){initial=migrate(raw.state);resolve(engine,initial)}}catch{initial=initialState();}
- loadView(raw);
+ const raw=storage.load();let initial=initialState(),restored=false;try{if(raw?.state){initial=migrate(raw.state);resolve(engine,initial);restored=true}}catch{initial=initialState();}
+ loadView(restored?raw:null);
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:save});
  for(const key of keys){
   const [id,,min,max,units]=configs[key],freq=units.includes("note");
   const rail={toPosition:v=>{const [a,b]=spans[key];return freq?(Math.log(v)-Math.log(a))/(Math.log(b)-Math.log(a)):(v-a)/(b-a);},
   fromPosition:p=>{const [a,b]=spans[key];if(p===0)return a;if(p===1)return b;return freq?Math.exp(Math.log(a)+p*(Math.log(b)-Math.log(a))):a+p*(b-a);}};
-  bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,defaultValue:state()[key]}),{initialUnit:savedUnit(raw,key)});
+  bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,defaultValue:state()[key]}),{initialUnit:savedUnit(restored?raw:null,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
  const openWheel=(key,trigger)=>{
@@ -358,13 +358,13 @@ async function boot(){
  const popups=[...document.querySelectorAll("details[data-light-dismiss]")];
  document.addEventListener("click",e=>{for(const popup of popups)if(popup.open&&!popup.contains(e.target))popup.open=false;});
  document.addEventListener("keydown",e=>{if(e.key==="Escape"){const popup=popups.find(p=>p.open);if(popup){popup.open=false;popup.querySelector("summary").focus();}}});
- $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);resolve(engine,m);if(workbench.owner!==null)return;const before=viewSnapshot();loadView(item.data);if(workbench.restore(m)){for(const c of Object.values(controls))c.discard();render();save();$("recoveries").open=false;$("recoveries").closest("details[data-light-dismiss]").open=false;}else{loadView(before);render();throw Error("復元できない記録");}}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
+ $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);if(workbench.owner!==null)return;const before=viewSnapshot();if(workbench.restore(m,{applyView:()=>loadView(item.data),rollbackView:()=>loadView(before)})){for(const c of Object.values(controls))c.discard();$("recoveries").open=false;$("recoveries").closest("details[data-light-dismiss]").open=false;$("status").textContent=$("audio-play").disabled?"設定を復元 · 音源を選択":"設定を復元 · 現在の音源を保持";}else throw Error(workbench.lastError||"復元できない記録");}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
  const graph=$("graph");graph.addEventListener("pointerdown",graphStart);graph.addEventListener("pointermove",graphMove);graph.addEventListener("pointerup",e=>graphEnd(e));graph.addEventListener("pointercancel",e=>graphEnd(e,true));graph.addEventListener("lostpointercapture",e=>graphEnd(e,true));window.addEventListener("blur",graphAbort);document.addEventListener("visibilitychange",()=>{if(document.hidden)graphAbort();});
  for(const [id,index] of [["handle-first",0],["handle-second",1]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
  audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:()=>processingEngine});
  window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
- $("status").textContent="周波数写像・音源試聴";render();document.documentElement.dataset.v2Boot="ready";
+ $("status").textContent=restored?"設定を復元 · 音源を選択":"周波数写像・音源試聴";render();document.documentElement.dataset.v2Boot="ready";
 }
 boot().catch(err=>{$("status").textContent="起動失敗: "+err.message;document.documentElement.dataset.v2Boot="failed";document.querySelectorAll("input,button").forEach(el=>el.disabled=true);});
