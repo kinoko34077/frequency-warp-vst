@@ -83,6 +83,8 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.focus('.vr-wheel-track[data-wheel-place="0"]');await page.keyboard.press("ArrowDown");
  assert.notEqual(await val("#v-hz"),87.5);await page.click("button[data-wheel-cancel]");assert.equal(await val("#v-hz"),87.5);
  await page.focus("#v-note");await page.keyboard.down("Alt");await page.keyboard.press("ArrowDown");await page.keyboard.up("Alt");
+ await page.waitForSelector("#vr-wheel-overlay:not([hidden])");await page.click("button[data-wheel-done]");assert.equal(await val("#v-hz"),87.5);
+ await page.focus("#v-note");await page.keyboard.down("Alt");await page.keyboard.press("ArrowDown");await page.keyboard.up("Alt");
  await page.waitForSelector("#vr-wheel-overlay:not([hidden])");await page.focus('.vr-wheel-track[data-wheel-place="note"]');await page.keyboard.press("ArrowDown");
  assert.notEqual(await val("#v-hz"),87.5);await page.click("button[data-wheel-cancel]");assert.equal(await val("#v-hz"),87.5);
  await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("100");

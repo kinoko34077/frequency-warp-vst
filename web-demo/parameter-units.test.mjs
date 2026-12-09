@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,
+import {compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,preciseView,
  semitonesToRatio,ratioToSemitones} from "./parameter-units.mjs";
 test("canonical Hz <-> note+cents uses a stable A4 reference and direct decimal cents",()=>{
  assert.equal(noteCentsToHz("A4"),440);
@@ -59,3 +59,11 @@ test("compact normal values do not expose arbitrary canonical precision",()=>{
 });
 test("tuning and subnormal ratios remain representable",()=>{assert.equal(noteCentsToHz("A4",432),432);assert.ok(Math.abs(noteCentsToHz("A4+25¢",432)-432*2**(25/1200))<1e-10);const x=1e-200,ref=1e200;const text=hzToNoteCents(x,8,ref);assert.ok(Math.abs(noteCentsToHz(text,ref)/x-1)<1e-8);});
 test("signed displacement pitch is a magnitude with direction, not negative physical pitch",()=>{for(const [text,hz] of [["−A4",-440],["A4",440],["0",0]]){assert.equal(parseView(text,"signedNote",{id:"affine-offset"}),hz);assert.equal(compactView(hz,"signedNote"),text);}});
+
+test("explicit precision is round-trip numeric text and parseable tiny cent text",()=>{
+ const hz=440.00000001,raw=preciseView(hz,"note",{id:"low",reference:440});
+ assert.match(raw,/^A4\+0\.\d+c$/);
+ assert.ok(Math.abs(parseView(raw,"note",{id:"low",reference:440})-hz)<1e-10);
+ assert.equal(Number(preciseView(999.1234567890123,"hz",{id:"low"})),999.1234567890123);
+ assert.equal(preciseView(1e-200,"hz",{id:"low"}),"1e-200");
+});

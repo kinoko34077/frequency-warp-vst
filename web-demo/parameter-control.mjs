@@ -38,7 +38,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   return exact?preciseView(v,unit,options):compactView(v,unit,options);
  }
  function discard(field){
-  const targets=field?[field]:[...drafts.keys()];
+  const targets=field?(drafts.has(field)?[field]:[]):[...drafts.keys()];if(!targets.length)return;
   for(const target of targets)if(drafts.delete(target)){target.readOnly=true;target.removeAttribute("aria-invalid");}
   message.textContent="";refresh();
  }
@@ -157,7 +157,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
    ...extensions.map(({span,label})=>({label,onSelect:()=>chooseSpan(span)})),
    ...(snapPolicyForUnit(d,binding.unit)?.enabled?[{label:"選択単位の吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
-   {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields.find(x=>x.unit===binding.unit).field);}}];
+   {label:"桁ロール",onSelect:()=>{openWheel(key,fields.find(x=>x.unit===binding.unit).field);}}];
  }});
  for(const {field} of fields)field.addEventListener("keydown",e=>{if(field.readOnly&&e.altKey&&e.key==="ArrowDown"){e.preventDefault();openWheel(key,field);}});
  refresh();

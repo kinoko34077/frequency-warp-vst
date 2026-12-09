@@ -58,7 +58,11 @@ export function pitchComponents(hz,digits=2,reference=440){
 }
 export function hzToNoteCents(hz,digits=2,reference=440){
  const {note,octave,cents}=pitchComponents(hz,digits,reference);
- return note+octave+(cents===0?"":(cents>0?"+":"")+cents+"c");
+ if(cents===0)return note+octave;
+ // A small cent offset must remain valid note input rather than JS
+ // scientific notation (the note grammar uses decimal cents).
+ const decimal=digits>0?Math.abs(cents).toFixed(digits).replace(/0+$/,"").replace(/\.$/,""):String(Math.abs(cents));
+ return note+octave+(cents>0?"+":"-")+decimal+"c";
 }
 export const semitonesToRatio=s=>Math.pow(2,s/12);
 export function ratioToSemitones(r){
