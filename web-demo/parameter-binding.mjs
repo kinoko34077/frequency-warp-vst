@@ -4,7 +4,7 @@
  */
 import {
   compatibleUnits, parseView, formatView, ratioToSemitones,
-  semitonesToRatio
+  semitonesToRatio, compactView
 } from "./parameter-units.mjs";
 
 const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -135,6 +135,35 @@ export function snapPolicyForUnit(descriptor, unit){
     targets:undefined,thresholdPx:6,during:Object.freeze(["slider"])
   });
   return descriptor.snap;
+}
+/** Step the chosen view without quantizing the stored value first.
+ * Percentage means the actual rail position, not a percentage of Hz.
+ * Zero has no pitch: signed-note stepping leaves it via a small Hz seed;
+ * crossing zero explicitly remains available in Hz/percent. */
+export function stepParameterValue(d,value,direction,{unit=d.units[0],snapEnabled=true}={}){
+  requireFinite(value,"value");
+  if(!d.units.includes(unit)||![-1,1].includes(direction))throw new RangeError("invalid step");
+  const sign=unit==="signedNote"?Math.sign(value):1;
+  const note=unit==="note"||unit==="signedNote";
+  if(note&&value===0)return unit==="signedNote"?clamp(direction*.001,d.min,d.max):value;
+  const axis=note?"note":unit;
+  const c=toSnapCoordinate(note?Math.abs(value):value,axis,d);
+  if(!finite(c)||unit==="percent"&&(c<0||c>100))return value;
+  const dir=direction*(note?sign:1);
+  const snap=note&&snapEnabled&&snapPolicyForUnit(d,unit)?.enabled;
+  let q=note?(snap?1:.01):unit==="percent"?.1:unit==="integer"?1:.01;
+  if(!note&&["hz","ratio","coordinate"].includes(unit)&&value!==0&&(Math.abs(value)>=1e5||Math.abs(value)<.01))
+    q=Math.max(Number.MIN_VALUE,10**(Math.floor(Math.log10(Math.abs(value)))-2));
+  let target=snap?(dir>0?Math.floor(c+1e-10)+1:Math.ceil(c-1e-10)-1):c+dir*q;
+  const opts={id:d.id,toRail:d.rail?.toPosition,reference:d.reference?.()??440};
+  const show=x=>compactView(x,unit,opts);
+  for(let i=0;i<4;i++,target+=dir*q){
+    const x=fromSnapCoordinate(unit==="percent"?clamp(target,0,100):target,axis,d)*(note?sign:1);
+    if(!finite(x))return value;
+    const next=clamp(x,d.min,d.max);
+    if((next-value)*direction>0&&(show(next)!==show(value)||next===d.min||next===d.max))return next;
+  }
+  return value;
 }
 export function snappedValue(descriptor, value, {origin="slider", railPixels, unit=null}={}) {
   requireFinite(value, "value");

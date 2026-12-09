@@ -2,7 +2,7 @@
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
 import {parseView,formatView,compactView,compactNumber} from "./parameter-units.mjs";
-import {snappedValue} from "./parameter-binding.mjs";
+import {snappedValue,snapPolicyForUnit,stepParameterValue} from "./parameter-binding.mjs";
 import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
 import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
 let tapCandidate=null;
@@ -19,7 +19,7 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
-export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,step,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
+export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className="parameter";
  const head=doc.createElement("div");head.className="param-head";
@@ -43,6 +43,8 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   return compactNumber(v,{digits:3});
  }
  function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
+ function selectUnit(unit){if(binding.unit!==unit){binding.selectUnit(unit);refresh();onViewChange();}}
+ const step=(value,direction)=>stepParameterValue(d,value,direction,{unit:binding.unit,snapEnabled:getSnap()});
  function activate(field,unit){
   if(draft){draft.field.focus({preventScroll:true});return;}
   draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()]};
@@ -68,22 +70,27 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
   const target=index===0?main:secondary;target.append(field);if(unit!=="note"&&unit!=="signedNote"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";target.append(u);}
   fields.push({field,unit});
+  field.addEventListener("focus",()=>selectUnit(unit));
+  field.addEventListener("click",()=>selectUnit(unit));
   directActivation(field,()=>activate(field,unit));
   field.addEventListener("input",()=>{if(draft?.field===field){field.removeAttribute("aria-invalid");message.textContent="";}});
   field.addEventListener("change",e=>e.stopImmediatePropagation(),true);
   field.addEventListener("keydown",e=>{if(field.readOnly||e.isComposing)return;if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.stopPropagation();if(e.key==="Enter")commitDraft();else{discard();field.blur();}}});
   for(const type of ["pointerdown","contextmenu"])field.addEventListener(type,e=>{if(!field.readOnly)e.stopImmediatePropagation();},true);
  }
- const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18a2 2 0 0 0 2-2v-4a4 4 0 0 1 8 0v4a2 2 0 0 0 2 2h2v-6a8 8 0 0 0-16 0v6z"/><path d="M4 15h4m8 0h4"/></svg>';snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(d.units.some(u=>u==="note"||u==="signedNote")){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
+ const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18a2 2 0 0 0 2-2v-4a4 4 0 0 1 8 0v4a2 2 0 0 0 2 2h2v-6a8 8 0 0 0-16 0v6z"/><path d="M4 15h4m8 0h4"/></svg>';snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(views.length>1&&d.units.some(u=>snapPolicyForUnit(d,u)?.enabled)){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
  function refresh(){
   const pos=rail.toPosition(binding.value),outside=pos<0||pos>1;
   slider.dataset.outside=String(outside);outsideHint.hidden=!outside||views.includes("percent");slider.value=String(clamp(pos,0,1));
   slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";
-  slider.setAttribute("aria-valuetext",viewValue(views[0])+ (outside?"（レール範囲外）":""));
-  snapButton.setAttribute("aria-pressed",String(getSnap()));
+  slider.setAttribute("aria-valuetext",viewValue(binding.unit)+ (outside?"（レール範囲外）":""));
+  snapButton.disabled=!snapPolicyForUnit(d,binding.unit)?.enabled;
+  snapButton.setAttribute("aria-pressed",String(!snapButton.disabled&&getSnap()));
   slider.title=spanLabel(getSpan())+(outside?"・指定値は範囲外（保持）":"");
   for(const {field,unit} of fields){
    field.dataset.canonicalValue=String(binding.value);
+   field.dataset.activeUnit=String(unit===binding.unit);
+   field.style.textDecoration=unit===binding.unit&&views.length>1?"underline":"";
    if(field.readOnly)field.value=viewValue(unit);
   }
  }
@@ -91,7 +98,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const changeRail=e=>{
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
-  else if(d.units.some(u=>u==="note"||u==="signedNote")&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:d.units.includes("signedNote")?"signedNote":"note"});
+  else if(snapPolicyForUnit(d,binding.unit)?.enabled&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:binding.unit});
   if(!propose(key,v))message.textContent=errorMessage();else message.textContent="";
   refresh();
  };
@@ -121,10 +128,11 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
   if(node.matches("input")&&!node.readOnly)return [];
+  if(node.dataset.view)selectUnit(node.dataset.view);
   return [...(spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{if(draft?.unit==="percent")discard();setSpan(span);refresh();onViewChange();}})),
-   ...(d.units.some(u=>u==="note"||u==="signedNote")?[{label:"音高吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
+   ...(snapPolicyForUnit(d,binding.unit)?.enabled?[{label:"選択単位の吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
-   {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields[0].field);}}];
+   {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields.find(x=>x.unit===binding.unit).field);}}];
  }});
  for(const {field} of fields)field.addEventListener("keydown",e=>{if(field.readOnly&&e.altKey&&e.key==="ArrowDown"){e.preventDefault();openWheel(key,field);}});
  refresh();
