@@ -28,7 +28,7 @@ export function composeWheelNumber(digits,{signed=false,places=[]}={}){
   if(!Number.isSafeInteger(magnitude))throw RangeError("wheel precision exceeds safe integer");
   return Number((sign*magnitude/10**precision).toFixed(precision));
 }
-export function createDigitWheelPicker({document:doc=document,onValue,root=doc.body}){
+export function createDigitWheelPicker({document:doc=document,onValue,onClose=()=>{},root=doc.body}){
   const overlay=doc.createElement("div");overlay.id="vr-wheel-overlay";
   overlay.className="vr-wheel-overlay";overlay.hidden=true;
   overlay.innerHTML=`<div class="vr-wheel-backdrop" data-wheel-cancel></div>
@@ -52,6 +52,7 @@ export function createDigitWheelPicker({document:doc=document,onValue,root=doc.b
     if(cancel&&prior)onValue(prior.key,original);
     source?.setAttribute("aria-expanded","false");
     source?.focus();source=null;
+    if(prior)onClose({cancel,key:prior.key});
   };
   function escape(e){if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close(true);}}
   for(const btn of overlay.querySelectorAll("[data-wheel-cancel]"))

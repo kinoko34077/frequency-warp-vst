@@ -163,3 +163,20 @@ pub extern "C" fn fw_v2_goal_target(f:f64,v:f64,m:u32,n:u32,input:f64)->f64 {
     (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n})
         .solve_affine().and_then(|x|x.target_hz(input)).unwrap_or(f64::NAN)
 }
+
+/// Direct affine edit. Signed raw mapping is separate from boundary/DSP policy.
+#[no_mangle]
+pub extern "C" fn fw_v2_affine_target(slope:f64,offset:f64,input:f64)->f64 {
+    if !slope.is_finite() || !offset.is_finite() { return f64::NAN; }
+    AffineMapping{slope,offset_hz:offset}.target_hz(input).unwrap_or(f64::NAN)
+}
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+    #[test] fn signed_direct() {
+        assert_eq!(fw_v2_affine_target(-2., 100., 75.), -50.);
+        assert_eq!(fw_v2_affine_target(0., 20., 440.), 20.);
+        assert!(fw_v2_affine_target(f64::NAN,0.,440.).is_nan());
+        assert!(fw_v2_affine_target(1.,0.,0.).is_nan());
+    }
+}

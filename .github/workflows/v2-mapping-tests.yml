@@ -3,12 +3,16 @@ on:
   pull_request:
     paths:
       - 'v2/**'
+      - 'web-demo/parameter-*.mjs'
+      - 'web-demo/digit-wheel-picker*'
       - '.github/workflows/v2-mapping-tests.yml'
       - '.github/workflows/pages.yml'
   push:
     branches: [main, 'v2/**']
     paths:
       - 'v2/**'
+      - 'web-demo/parameter-*.mjs'
+      - 'web-demo/digit-wheel-picker*'
       - '.github/workflows/v2-mapping-tests.yml'
       - '.github/workflows/pages.yml'
 permissions:

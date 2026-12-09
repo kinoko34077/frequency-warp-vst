@@ -35,3 +35,6 @@ This is a **routing ledger**. Follow the linked current specification, actual so
 - `harmonics-panel.mjs` contains legacy-domain control glue while already mounting the shared parameter field for F/carrier/r. Replace only under #79's staged M3 tests; it is not a general template to copy.
 - `virtual-root-workbench.mjs` has a purpose-specific slider, number counters and digit picker. A common binding does not prescribe their visual layout; visual component consolidation needs independent mobile/accessibility regression, not an untested bulk rewrite.
 - No change to Rust/WASM or VST3 host parameter IDs/ABI is authorized by this catalog.
+
+### v2 shared control extension candidate (#392)
+- `v2/web/shared/parameter-control.mjs::mountParameterControl`: one validated multi-view binding, fixed-width readonly presentation, ATF-derived direct activation/draft lifecycle, common codec/snap/context menu/digit wheel, external transaction owner, canonical fine steps. No legacy behavior changed. `v2/web/shared/UPSTREAM.md` records exact ATF press-repeat/range-stepper pin (no fork). Representative v2 browser tests and #79/#355; future central migration via devflow #702, editor-platform #5/#8. This is a candidate until acceptance, not universal migration.
