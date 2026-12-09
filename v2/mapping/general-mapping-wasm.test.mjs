@@ -17,10 +17,23 @@ test("actual WASM geometry agrees with independent signed coordinate and inversi
  for(const mode of [0,1,2,3])for(const p of [0,.5,1])for(const a of [0,.25,.5,1])for(const slope of [-2,0,1,2])for(const q of [0,.5,1])for(const u of [-1,0,1]){
   const name=["fold-h","blend","fold-l","reciprocal"][mode],low=100,high=1000,anchor=350,base=mapFrequency(anchor,low,high,p,a,name);
   for(const f of [100,200,350,600,1000]){
-   const i=mapFrequency(f,low,high,p,a,name),expected=shift(base+slope*(i-base),anchor,q,u);
-   try{approx(wasm.fw_v2_general_raw(f,low,high,p,a,mode,anchor,slope,q,u),expected);}catch(e){throw new Error(JSON.stringify({f,p,a,mode,slope,q,u,base,i,y:base+slope*(i-base),expected}),{cause:e});}
+   const i=mapFrequency(f,low,high,p,a,name),y=base+slope*(i-base),expected=shift(y,anchor,q,u);
+   const actual=wasm.fw_v2_general_raw(f,low,high,p,a,mode,anchor,slope,q,u);
+   // At signed zero, q<1 has an unbounded coordinate derivative.
+   // Propagate a conservative roundoff envelope from the upstream map
+   // and affine cancellation through the monotone signed shift instead
+   // of loosening every output comparison.
+   const dy=64*Number.EPSILON*Math.max(1,Math.abs(base),Math.abs(i),Math.abs(slope*(i-base)))*(1+Math.abs(slope));
+   if(q>0&&q<1&&Math.abs(y)<=dy){
+    const lo=shift(y-dy,anchor,q,u),hi=shift(y+dy,anchor,q,u);
+    const tol=1e-8*Math.max(1,Math.abs(lo),Math.abs(hi));
+    assert.ok(Number.isFinite(actual)&&actual>=lo-tol&&actual<=hi+tol,JSON.stringify({f,p,a,mode,slope,q,u,y,actual,lo,hi}));
+   }else{
+    try{approx(actual,expected);}catch(e){throw new Error(JSON.stringify({f,p,a,mode,slope,q,u,y,actual,expected}),{cause:e});}
+   }
   }
  }
+ approx(wasm.fw_v2_signed_shift(0,350,.5,-1),-87.5);
  assert.ok(Number.isNaN(wasm.fw_v2_general_raw(10,100,1000,.5,0,0,350,1,1,0)));
  assert.ok(Number.isNaN(wasm.fw_v2_signed_shift(1,0,.5,1)));
 });
