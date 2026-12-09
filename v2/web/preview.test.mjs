@@ -13,6 +13,23 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  let ready=false;
  for(let i=0;i<10&&!ready;i++){try{const r=await page.goto(url,{waitUntil:"domcontentloaded",timeout:15000});if(!r?.ok())throw Error("HTTP");await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{timeout:8000});ready=true}catch{await new Promise(r=>setTimeout(r,1000))}}
  assert.ok(ready,"v2 did not boot: "+errors.join(";"));
+ // A new entry must boot without requesting any unversioned JS or WASM.
+ const isolated=await browser.newPage();
+ await isolated.setRequestInterception(true);
+ const seen=new Set();
+ isolated.on("request",req=>{
+  const url=new URL(req.url());
+  if(/\.(?:mjs|js|wasm)$/.test(url.pathname)){
+   const m=url.pathname.match(/\/_assets\/([a-f0-9]{24})\//);
+   if(!m){req.abort("failed");return;}
+   seen.add(m[1]);
+  }
+  req.continue();
+ });
+ await isolated.goto(url,{waitUntil:"domcontentloaded"});
+ await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{timeout:15000});
+ assert.equal(seen.size,1,"one revision must own the entire v2 boot");
+ await isolated.close();
  const val=id=>page.$eval(id,el=>Number(el.dataset.canonicalValue));
  const rect=id=>page.$eval(id,el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
  const grid=()=>page.$eval("#grid",e=>e.innerHTML);

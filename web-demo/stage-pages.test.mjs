@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {mkdtemp,mkdir,writeFile,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {collectAssets,stageSite} from "./stage-pages.mjs";
+import {collectAssets,stageSite,stageRevisionGraph} from "./stage-pages.mjs";
 
 test("L settings keep a short user caveat and collapse the detailed low-frequency PCM evidence",async()=>{
   const html=await readFile(new URL("./index.html",import.meta.url),"utf8");
@@ -51,4 +51,25 @@ test("Pages staging resolves transitive module/worker dependencies and fails clo
     await assert.rejects(()=>collectAssets({sourceDir:src,wasmPath:join(root,"absent.wasm")}),
       /Pages dependency missing: dsp_core.wasm/);
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test("v2 entry graph has one content-addressed namespace across shared module and binary assets",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"warp-revision-"));
+ try{
+  const put=async(name,value)=>{const path=join(root,name);await mkdir(join(path,".."),{recursive:true});await writeFile(path,value);};
+  const html='<link rel="stylesheet" href="../shared.css"><script type="module">import("./app.mjs");</script><a href="../">old</a>';
+  await put("v2/index.html",html);await put("v2/app.mjs",'import "../common.mjs"; fetch(new URL("./dsp_core.wasm",import.meta.url));');
+  await put("common.mjs",'new URL("./dsp_core.wasm",import.meta.url);');
+  await put("v2/dsp_core.wasm",Buffer.from([0,97,115,109,1,0,0,0]));
+  await put("dsp_core.wasm",Buffer.from([0,97,115,109,1,0,0,1]));
+  await put("shared.css","body{color:white}");
+  const first=await stageRevisionGraph(root),dir=join(root,"_assets",first.revision);
+  assert.ok((await readFile(join(root,"v2/index.html"),"utf8")).includes("../_assets/"+first.revision+"/v2/app.mjs"));
+  assert.match(await readFile(join(root,"v2/index.html"),"utf8"),/<a href="..\/">old<\/a>/);
+  assert.equal(await readFile(join(dir,"common.mjs"),"utf8"),'new URL("./dsp_core.wasm",import.meta.url);');
+  assert.deepEqual(await readFile(join(dir,"v2/dsp_core.wasm")),Buffer.from([0,97,115,109,1,0,0,0]));
+  await put("v2/index.html",html);assert.equal((await stageRevisionGraph(root)).revision,first.revision);
+  await put("v2/index.html",html);await put("shared.css","body{color:black}");
+  assert.notEqual((await stageRevisionGraph(root)).revision,first.revision);
+ }finally{await rm(root,{recursive:true,force:true});}
 });

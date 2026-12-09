@@ -12,4 +12,21 @@
 <section class="mapping"><div class="section-heading"><button class="section-fold" id="fold-mapping" aria-controls="mapping-content" aria-expanded="true" aria-label="変換を折り畳む"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button><h2>変換</h2><button id="general-toggle" aria-expanded="false" aria-controls="general-fields" title="変換の詳細を表示。音は変化しません">詳細</button></div><div id="mapping-content"><div class="mapping-groups"><div class="parameter-group"><div id="a-control"></div><div class="compact-group"><label>方式 <select id="inversion-mode"><option value="3">対称反転</option><option value="0">上限折返し</option><option value="2">下限折返し</option><option value="1">補間</option></select></label><div id="p-control"></div></div></div><div class="parameter-group"><div id="move-control"></div><div id="q-control"></div></div><div class="parameter-group"><div id="s-control"></div><div id="anchor-control"></div></div></div><div id="general-fields" hidden><div class="parameter-group"><div class="mode-row"><span>処理帯域</span><label>範囲外 <select id="outside-mode"><option value="1">通過</option><option value="0">除去</option></select></label></div><div class="pair"><div id="low-control"></div><div id="high-control"></div></div></div><div class="parameter-group"><div id="reflection-control"></div><div id="decay-control"></div></div><details class="formula"><summary>数式</summary><output id="equation"></output></details></div></div></section>
 <section class="goal"><div class="section-heading"><button class="section-fold" id="fold-goal" aria-controls="goal-content" aria-expanded="true" aria-label="倍音配置を折り畳む"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button><h2>倍音配置</h2><output id="goal-status" hidden aria-live="polite"></output><label class="link"><input type="checkbox" id="goal-link" checked><span id="link-label">連動</span></label></div><div id="goal-content"><div class="frequency-link-row"><div id="f-control"></div><button class="chain" id="spacing-link" type="button" aria-pressed="true" aria-label="元の倍音間隔を維持" title="元の倍音間隔を維持・双方向（V = F ÷ 番号間隔）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13.5l4-4M8.5 15l-1 1a3.5 3.5 0 0 1-5-5l5-5a3.5 3.5 0 0 1 5 0M15.5 9l1-1a3.5 3.5 0 0 1 5 5l-5 5a3.5 3.5 0 0 1-5 0"/><path class="broken" d="M4 20L20 4"/></svg></button><div id="v-control"></div></div><div class="pair"><div id="m-control"></div><div id="n-control"></div></div></div></section>
 <details class="harmonics"><summary>倍音対応・理論値</summary><table><thead><tr><th>元</th><th>入力 Hz</th><th id="target-col">目標番号</th><th>理論 Hz</th><th>音高</th></tr></thead><tbody id="rows"></tbody></table></details>
-</main><footer><output id="save-status" hidden role="status"></output><span id="status" role="status">数理エンジン読込中…</span><a href="../">旧版</a></footer><script type="module" src="./app.mjs"></script></body></html>
+</main><footer><output id="save-status" hidden role="status"></output><span id="status" role="status">数理エンジン読込中…</span><a href="../">旧版</a></footer><script type="module">
+async function start(){
+ try{
+  const app=await import("./app.mjs"),result=await app.bootResult;
+  if(result?.ok===false)throw Error(result.reason);
+ }catch(error){
+  const url=new URL(location.href);
+  // One automatic fresh-document request, including when a cached
+  // entry points at a retired immutable release. Never clear storage.
+  if(!url.searchParams.has("fw-reload")){
+   url.searchParams.set("fw-reload",String(Date.now()));location.replace(url.href);return;
+  }
+  document.getElementById("status").textContent="起動失敗: "+(error?.message||String(error));
+  document.documentElement.dataset.v2Boot="failed";
+ }
+}
+start();
+</script></body></html>
