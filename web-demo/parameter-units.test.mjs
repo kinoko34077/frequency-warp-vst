@@ -42,3 +42,18 @@ test("Crusher sample periods share one canonical frequency and never fake an exa
  assert.throws(()=>parseView("-1","samples",{id:"crusher-hold",sampleRate:48000}),RangeError);
  assert.throws(()=>parseView("109","samples",{id:"low",sampleRate:48000}),RangeError);
 });
+
+import {compactNumber,compactView,niceHzTicks} from "./parameter-units.mjs";
+test("compact normal values do not expose arbitrary canonical precision",()=>{
+ assert.equal(compactNumber(0.909090909,{fixed:true}),"0.91");
+ assert.equal(compactNumber(-.948051948,{fixed:true}),"-0.95");
+ assert.equal(compactNumber(999.12345),"999.12");
+ assert.equal(compactNumber(.001),"0.001");
+ assert.notEqual(compactNumber(.000000001),"0");
+ assert.equal(compactView(1,"percent",{toRail:()=>.61412345}),"61.4");
+ assert.equal(compactView(1,"percent",{toRail:()=>.99999}),">99.9");
+ assert.equal(compactView(432,"note",{reference:432}),"A4");
+ assert.equal(parseView("A4","note",{reference:432}),432);
+ assert.equal(compactView(440*2**(.496/12),"note"),"A#4-50c");
+ assert.deepEqual(niceHzTicks(-1114.999,7850.0005,177,28).map(t=>t.label),["0","2000","4000","6000"]);
+});

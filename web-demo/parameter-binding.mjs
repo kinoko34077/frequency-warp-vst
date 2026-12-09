@@ -32,7 +32,7 @@ export const UNIT_REGISTRY = Object.freeze({
  * caller-provided rail functions, never by treating % as percentage of Hz.
  */
 export function defineParameter({id, min, max, defaultValue, units, rail,
-    digits=3, snap=null, snapByUnit=null, sampleRate=null}) {
+    digits=3, snap=null, snapByUnit=null, sampleRate=null, reference=()=>440}) {
   const compatible = compatibleUnits(id); // typed authority from #77
   requireFinite(min, "min"); requireFinite(max, "max");
   requireFinite(defaultValue, "defaultValue");
@@ -85,13 +85,13 @@ export function defineParameter({id, min, max, defaultValue, units, rail,
   }
   return Object.freeze({id, min, max, defaultValue, units:Object.freeze([...units]),
     rail:rail ? Object.freeze({toPosition:rail.toPosition,fromPosition:rail.fromPosition}) : null,
-    digits, snap:snapConfig, snapByUnit:Object.freeze(unitSnaps),sampleRate});
+    digits, snap:snapConfig, snapByUnit:Object.freeze(unitSnaps),sampleRate,reference});
 }
 
 function toSnapCoordinate(value, unit, descriptor) {
   if (unit === "note") {
     if (value <= 0) return NaN; // no pitch representation for 0 Hz
-    return 69 + 12 * Math.log2(value / 440);
+    return 69 + 12 * (Math.log2(value)-Math.log2(descriptor.reference?.()??440));
   }
   if (unit === "semitones" || unit === "cents")
     return ratioToSemitones(value) * (unit === "cents" ? 100 : 1);
@@ -99,7 +99,7 @@ function toSnapCoordinate(value, unit, descriptor) {
   return value;
 }
 function fromSnapCoordinate(value, unit, descriptor) {
-  if (unit === "note") return 440 * 2 ** ((value - 69) / 12);
+  if (unit === "note") return (descriptor.reference?.()??440) * 2 ** ((value - 69) / 12);
   if (unit === "semitones" || unit === "cents")
     return semitonesToRatio(value / (unit === "cents" ? 100 : 1));
   if (unit === "percent") return descriptor.rail.fromPosition(value / 100);
@@ -203,7 +203,7 @@ export function createParameterBinding(descriptor, {initialValue=descriptor.defa
       return formatView(canonical, unit, {
         id:descriptor.id, digits,
         toRail:descriptor.rail?.toPosition,
-        sampleRate:descriptor.sampleRate?.()
+        sampleRate:descriptor.sampleRate?.(),reference:descriptor.reference?.()
       });
     },
     setCanonical:commit,
@@ -214,7 +214,7 @@ export function createParameterBinding(descriptor, {initialValue=descriptor.defa
       if (!String(raw).trim()) throw new RangeError("empty input");
       const next = parseView(raw, inputUnit, {
         id:descriptor.id, fromRail:descriptor.rail?.fromPosition,
-        sampleRate:descriptor.sampleRate?.()
+        sampleRate:descriptor.sampleRate?.(),reference:descriptor.reference?.()
       });
       return commit(next,{origin,notify,snap,railPixels,overflow});
     },

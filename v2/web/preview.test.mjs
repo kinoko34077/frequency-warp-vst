@@ -36,14 +36,14 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.equal(await val("#v-hz"),87.5);
   await page.keyboard.press("Tab");assert.ok(await page.$eval("#v-hz",e=>!e.readOnly&&e.value==="100"));
   await page.focus("#v-hz");await page.keyboard.press("Enter");
-  assert.equal(await val("#v-hz"),100);assert.equal(await val("#offset"),-300);assert.equal(await grid(),before);
+  assert.equal(await val("#v-hz"),100);assert.equal(await val("#offset"),-300);assert.equal(await grid(),before);assert.equal(await page.$eval("#slope",e=>e.value),"1.14");
   await click("#undo");assert.equal(await val("#v-hz"),87.5);
   await click("#redo");assert.equal(await val("#v-hz"),100);
   await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("-1");await page.keyboard.press("Enter");
   assert.equal(await val("#v-hz"),100);assert.equal(await page.$eval("#v-hz",e=>e.getAttribute("aria-invalid")),"true");await page.keyboard.press("Escape");
   await page.focus("#f-note");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("A4");await page.keyboard.press("Enter");assert.equal(await val("#f-hz"),440);
   // Geometry is independent of digit count and link mode.
-  await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const a=await rect("#v-rail");await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("999.12345");await page.keyboard.press("Enter");await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const b=await rect("#v-rail");assert.ok(a.every((v,i)=>Math.abs(v-b[i])<1),"rail layout shifted "+width);
+  await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const a=await rect("#v-rail");await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("999.12345");await page.keyboard.press("Enter");await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));const b=await rect("#v-rail");assert.equal(await page.$eval("#v-hz",e=>e.value),"999.12");assert.equal(await val("#v-hz"),999.12345);await page.focus("#v-hz");await page.keyboard.press("F2");assert.equal(await page.$eval("#v-hz",e=>e.value),"999.12345");await page.keyboard.press("Escape");assert.ok(a.every((v,i)=>Math.abs(v-b[i])<1),"rail layout shifted "+width);
   // Actual keyboard changes the direct mapping, no extra mode-switch step.
   await page.focus("#s-rail");await page.keyboard.press("ArrowRight");assert.equal(await page.$eval("#goal-link",e=>e.checked),false);
   await click("#undo");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
@@ -108,7 +108,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Reproduce prior silent stale-session bug, using an established document anchor.
  await page.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(this===sessionStorage)throw Error("session unavailable");return original.call(this,k,v)}});
  await type("#v-hz","100");assert.equal(await val("#v-hz"),100);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);
- await page.click("#reset");await page.click("#general-toggle");
+ await page.click("#reset");await type("#first","-2");assert.equal(await val("#offset"),-525);await type("#first","0");assert.equal(await val("#offset"),-350);await page.click("#reset");await page.click("[aria-label=表示設定]");await page.$eval("#tuning",e=>{e.value="432";e.dispatchEvent(new Event("change"))});await type("#f-note","A4");assert.equal(await val("#f-hz"),432);await page.$eval("#tuning",e=>{e.value="440";e.dispatchEvent(new Event("change"))});assert.equal(await val("#f-hz"),432);await page.click("[aria-label=表示設定]");await page.click("#reset");await page.click("#general-toggle");
  assert.equal(await page.$eval("#goal-link",e=>e.checked),false);
  await type("#low-hz","100");await type("#high-hz","2000");await type("#anchor-hz","512");await type("#u-coordinate","0");await type("#a-percent","100");
  assert.equal(await val("#a-percent"),1);assert.ok(await page.$eval("#curve",e=>e.getAttribute("d").split("L").length>10));

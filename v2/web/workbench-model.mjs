@@ -8,6 +8,8 @@ export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295;
 export const MIN_V_HZ=MIN_F_HZ/MAX_HARMONIC;
 const frequency=(x,min)=>Number.isFinite(x)&&x>=min;
 const count=x=>Number.isInteger(x)&&x>=1&&x<=MAX_HARMONIC;
+export const MIN_FIRST=-2147483648,MAX_FIRST=2147483647;
+const first=x=>Number.isInteger(x)&&x>=MIN_FIRST&&x<=MAX_FIRST;
 export const geometryDefaults=()=>({low:MIN_F_HZ,high:16000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
 const geometryKeys=Object.keys(geometryDefaults());
 const sameGeometry=(a,b)=>a===b||!!a&&!!b&&geometryKeys.every(k=>Object.is(a[k],b[k]));
@@ -22,7 +24,7 @@ function validateGeometry(engine,g,s){
 export function resolve(engine,model){
  const {f,m,n,virtual,manual}=model;
  if(!frequency(f,MIN_F_HZ))throw RangeError("元基音は0.001 Hz以上");
- if(!count(m)||!count(n))throw RangeError("倍音番号は1以上の整数");
+ if(!count(m)||!first(n))throw RangeError("番号間隔は正整数、開始番号は符号付き整数");
  if(virtual!==null&&!frequency(virtual,MIN_V_HZ))throw RangeError("仮想基音が正の表現可能範囲外");
  const v=virtual===null?f/m:virtual;
  if(!frequency(v,MIN_V_HZ))throw RangeError("仮想基音が正の表現可能範囲外");
@@ -32,7 +34,7 @@ export function resolve(engine,model){
  const b=general?geometryRaw(engine,general,s,general.anchor)-s*general.anchor:manual===null?engine.fw_v2_goal_offset(f,v,m,n):manual.b;
  const raw=x=>general?geometryRaw(engine,general,s,x):engine.fw_v2_affine_target(s,b,x);
  const target=x=>general&&(x<general.low||x>general.high)?general.outside?x:NaN:raw(x);
- if(![s,b,2*f].every(Number.isFinite)||!general&&(![target(f),target(2*f)].every(Number.isFinite)||manual===null&&!(target(f)>0&&target(2*f)>0)))throw RangeError("有限な線形写像を構成できません");
+ if(![s,b,2*f].every(Number.isFinite)||!general&&(![target(f),target(2*f)].every(Number.isFinite)||manual===null&&!(s>0)))throw RangeError("有限な線形写像を構成できません");
  return {model,f,v,m,n,s,b,...(general??geometryDefaults()),general,geometryArgs:general?geometryArgs(general,s):null,linked:manual===null,keep:virtual===null,target,raw};
 }
 export function command(engine,current,action){
@@ -110,7 +112,7 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
 export function linkedGraphDrag(p,{dx,dy,sx,sy}){
  if(!p.linked)throw RangeError("目標連動中のみ");
  if(![dx,dy,sx,sy].every(Number.isFinite)||sx<=0||sy<=0)throw RangeError("表示座標範囲外");
- if(!p.keep)return {type:"graph",f:Math.max(MIN_F_HZ,p.f+dx/sx),v:Math.max(MIN_V_HZ,p.v+dy/sy/p.n)};
+ if(!p.keep)return {type:"graph",f:Math.max(MIN_F_HZ,p.f+dx/sx),v:p.n===0?p.v:Math.max(MIN_V_HZ,p.v+dy/sy/p.n)};
  const vx=sx,vy=sy*(p.n/p.m),norm=Math.hypot(vx,vy);
  const d=(dx*(vx/norm)+dy*(vy/norm))/norm;
  return {type:"graph",f:Math.max(MIN_F_HZ,p.f+d),v:p.v};

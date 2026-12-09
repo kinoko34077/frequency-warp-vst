@@ -37,3 +37,5 @@ test("failed session anchor is reported, duplicated document edits stay independ
  assert.deepEqual(make(s).load(),{v:90});assert.deepEqual(make(s2).load(),{v:100});
  deny=true;let z=make(memory());z.load();assert.equal(z.save({v:110}),false);assert.equal(last,"recovery");
 });
+
+test("signed start is a target, not an unsigned index or positive audio constraint",()=>{let p=resolve(engine,initialState());p=command(engine,p,{type:"edit",key:"n",value:-2});assert.equal(p.target(350),-175);p=command(engine,p,{type:"edit",key:"n",value:0});assert.equal(p.target(350),0);p=command(engine,p,{type:"spacing",value:false});assert.equal(linkedGraphDrag(p,{dx:10,dy:10,sx:1,sy:1}).v,p.v);});
