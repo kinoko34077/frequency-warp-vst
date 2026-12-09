@@ -1,0 +1,78 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {readFile} from "node:fs/promises";
+import puppeteer from "puppeteer-core";
+test("local WAV through actual shared Worklet: position, revision, dry/wet and source retention",async()=>{
+ const server=spawn("python3",["-m","http.server","8769","--bind","127.0.0.1"],{cwd:"_site",stdio:"ignore"});
+ let browser;
+ try{
+  browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--autoplay-policy=no-user-gesture-required"]});
+  const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(String(e)));
+  // Observe actual destination signal without adding a production diagnostic path.
+  await page.evaluateOnNewDocument(()=>{
+   const connect=AudioNode.prototype.connect;
+   AudioNode.prototype.connect=function(target,...args){
+    if(target===this.context.destination){
+     const analyser=this.context.createAnalyser();analyser.fftSize=8192;analyser.smoothingTimeConstant=0;
+     connect.call(this,analyser);window.__actualOutput=analyser;
+    }
+    return connect.call(this,target,...args);
+   };
+  });
+  let ready=false;for(let i=0;i<10&&!ready;i++){try{await page.goto("http://127.0.0.1:8769/v2/");await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{timeout:5000});ready=true}catch{await new Promise(r=>setTimeout(r,400))}}
+  assert.ok(ready,errors.join(";"));
+  await page.evaluate(()=>{
+   const rate=48000,frames=rate*12,buf=new ArrayBuffer(44+frames*2),v=new DataView(buf);
+   const str=(at,s)=>[...s].forEach((x,i)=>v.setUint8(at+i,x.charCodeAt(0)));
+   str(0,"RIFF");v.setUint32(4,buf.byteLength-8,true);str(8,"WAVE");str(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,"data");v.setUint32(40,frames*2,true);
+   for(let i=0;i<frames;i++)v.setInt16(44+i*2,Math.round(8192*Math.cos(2*Math.PI*512*i/rate)),true);
+   const dt=new DataTransfer();dt.items.add(new File([buf],"actual.wav",{type:"audio/wav"}));const input=document.querySelector("#audio-file");input.files=dt.files;input.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  await page.waitForFunction(()=>document.querySelector("#audio-name").textContent==="actual.wav"&&!document.querySelector("#audio-play").disabled,{timeout:20000});
+  assert.equal(await page.$eval("audio",e=>e.paused),true);
+  const spectral=async(target)=>page.evaluate(f=>{
+   const a=window.__actualOutput,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);
+   let r=0,i=0;for(let n=0;n<x.length;n++){const phase=2*Math.PI*f*n/a.context.sampleRate;r+=x[n]*Math.cos(phase);i-=x[n]*Math.sin(phase)}
+   return 2*Math.hypot(r,i)/x.length;
+  },target);
+  const waitTone=async(f,old)=>{
+   let a=0,b=1;for(let i=0;i<25;i++){a=await spectral(f);b=await spectral(old);if(a>.12&&b<.045)return {a,b};await new Promise(r=>setTimeout(r,100))}
+   assert.fail(JSON.stringify({f,old,a,b}));
+  };
+  await page.click("#audio-play");await page.waitForFunction(()=>!document.querySelector("audio").paused);
+  await waitTone(249.5,512); // default s=1,b=-262.5
+  const before=await page.$eval("audio",e=>e.currentTime);
+  await page.click("#audio-dry");await waitTone(512,249.5);
+  assert.ok(await page.$eval("audio",e=>e.currentTime)>=before);
+  await page.click("#audio-wet");
+  await page.focus("#offset");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("128");await page.keyboard.press("Enter");
+  await waitTone(640,512);
+  await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  await page.$eval("#audio-seek",e=>{e.value="4";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-4)<.05);
+  assert.equal(await page.$eval("audio",e=>e.paused),true);
+  await page.click("#audio-play");await waitTone(640,512);
+  // Rapid seeks during play must preserve the explicit play intent, not
+  // interpret the internal pause as a user pause. No second source clock.
+  await page.$eval("#audio-seek",e=>{for(const at of ["7","8"]){e.value=at;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}});
+  await page.waitForFunction(()=>{const e=document.querySelector("audio");return !e.paused&&e.currentTime>=7.95},{timeout:5000});
+  await waitTone(640,512);
+  await page.evaluate(()=>{const dt=new DataTransfer();dt.items.add(new File(["broken"],"broken.wav",{type:"audio/wav"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("読込失敗"));
+  assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");assert.equal(await page.$eval("audio",e=>e.paused),false);await waitTone(640,512);
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  // True MP3, generated independently from the same analytic stereo tone.
+  const encoded=Array.from(await readFile(new URL("./fixtures/512hz-stereo.mp3",import.meta.url)));
+  await page.evaluate(bytes=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"actual.mp3",{type:"audio/mpeg"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))},encoded);
+  await page.waitForFunction(()=>document.querySelector("#audio-name").textContent==="actual.mp3",{timeout:20000});
+  await page.click("#audio-play");await waitTone(640,512);
+  await page.click("#audio-dry");await waitTone(512,640);
+  await page.$eval("#audio-seek",e=>{e.value="3";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>{const e=document.querySelector("audio");return !e.paused&&e.currentTime>=2.95});
+  await waitTone(512,640);
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  assert.deepEqual(errors,[]);
+ }finally{await browser?.close();server.kill()}
+});

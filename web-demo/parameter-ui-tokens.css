@@ -1,0 +1,10 @@
+:root{
+  /* #355 G1: one semantic owner for common numeric/rail presentation.
+     Distinct dual-thumb and virtual-root gesture geometry remains specialized. */
+  --fw-ui-field-bg:#102b2e;
+  --fw-ui-field-border:#35635d;
+  --fw-ui-field-text:#b3eed4;
+  --fw-ui-field-focus:#71d2b0;
+  --fw-ui-inline-border:#4a7770;
+  --fw-ui-range-accent:#55d7b6;
+}

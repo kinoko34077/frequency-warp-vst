@@ -1,0 +1,39 @@
+import {test} from "node:test";import assert from "node:assert/strict";
+import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC} from "./workbench-model.mjs";
+import {createWorkspaceStorage} from "./workspace-storage.mjs";
+const engine={fw_v2_goal_slope:(f,v,m)=>m*v/f,fw_v2_goal_offset:(f,v,m,n)=>(n-m)*v,fw_v2_affine_target:(s,b,x)=>s*x+b};
+test("one mapping owner; explicit off, spacing and direct target",()=>{let p=resolve(engine,initialState());const doIt=(type,rest)=>p=command(engine,p,{type,...rest});assert.equal(p.s,1);doIt("link",{value:false});doIt("edit",{key:"f",value:440});assert.equal(p.linked,false);assert.equal(p.s,1);assert.equal(p.b,-262.5);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,-330);doIt("edit",{key:"v",value:100});assert.equal(p.keep,false);assert.equal(p.s,400/440);doIt("edit",{key:"b",value:0});assert.equal(p.linked,false);assert.equal(p.model.virtual,100);doIt("spacing",{value:true});assert.equal(p.b,0);assert.equal(p.v,110);doIt("link",{value:true});assert.equal(p.b,-330);assert.equal(p.model.manual,null);});
+test("bounded transaction and rollback; one history step",()=>{let saves=0;const w=createWorkbench(engine,{limit:2,onCommit:()=>saves++});w.begin("v");for(let n=100;n<150;n++)assert.ok(w.dispatch({type:"edit",key:"v",value:n},"v"));assert.equal(saves,0);assert.equal(w.canUndo,false);w.end("v");assert.equal(saves,1);w.history(true);assert.equal(w.current.v,87.5);w.history(false);assert.equal(w.current.v,149);w.begin("v");assert.equal(w.dispatch({type:"edit",key:"v",value:-1},"v"),false);assert.equal(w.dispatch({type:"edit",key:"v",value:100},"f"),false);w.dispatch({type:"edit",key:"v",value:100},"v");w.cancel("v");assert.equal(w.current.v,149);for(let n=1;n<5;n++)w.dispatch({type:"edit",key:"n",value:n});assert.ok(w.history(true));assert.ok(w.history(true));assert.equal(w.history(true),false);});
+test("migrate without guessing prior intent",()=>{const m=migrate({f:350,v:87.5,m:4,n:1,s:1,b:-262.5,linked:true});assert.equal(m.virtual,87.5);assert.equal(m.manual,null)});
+function memory(){const m=new Map();return{get length(){return m.size},key:i=>[...m.keys()][i],getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)}}
+test("independent tab snapshots and recoverable saved work",()=>{const l=memory(),a=memory(),b=memory();let n=0;const make=s=>createWorkspaceStorage({local:()=>l,session:()=>s,id:()=>String(++n)});const x=make(a),y=make(b);x.save({state:{f:350,v:100}});y.save({state:{f:440,v:87.5}});assert.equal(make(a).load().state.v,100);assert.equal(make(b).load().state.f,440);assert.equal(make(memory()).load().state.f,440);const reopened=make(b);reopened.load();assert.equal(reopened.records().length,1);});
+
+test("keep-spacing projected graph is one degree of freedom and low F is accepted",()=>{
+ const p=resolve(engine,initialState()),sx=.2,sy=.12,dx=30,dy=0;
+ const action=linkedGraphDrag(p,{dx,dy,sx,sy}),q=command(engine,p,action);
+ assert.equal(q.keep,true);assert.equal(q.v,q.f/q.m);assert.equal(q.s,1);
+ const x=(q.f-p.f)*sx,y=(q.v-p.v)*sy;assert.ok(Math.abs((dx-x)*sx+(dy-y)*sy*p.n/p.m)<1e-10);
+ assert.equal(command(engine,p,linkedGraphDrag(p,{dx:0,dy:0,sx,sy})),p);
+ const low=command(engine,p,{type:"edit",key:"f",value:MIN_F_HZ});
+ assert.equal(low.v,.00025);assert.equal(low.s,1);
+ const min=command(engine,low,{type:"edit",key:"m",value:MAX_HARMONIC});assert.equal(min.v,MIN_V_HZ);
+ assert.equal(command(engine,min,{type:"spacing",value:false}).v,MIN_V_HZ);
+});
+test("durable commit beats stale session, and temporary commit beats stale durable",()=>{
+ const l=memory(),s=memory(),status=[];let n=0,denyL=false,denyS=false;
+ const wrap=(store,deny)=>({...store,setItem(k,v){if(deny())throw Error("denied");store.setItem(k,v)}});
+ const make=()=>createWorkspaceStorage({local:()=>wrap(l,()=>denyL),session:()=>wrap(s,()=>denyS),id:()=>String(++n),onStatus:x=>status.push(x)});
+ let w=make();w.load();w.save({v:87.5});denyS=true;w.save({v:100});assert.equal(status.at(-1),"saved");
+ denyS=false;w=make();assert.deepEqual(w.load(),{v:100});w.save({v:101});denyL=true;w.save({v:102});assert.equal(status.at(-1),"session");
+ denyL=false;assert.deepEqual(make().load(),{v:102});
+});
+test("failed session anchor is reported, duplicated document edits stay independent",()=>{
+ const l=memory(),s=memory(),s2=memory();let n=0,deny=false,last;
+ const make=(ss)=>createWorkspaceStorage({local:()=>l,session:()=>({...ss,setItem(k,v){if(deny)throw Error("denied");ss.setItem(k,v)}}),id:()=>String(++n),onStatus:x=>last=x});
+ let w=make(s);w.load();w.save({v:80});
+ // Simulate a duplicated tab's copied session anchor.
+ for(let i=0;i<s.length;i++){const k=s.key(i);s2.setItem(k,s.getItem(k))}
+ const dup=make(s2);assert.deepEqual(dup.load(),{v:80});w.save({v:90});dup.save({v:100});
+ assert.deepEqual(make(s).load(),{v:90});assert.deepEqual(make(s2).load(),{v:100});
+ deny=true;let z=make(memory());z.load();assert.equal(z.save({v:110}),false);assert.equal(last,"recovery");
+});

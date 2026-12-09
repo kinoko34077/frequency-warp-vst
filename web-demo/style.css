@@ -1,14 +1,6 @@
+@import "./parameter-ui-tokens.css";
 :root{font-family:Inter,"Noto Sans JP",system-ui,sans-serif;color:#e9f3f1;background:#09151a;font-synthesis:none;color-scheme:dark}
-:root{
-  /* #355 G1: one semantic owner for common numeric/rail presentation.
-     Distinct dual-thumb and virtual-root gesture geometry remains specialized. */
-  --fw-ui-field-bg:#102b2e;
-  --fw-ui-field-border:#35635d;
-  --fw-ui-field-text:#b3eed4;
-  --fw-ui-field-focus:#71d2b0;
-  --fw-ui-inline-border:#4a7770;
-  --fw-ui-range-accent:#55d7b6;
-}
+
 *{box-sizing:border-box}html{scrollbar-gutter:stable}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 72% -12%,#1c3a40 0,transparent 48%),#09151a}
 button,input,select{font:inherit}button{cursor:pointer;border:1px solid #365760;background:#1b343c;color:#eaf5f2;border-radius:10px;padding:11px 14px;transition:border-color .15s,background .15s}
 button:hover:not(:disabled){border-color:#5bd8b6;background:#22444a}button:disabled{opacity:.4;cursor:not-allowed}

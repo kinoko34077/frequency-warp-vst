@@ -8,7 +8,7 @@ import {resolve,join,dirname,relative,isAbsolute,sep,posix} from "node:path";
 import {fileURLToPath} from "node:url";
 
 const here=dirname(fileURLToPath(import.meta.url));
-const assetReference=/["']\.\/([A-Za-z0-9_./-]+\.(?:mjs|js|css|wasm|html|svg|png|jpe?g|webp|gif|ico|json|woff2?))["']/gi;
+const assetReference=/["']\.\/([A-Za-z0-9_./-]+\.(?:mjs|js|css|wasm|html|svg|png|jpe?g|webp|gif|ico|json|woff2?|txt|md))["']/gi;
 const cssReference=/url\(\s*["']?\.\/([A-Za-z0-9_./-]+\.(?:svg|png|jpe?g|webp|gif|ico|woff2?))["']?\s*\)/gi;
 
 function safePath(name){
@@ -17,8 +17,8 @@ function safePath(name){
   }
   return name;
 }
-export async function collectAssets({sourceDir=here,wasmPath}={}){
-  const seen=new Set(),queue=["index.html"];
+export async function collectAssets({sourceDir=here,wasmPath,extraEntries=[]}={}){
+  const seen=new Set(),queue=["index.html",...extraEntries];
   while(queue.length){
     const name=safePath(queue.shift());
     if(seen.has(name))continue;
@@ -46,8 +46,8 @@ export async function collectAssets({sourceDir=here,wasmPath}={}){
   }
   return [...seen].sort();
 }
-export async function stageSite({sourceDir=here,outputDir=resolve("_site"),wasmPath}={}){
-  const files=await collectAssets({sourceDir,wasmPath});
+export async function stageSite({sourceDir=here,outputDir=resolve("_site"),wasmPath,extraEntries=[]}={}){
+  const files=await collectAssets({sourceDir,wasmPath,extraEntries});
   const sourceRoot=resolve(sourceDir),dest=resolve(outputDir);
   if(dest===sourceRoot || dest.startsWith(sourceRoot+sep)){
     throw Error("Pages staging destination may not replace the source tree");
@@ -63,6 +63,24 @@ export async function stageSite({sourceDir=here,outputDir=resolve("_site"),wasmP
   }
   await writeFile(join(dest,".nojekyll"),"");
   return files;
+}
+/** Joint entry graph: stage the v2 parent imports from their canonical root
+ * source rather than copying common modules into v2 or maintaining a list. */
+export async function stageWorkbenchSite({sourceDir=here,v2SourceDir=resolve(here,"../v2/web"),outputDir=resolve("_site"),legacyWasmPath,mappingWasmPath}={}){
+ const v2=await collectAssets({sourceDir:v2SourceDir,wasmPath:mappingWasmPath}),rootEntries=new Set();
+ const parents=/["']((?:\.\.\/)+[A-Za-z0-9_./-]+\.(?:mjs|js|css|json|svg))["']/g;
+ for(const name of v2){
+  if(name.endsWith(".wasm"))continue;
+  const data=await readFile(join(v2SourceDir,name),"utf8");
+  for(const m of data.matchAll(parents)){
+   const target=posix.normalize(posix.join("v2",posix.dirname(name),m[1]));
+   if(target.startsWith("../")||target.startsWith("/")||target.startsWith("v2/"))throw Error("Unexpected shared asset reference: "+m[1]);
+   rootEntries.add(safePath(target));
+  }
+ }
+ const root=await stageSite({sourceDir,outputDir,wasmPath:legacyWasmPath,extraEntries:[...rootEntries]});
+ await stageSite({sourceDir:v2SourceDir,outputDir:join(outputDir,"v2"),wasmPath:mappingWasmPath});
+ return {root,v2};
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{

@@ -1,10 +1,10 @@
 // Shared numeric-field extension (#79/#355), based on ATF's accepted direct
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
-import {parseView,formatView} from "../../parameter-units.mjs";
-import {snappedValue} from "../../parameter-binding.mjs";
-import {attachParameterContextMenu,parameterSnapBypassed} from "../../parameter-context-menu.mjs";
-import {mountRangeStepButtons} from "./range-stepper.mjs";
+import {parseView,formatView} from "./parameter-units.mjs";
+import {snappedValue} from "./parameter-binding.mjs";
+import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
+import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
 let tapCandidate=null;
 document.addEventListener("pointerdown",e=>{if(tapCandidate&&!tapCandidate.node.contains(e.target))tapCandidate=null;},true);
 function directActivation(node,activate){
@@ -19,15 +19,15 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const formatNumber=x=>Math.abs(x)>=1e7||x!==0&&Math.abs(x)<.001?x.toExponential(3):String(Number(x.toPrecision(8)));
-export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,step,propose,begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
+export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,step,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className="parameter";
  const head=doc.createElement("div");head.className="param-head";
  const name=doc.createElement("span");name.className="param-label";name.textContent=label;
  const main=doc.createElement("span");main.className="param-values";
  head.append(name,main);root.append(head);
- const secondary=doc.createElement("div");secondary.className="param-secondary";root.append(secondary);
- const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;secondary.append(outsideHint);
+ const secondary=doc.createElement("div");secondary.className="param-secondary";if(views.length>1)root.append(secondary);
+ const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;(views.length>1?secondary:head).append(outsideHint);
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
  const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);
  root.append(slider,message);
@@ -41,20 +41,21 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
  function activate(field,unit){
   if(draft){draft.field.focus({preventScroll:true});return;}
-  draft={field,unit,initial:viewValue(unit,true)};
+  draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()]};
   if(doc.activeElement===field)field.blur();
   field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
   field.focus({preventScroll:true});try{field.select()}catch{}
  }
  function commitDraft(){
   if(!draft)return;
-  const {field,unit,initial}=draft,raw=field.value;
+  const {field,unit,initial,span}=draft,raw=field.value;
   if(raw===initial){discard();field.blur();return;}
   try{
    if(!raw.trim())throw Error("値を入力してください");
+   if(unit==="percent"&&span.some((n,i)=>n!==getSpan()[i]))throw Error("操作範囲が変わりました。取消して再編集してください");
    const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
-   if(!propose(key,next))throw Error("変換可能範囲外");
+   if(!propose(key,next))throw Error(errorMessage());
    discard();field.blur();
   }catch(e){field.setAttribute("aria-invalid","true");message.textContent=e.message||"有効な値を指定してください";}
  }
@@ -87,7 +88,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
   else if(d.units.includes("note")&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
-  if(!propose(key,v))message.textContent="変換可能範囲外";else message.textContent="";
+  if(!propose(key,v))message.textContent=errorMessage();else message.textContent="";
   refresh();
  };
  slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;if(!start()){e.preventDefault();return;}pointer=e.pointerId;});
@@ -100,7 +101,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   let next=binding.value;
   if(e.key==="Home"||e.key==="End")next=rail.fromPosition(e.key==="Home"?0:1);
   else for(let i=0;i<(e.key.startsWith("Page")?10:1);i++)next=clamp(step(next,direction),d.min,d.max);
-  if(!propose(key,next))message.textContent="変換可能範囲外";else message.textContent="";
+  if(!propose(key,next))message.textContent=errorMessage();else message.textContent="";
   refresh();
  });
  slider.addEventListener("keyup",()=>{if(keys){keys=false;end();}});
@@ -116,7 +117,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
   if(node.matches("input")&&!node.readOnly)return [];
-  return [...spans.map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{setSpan(span);refresh();onViewChange();}})),
+  return [...spans.map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{if(draft?.unit==="percent")discard();setSpan(span);refresh();onViewChange();}})),
    ...(d.units.includes("note")?[{label:"音高吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
    {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields[0].field);}}];

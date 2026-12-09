@@ -1,0 +1,2 @@
+# Shared ATF source provider
+Owner: kinoko34077/audio-time-frequency-lab, commit 4293e79447a6048744568f6580a02b2c14e03ec1. Exact source and vendor mirrors (no local fork). Use the existing source owner for updates. Pin test hashes the files. Provider loaded lazily by its existing dynamic import; source disposed after preflight. This is a representative FW consumer, not a new separate decoder. Vendor license accompanies distribution.

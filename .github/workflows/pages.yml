@@ -34,15 +34,14 @@ jobs:
       - name: Stage and validate the complete browser dependency graph
         run: |
           node --test web-demo/stage-pages.test.mjs
-          node web-demo/stage-pages.mjs core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm
+          cargo build --manifest-path v2/mapping/Cargo.toml --release --target wasm32-unknown-unknown
+          node --input-type=module -e 'import {stageWorkbenchSite} from "./web-demo/stage-pages.mjs"; await stageWorkbenchSite({legacyWasmPath:"core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",mappingWasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
           test -s _site/dsp_core.wasm
           test -s _site/engine-policy.mjs
           test -s _site/export-policy.mjs
           test -s _site/entry-controls.js
           test -s _site/visual-editor-platform/ui.mjs
           test -s _site/visual-editor-platform/export.mjs
-          cargo build --manifest-path v2/mapping/Cargo.toml --release --target wasm32-unknown-unknown
-          node --input-type=module -e 'import {stageSite} from "./web-demo/stage-pages.mjs"; await stageSite({sourceDir:"v2/web",outputDir:"_site/v2",wasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'
           test -s _site/parameter-units.mjs
           test -s _site/parameter-binding.mjs
           test -s _site/frequency-unit-field.mjs
