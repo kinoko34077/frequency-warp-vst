@@ -23,7 +23,7 @@ export function evaluateGeometry(engine,args,frequencies,rate=0){
  if(engine.fw_v2_batch_evaluate(n,...args,rate)!==0)throw RangeError("写像を評価できません");
  data=new Float64Array(engine.memory.buffer,ptr,n*stride);
  return frequencies.map((f,i)=>{const k=i*stride,raw=data[k+1],kind=data[k+5];
-  return {f,raw,distance:data[k+2],gain:data[k+3],output:data[k+4],kind,physicalGain:data[k+6],y:Number.isFinite(raw)?raw:kind===POINT_KIND.pass?f:NaN};
+  return {f,raw,distance:data[k+2],gain:data[k+3],output:data[k+4],kind,physicalGain:data[k+6],y:Number.isFinite(raw)?raw:data[k+3]===1?f:NaN};
  });
 }
 const linear=g=>g.a===0&&(g.q===1||g.u===0);
