@@ -58,7 +58,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   }catch(e){field.setAttribute("aria-invalid","true");message.textContent=e.message||"有効な値を指定してください";}
  }
  for(const [unit,index] of views.map((u,i)=>[u,i])){
-  const field=doc.createElement("input");field.type="text";field.id=unit==="note"?key+"-note":unit==="hz"?key+"-hz":unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":"offset";field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=unit==="note"?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
+  const field=doc.createElement("input");field.type="text";field.id=unit==="note"?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":"offset";field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=unit==="note"?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
   field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
   const target=index===0?main:secondary;target.append(field);if(unit!=="note"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";target.append(u);}
   fields.push({field,unit});
@@ -85,7 +85,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const changeRail=e=>{
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
-  else if(d.units.includes("note")&&getSnap()&&!e.altKey&&!e.ctrlKey&&p>0&&p<1)v=snappedValue(d,v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
+  else if(d.units.includes("note")&&getSnap()&&!e.altKey&&!e.ctrlKey&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:"note"});
   if(!propose(key,v))message.textContent="変換可能範囲外";else message.textContent="";
   refresh();
  };
