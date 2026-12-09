@@ -1,10 +1,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {spawn,execFileSync} from "node:child_process";
+import {mkdtemp,rm,readFile} from "node:fs/promises";
+import {tmpdir} from "node:os";import {join} from "node:path";import {fileURLToPath} from "node:url";
 import puppeteer from "puppeteer-core";
 test("local WAV through actual shared Worklet: position, revision, dry/wet and source retention",async()=>{
  const server=spawn("python3",["-m","http.server","8769","--bind","127.0.0.1"],{cwd:"_site",stdio:"ignore"});
- let browser;
+ let browser;const temp=await mkdtemp(join(tmpdir(),"fw-mp3-"));
  try{
   browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--autoplay-policy=no-user-gesture-required"]});
   const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(String(e)));
@@ -62,6 +64,17 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("読込失敗"));
   assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");assert.equal(await page.$eval("audio",e=>e.paused),false);await waitTone(640,512);
   await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  // True MP3, generated independently from the same analytic stereo tone.
+  const mp3=join(temp,"actual.mp3");execFileSync("python3",[fileURLToPath(new URL("./test-mp3-fixture.py",import.meta.url)),mp3]);
+  const encoded=Array.from(await readFile(mp3));
+  await page.evaluate(bytes=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"actual.mp3",{type:"audio/mpeg"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))},encoded);
+  await page.waitForFunction(()=>document.querySelector("#audio-name").textContent==="actual.mp3",{timeout:20000});
+  await page.click("#audio-play");await waitTone(640,512);
+  await page.click("#audio-dry");await waitTone(512,640);
+  await page.$eval("#audio-seek",e=>{e.value="3";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>{const e=document.querySelector("audio");return !e.paused&&e.currentTime>=2.95});
+  await waitTone(512,640);
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
   assert.deepEqual(errors,[]);
- }finally{await browser?.close();server.kill()}
+ }finally{await browser?.close();server.kill();await rm(temp,{recursive:true,force:true})}
 });

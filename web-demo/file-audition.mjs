@@ -1,7 +1,7 @@
 /** 1× local-file audition host. The browser owns decode, resampling and
  * source time; the existing Worklet owns block DSP and aligned dry delay.
  * No second source clock, full-file PCM array, FFT or mapping formula. */
-import {openWavChunkSource} from "./wav-chunk-source.mjs";
+import {probeLocalAudio} from "./local-audio-source.mjs";
 import {createPlaybackFeedback} from "./playback-feedback.mjs";
 import {auditionFeedbackView} from "./audition-feedback-view.mjs";
 const format=t=>{t=Math.max(0,Number.isFinite(t)?t:0);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
@@ -76,13 +76,9 @@ export function mountFileAudition({root,getMapping,onStatus=()=>{}}){
   gains(p);refresh();
  }
  async function stage(blob,signal){
-  // The canonical bounded reader proves the first actual PCM range and
-  // exact channel metadata before any old source is retired.
-  const sourceInfo=await openWavChunkSource(blob,{signal});
-  const {channels,frames,sampleRate}=sourceInfo.info;
-  if(channels>2)throw Error("試聴候補はモノラル・ステレオWAVに対応");
-  if(!frames)throw Error("音声フレームがありません");
-  await sourceInfo.readFrames(0,Math.min(frames,4096),{signal});
+  // One shared input capability: real first PCM and metadata before commit,
+  // regardless of the encoded file's format.
+  const {channels,sampleRate}=await probeLocalAudio(blob,{signal});
   if(signal.aborted)throw Error("読込取消");
   const media=document.createElement("audio"),url=URL.createObjectURL(blob);
   media.hidden=true;media.preload="auto";media.src=url;document.body.append(media);
