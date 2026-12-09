@@ -21,7 +21,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear()});await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
   const click=async id=>{await page.$eval(id,el=>el.scrollIntoView({block:"center"}));if(touch)await page.tap(id);else await page.click(id);};
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
-  assert.equal(await page.$eval("main input[type=range]",e=>e.filter(x=>x.getClientRects().length).length),7);
+  assert.equal(await page.$$eval("main input[type=range]",e=>e.filter(x=>x.getClientRects().length).length),7);
   assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every(x=>Math.abs(x.y-r[0].y)<1&&x.width>20)&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
   assert.ok(await page.$eval("#graph-log",e=>e.getBoundingClientRect().width<=115),"compact log rail");
   await click("[aria-label=操作ヘルプ]");assert.ok(await page.$eval(".quick-help",e=>e.closest("details").open));await click("#reset");assert.ok(await page.$eval(".quick-help",e=>!e.closest("details").open));
