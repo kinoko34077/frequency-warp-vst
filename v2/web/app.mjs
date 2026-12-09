@@ -125,7 +125,7 @@ function projectionTicks(lo,hi,pixels,spacing,project){
 function fit(){const g=state(),x=g.linear?8*g.f:Math.max(g.high,8*g.f),ys=(g.linear?[g.b,g.target(g.f),g.target(x)]:Array.from({length:129},(_,i)=>g.raw(g.low+(g.high-g.low)*i/128))).filter(Number.isFinite),lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
 function zoom(scale,axis){const [xlo,x]=axisExtent(view,"x",scale),[lo,hi]=axisExtent(view,"y",scale);const next=axis==="x"?{...view,xlo,x}:axis==="y"?{...view,lo,hi}:{xlo,x,lo,hi};if(validView(next)){view=next;renderGraph();save();}}
 /** Density-dependent sample indices; no fixed harmonic count. Include every
- * visible harmonic when legible, otherwise label the integer stride. */
+ * visible harmonic when legible, otherwise sample at an integer stride. */
 function sampleHarmonics(g){
  const lo=Math.max(1,Math.ceil(view.xlo/g.f)),hi=Math.min(Number.MAX_SAFE_INTEGER,Math.floor(view.x/g.f));
  if(!Number.isSafeInteger(lo)||hi<lo)return {rows:[],stride:1};
@@ -134,7 +134,7 @@ function sampleHarmonics(g){
  const rows=g.sample(indices.map(k=>k*g.f)).map((p,i)=>({...p,k:indices[i]}));
  return {rows,stride};
 }
-let gridKey="",lastSamples={rows:[],stride:1};
+let gridKey="";
 function renderGraph(){
  if(!graphGesture)fitGraphBox();
  const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLog,H]);
@@ -220,7 +220,7 @@ function renderGraph(){
   if(N>=view.lo&&N<=view.hi){const yy=y(N);guides.append(svg("line",{x1:X,x2:X+W,y1:yy,y2:yy,class:"nyquist-guide"}),svg("text",{x:X+3,y:yy-2,class:"graph-guide-label"},"N"));}
  }
  const inside=(a,b)=>a>=view.xlo&&a<=view.x&&b>=view.lo&&b<=view.hi;
- const {rows,stride}=lastSamples=sampleHarmonics(g),points=$("points");
+ const {rows}=sampleHarmonics(g),points=$("points");
  while(points.childElementCount<rows.length)points.append(svg("circle",{r:1.15,class:"point"}));
  while(points.childElementCount>rows.length)points.lastElementChild.remove();
  rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
@@ -238,7 +238,6 @@ function renderGraph(){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
   track.setAttribute("d",segment(left,right,f=>f*g.n/g.m,graphLog?96:2));
  }
- $("graph-mode").textContent=!g.linear?"倍音変換":constrained?"間隔維持・制約線":g.linked?"倍音連動":"手動";
  renderHarmonics(g);
 }
 const STRIP_INTERVALS=8;
@@ -304,7 +303,7 @@ function render(){
  discardHiddenDrafts();
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
  $("link-label").textContent="連動";
- $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked&&g.goalExact?"連動":"直接変換";
+ $("goal-link").checked=g.linked;
  $("spacing-link").setAttribute("aria-pressed",String(g.keep));
  $("goal-status").textContent=g.linked?({empty:"帯域内に対象なし",mismatch:"目標と不一致",unverified:"目標との一致未確認"}[g.goalState]??""):"目標のみ";
  $("goal-status").hidden=g.linked&&g.goalExact;
