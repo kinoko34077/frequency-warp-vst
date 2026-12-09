@@ -21,7 +21,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear()});await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
   const click=async id=>{await page.$eval(id,el=>el.scrollIntoView({block:"center"}));if(touch)await page.tap(id);else await page.click(id);};
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
-  assert.equal(await page.$$eval("main input[type=range]",e=>e.length),6);
+  assert.equal(await page.$eval("main input[type=range]",e=>e.filter(x=>x.getClientRects().length).length),6);
   await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
   assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
   assert.equal(await val("#v-hz"),87.5);
@@ -108,6 +108,14 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Reproduce prior silent stale-session bug, using an established document anchor.
  await page.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(this===sessionStorage)throw Error("session unavailable");return original.call(this,k,v)}});
  await type("#v-hz","100");assert.equal(await val("#v-hz"),100);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);
+ await page.click("#reset");await page.click("#general-toggle");
+ assert.equal(await page.$eval("#goal-link",e=>e.checked),false);
+ await type("#low-hz","100");await type("#high-hz","2000");await type("#anchor-hz","512");await type("#u-coordinate","0");await type("#a-percent","100");
+ assert.equal(await val("#a-percent"),1);assert.ok(await page.$eval("#curve",e=>e.getAttribute("d").split("L").length>10));
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ assert.equal(await val("#a-percent"),1);assert.equal(await page.$eval("#general-fields",e=>e.hidden),false);
+ await page.click("#goal-link");assert.equal(await page.$eval("#general-fields",e=>e.hidden),true);await page.click("#undo");assert.equal(await val("#a-percent"),1);
+ await page.click("#reset");
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });

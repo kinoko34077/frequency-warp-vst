@@ -17,7 +17,7 @@ export const PARAMETER_KIND=Object.freeze({
  carrier:"frequency","sine-hz":"frequency",
  "virtual-root-f":"frequency","virtual-root-h":"frequency",
  "pitch-ratio":"ratio","axis-slope":"signedRatio",
- invert:"fraction",curvature:"fraction","zero-reflect":"fraction",
+ invert:"fraction",curvature:"fraction","shift-curvature":"fraction","zero-reflect":"fraction",
  "zero-decay":"fraction",wet:"fraction","a-reverb":"fraction",
  "graph-log":"fraction","a-quality":"fraction",
  "axis-shift":"coordinate","affine-offset":"signedFrequency","crusher-bits":"integer","crusher-hold":"frequencySamples","a-band":"integer",

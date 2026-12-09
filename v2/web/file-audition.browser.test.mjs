@@ -73,6 +73,13 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.waitForFunction(()=>{const e=document.querySelector("audio");return !e.paused&&e.currentTime>=2.95});
   await waitTone(512,640);
   await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  // General reciprocal inversion in [128,2048] with p=1 maps 512→1664.
+  await page.click("#general-toggle");
+  const edit=async(id,value)=>{await page.focus(id);await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type(String(value));await page.keyboard.press("Enter")};
+  await edit("#low-hz",128);await edit("#high-hz",2048);await edit("#anchor-hz",512);await edit("#u-coordinate",0);await edit("#a-percent",100);
+  await page.click("#audio-wet");await page.click("#audio-play");await waitTone(1664,512);
+  await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
+  await page.click("#audio-play");
   assert.deepEqual(errors,[]);
  }finally{await browser?.close();server.kill()}
 });

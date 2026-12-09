@@ -59,6 +59,24 @@ pub fn signed_shift(y:f64,r:f64,q:f64,u:f64)->Result<f64,Error>{
     exp_signed(log_y+correction,y.signum()*factor_sign)
 }
 
+/// Coordinate displacement that maps a signed intermediate y to target.
+/// At the logarithmic limit the sign cannot change. Reject impossible
+/// targets instead of pretending an unrestricted graph handle.
+pub fn shift_for_target(y:f64,target:f64,r:f64,q:f64)->Result<f64,Error>{
+    if !y.is_finite()||!target.is_finite()||!positive(r)||!(0.0..=1.0).contains(&q){return Err(Error::Domain)}
+    if y==target{return Ok(0.0)}
+    if q==1.0{return finite((target-y)/r)}
+    if q==0.0{
+        if y==0.0||target==0.0||y.signum()!=target.signum(){return Err(Error::Domain)}
+        return finite(y.signum()*(target.abs().ln()-y.abs().ln()));
+    }
+    let power=|x:f64|if x==0.0{0.0}else{x.signum()*(q*(x.abs().ln()-r.ln())).exp()};
+    if y!=0.0&&target!=0.0&&y.signum()==target.signum(){
+        return finite(power(y)*(q*(target.abs().ln()-y.abs().ln())).exp_m1()/q)
+    }
+    finite((power(target)-power(y))/q)
+}
+
 #[derive(Clone,Copy,Debug)]
 pub struct Spec {
     pub low:f64,pub high:f64,pub curvature:f64,pub invert:f64,pub mode:Progression,

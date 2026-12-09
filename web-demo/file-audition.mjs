@@ -19,7 +19,7 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
 export function mountFileAudition({root,getMapping,onStatus=()=>{}}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
  let ctx=null,core=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
- const settings=()=>{const g=getMapping();return {qualityIndex:0,slope:g.s,offset:g.b}};
+ const settings=()=>{const g=getMapping(),a=g.general;return {qualityIndex:0,slope:g.s,offset:g.b,general:a?[a.low,a.high,a.p,a.a,a.mode,a.anchor,g.s,a.q,a.u,a.outside,a.reflection,a.decay]:null}};
  const view=()=>{
   const p=active,media=p?.media;
   const playing=!!p&&(p.playIntent||p.tail);
@@ -32,7 +32,7 @@ export function mountFileAudition({root,getMapping,onStatus=()=>{}}){
    const position=!media.paused&&!p.tail?Math.max(p.start,media.currentTime-(p.directDry?0:p.latency/ctx.sampleRate)):media.currentTime;
    if(!dragging)seek.value=String(Math.min(media.duration,position));
    clock.textContent=format(dragging?Number(seek.value):position)+" / "+format(media.duration);
-   band.textContent=p.directDry?"原音へ退避":("0.001–"+p.high.toFixed(0)+" Hz · "+(p.latency*1000/ctx.sampleRate).toFixed(1)+" ms");
+   band.textContent=p.directDry?"原音へ退避":((p.applied?.general?.[0]??.001)+"–"+p.high.toFixed(0)+" Hz · "+(p.latency*1000/ctx.sampleRate).toFixed(1)+" ms");
   }else{seek.value="0";clock.textContent="0:00 / 0:00";band.textContent=""}
   const shown=notice||(pending?"音源読込中…":p?.playIntent&&media.paused&&!p.tail?"再生準備中…":auditionFeedbackView({loaded:!!p,player:playing?p:null}).text);
   if(status.textContent!==shown){status.textContent=shown;status.title=shown;}
@@ -64,7 +64,7 @@ export function mountFileAudition({root,getMapping,onStatus=()=>{}}){
  function apply(p){
   if(!p||p.disposed||p.directDry)return;
   const next=settings(),previous=p.requested;
-  if(previous&&previous.slope===next.slope&&previous.offset===next.offset)return;
+  if(previous&&JSON.stringify(previous)===JSON.stringify(next))return;
   p.requested=next;
   const revision=p.feedback.current.requestedRevision+1;p.feedback.request(revision);
   p.node.port.postMessage({type:"params",settings:next,revision,activeQualityIndex:0});
@@ -101,12 +101,12 @@ export function mountFileAudition({root,getMapping,onStatus=()=>{}}){
     timer=setTimeout(()=>finish(reject,Error("AudioWorklet起動が時間切れです")),10000);
     signal.addEventListener("abort",abort,{once:true});p.node.addEventListener("processorerror",error,{once:true});
     p.node.port.onmessage=({data})=>{if(data.type==="ready")finish(resolve,data);else if(data.type==="error")finish(reject,Error(data.message))};
-    if(signal.aborted)abort();else p.node.port.postMessage({type:"init",geometry:"v2-affine",bytes,channels,settings:p.requested});
+    if(signal.aborted)abort();else p.node.port.postMessage({type:"init",geometry:"v2-geometry",bytes,channels,settings:p.requested});
    });
-   p.latency=ready.latencyFrames;p.high=ready.processingHigh;p.feedback.ready();
+   p.latency=ready.latencyFrames;p.high=ready.processingHigh;p.applied=p.requested;p.feedback.ready();
    p.node.port.onmessage=({data})=>{
     if(p!==active||p.disposed)return;
-    if(data.type==="parameters-applied"){p.feedback.ack(data.revision);refresh()}
+    if(data.type==="parameters-applied"){if(data.revision===p.feedback.current.requestedRevision){p.applied=p.requested;p.high=data.processingHigh??p.high;}p.feedback.ack(data.revision);refresh()}
     else if(data.type==="error"){if(data.fatal)fallback(p,data.message);else{p.feedback.fail(data.revision,data.message);refresh()}}
    };
    p.node.addEventListener("processorerror",()=>fallback(p,"AudioWorklet処理エラー"));
