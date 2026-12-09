@@ -51,7 +51,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await click("#undo");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
   await click("#reset");assert.equal(await val("#v-hz"),87.5);
   await page.focus("#v-percent");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("50");await page.keyboard.press("Enter");assert.ok(Math.abs(await val("#v-hz")-200)<1e-9);
-  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.ok(Math.abs(await val("#v-hz")-200)<1e-9);
+  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.ok(Math.abs(await val("#v-hz")-200)<1e-9);assert.equal(await page.$eval("#v-percent",e=>e.dataset.activeUnit),"true");
   console.log("V2_VIEWPORT",width,height,"PASS");
  }
  await page.click("#reset");
@@ -112,7 +112,22 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Reproduce prior silent stale-session bug, using an established document anchor.
  await page.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(this===sessionStorage)throw Error("session unavailable");return original.call(this,k,v)}});
  await type("#v-hz","100");assert.equal(await val("#v-hz"),100);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);
- await page.click("#reset");await type("#first","1");assert.ok(await page.$$eval(".mapped-number",e=>e.some(x=>x.textContent==="1")&&e.some(x=>x.textContent==="5")));assert.ok(await page.$$eval("#harmonic-lines .harmonic-number:not(.mapped-number)",e=>e.some(x=>x.textContent==="4")&&e.some(x=>x.textContent==="8")));await type("#b-note","−A4");assert.equal(await val("#offset"),-440);assert.equal(await page.$eval("#goal-link",e=>e.checked),true);await page.click("#reset");await type("#first","-2");assert.equal(await val("#offset"),-525);await type("#first","0");assert.equal(await val("#offset"),-350);await page.click("#reset");await page.click("[aria-label=表示設定]");await page.$eval("#tuning",e=>{e.value="432";e.dispatchEvent(new Event("change"))});await type("#f-note","A4");assert.equal(await val("#f-hz"),432);await page.$eval("#tuning",e=>{e.value="440";e.dispatchEvent(new Event("change"))});assert.equal(await val("#f-hz"),432);await page.click("[aria-label=表示設定]");await page.click("#reset");const stableBefore=await grid();await page.click("#general-toggle");assert.equal(await grid(),stableBefore);
+ await page.click("#reset");await type("#first","1");assert.ok(await page.$$eval(".mapped-number",e=>e.some(x=>x.textContent==="1")&&e.some(x=>x.textContent==="5")));assert.ok(await page.$$eval("#harmonic-lines .harmonic-number:not(.mapped-number)",e=>e.some(x=>x.textContent==="4")&&e.some(x=>x.textContent==="8")));await type("#b-note","−A4");assert.equal(await val("#offset"),-440);assert.equal(await page.$eval("#goal-link",e=>e.checked),true);await page.click("#reset");await type("#first","-2");assert.equal(await val("#offset"),-525);await type("#first","0");assert.equal(await val("#offset"),-350);await page.click("#reset");await page.click("[aria-label=表示設定]");await page.$eval("#tuning",e=>{e.value="432";e.dispatchEvent(new Event("change"))});await type("#f-note","A4");assert.equal(await val("#f-hz"),432);await page.$eval("#tuning",e=>{e.value="440";e.dispatchEvent(new Event("change"))});assert.equal(await val("#f-hz"),432);await page.click("[aria-label=表示設定]");await page.click("#reset");// A4 changes cannot silently reinterpret an unfinished note; Hz draft is independent.
+ await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("100");
+ await page.$eval("#tuning",e=>{e.value="432";e.dispatchEvent(new Event("change"))});
+ assert.equal(await page.$eval("#v-hz",e=>e.value),"100");await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),100);await page.click("#undo");
+ await page.focus("#v-note");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("A4");
+ await page.$eval("#tuning",e=>{e.value="440";e.dispatchEvent(new Event("change"))});
+ await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),87.5);assert.equal(await page.$eval("#v-note",e=>e.getAttribute("aria-invalid")),"true");await page.keyboard.press("Escape");
+ await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("100");
+ await type("#f-hz","440");await page.focus("#v-hz");await page.keyboard.press("Enter");assert.equal(await val("#v-hz"),110);assert.equal(await page.$eval("#v-hz",e=>e.getAttribute("aria-invalid")),"true");await page.keyboard.press("Escape");await page.click("#reset");
+ // Recover old snapshots with missing view fields, without retaining the current settings.
+ await page.$eval("#tuning",e=>{e.value="432";e.dispatchEvent(new Event("change"))});
+ await page.focus("#v-percent");
+ await page.evaluate(()=>{const prefix="fw-v2-workspace:2:";const rec={id:"legacy-settings-test",rev:1,time:Date.now()+100000,data:{state:{f:350,m:4,n:4,virtual:null,manual:null,follow:true}}};localStorage.setItem(prefix+rec.id,JSON.stringify(rec));});
+ await page.click("#recoveries summary");await page.click("#recovery-list button:first-child");
+ assert.equal(await page.$eval("#tuning",e=>e.value),"440");assert.equal(await page.$eval("#v-note",e=>e.dataset.activeUnit),"true");assert.equal(await val("#v-hz"),87.5);
+ const recoveredGrid=await grid();await page.click("#general-toggle");assert.equal(await grid(),recoveredGrid);
  assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
  await type("#low-hz","100");await type("#high-hz","2000");await type("#anchor-hz","512");await type("#u-coordinate","0");await type("#a-percent","100");
  assert.equal(await val("#a-percent"),1);assert.ok(await page.$eval("#curve",e=>e.getAttribute("d").split("L").length>10));
