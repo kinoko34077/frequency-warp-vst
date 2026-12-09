@@ -113,7 +113,16 @@ impl Geometry{
     pub fn new(spec:Spec)->Result<Self,Error>{
         if !spec.slope.is_finite()||!(0.0..=1.0).contains(&spec.shift_curvature)||!spec.shift.is_finite(){return Err(Error::Domain)}
         let settings=spec.settings();
-        let anchor_mapped=finite(map_frequency(spec.anchor,settings).map_err(|_|Error::Domain)?)?;
+        // The finite inversion interval is not a restriction on the
+        // independent stretch/shift reference. Continue the boundary's
+        // displacement beyond each edge, continuously, in Hz. Only the
+        // reference is evaluated outside the band; resolve still owns
+        // actual outside pass/kill.
+        if !positive(spec.anchor){return Err(Error::Domain)}
+        map_frequency(spec.low,settings).map_err(|_|Error::Domain)?;
+        let edge=spec.anchor.clamp(spec.low,spec.high);
+        let mapped=map_frequency(edge,settings).map_err(|_|Error::Domain)?;
+        let anchor_mapped=finite(mapped+(spec.anchor-edge))?;
         if !positive(anchor_mapped){return Err(Error::NumericRange)}
         let mut result=Self{spec,anchor_mapped,hinge:None};
         if spec.invert>0.0{
@@ -126,7 +135,7 @@ impl Geometry{
     pub fn spec(self)->Spec{self.spec}
     pub fn is_identity(self)->bool{self.spec.invert==0.0&&self.spec.slope==1.0&&self.spec.shift==0.0}
     pub fn raw_hz(self,f:f64)->Result<f64,Error>{
-        let mapped=finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)?;
+        let mapped=if f==self.spec.anchor{self.anchor_mapped}else{finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)?};
         let y=if self.spec.slope==1.0{mapped}else{finite(self.spec.slope.mul_add(mapped-self.anchor_mapped,self.anchor_mapped))?};
         signed_shift(y,self.spec.anchor,self.spec.shift_curvature,self.spec.shift)
     }
@@ -140,7 +149,7 @@ impl Geometry{
     }
     pub fn resolve(self,f:f64,b:Boundary)->Result<Resolved,Error>{
         if !positive(b.sample_rate)||!(0.0..=1.0).contains(&b.reflection)||!(0.0..=1.0).contains(&b.decay)||
-           self.spec.high>=b.sample_rate*0.5||!f.is_finite()||f<0.0||f>b.sample_rate*0.5{return Err(Error::Boundary)}
+           !f.is_finite()||f<0.0||f>b.sample_rate*0.5{return Err(Error::Boundary)}
         if f<self.spec.low||f>self.spec.high{
             return Ok(match b.outside{
                 Outside::Pass=>Resolved{raw:None,output_hz:Some(f),gain:1.0,kind:Kind::OutsidePass},
@@ -258,7 +267,28 @@ mod tests{
   assert_eq!(signed_shift(0.,1.,1e-12,0.1).unwrap(),0.);
   let extreme=signed_shift(1e-200,1e200,0.5,2.).unwrap();
   approx(extreme/1e200,1.);
-  assert!(Geometry::new(Spec{anchor:1e8,..spec()}).is_err());
+  assert!(Geometry::new(Spec{anchor:1e8,..spec()}).is_ok());
   assert!(Geometry::new(spec()).unwrap().resolve(48001.,boundary()).is_err());
+ }
+}
+
+#[cfg(test)]
+mod independent_band_tests {
+ use super::*;
+ #[test] fn independent_reference_and_theoretical_band(){
+  let b=Boundary{sample_rate:8192.,outside:Outside::Pass,reflection:1.,decay:0.};
+  for anchor in [20.,350.,12000.] {
+   let g=Geometry::new(Spec::affine(100.,30000.,anchor,1.,128.).unwrap()).unwrap();
+   assert!((g.raw_hz(anchor).unwrap()-anchor-128.).abs()<1e-8);
+   assert!((g.resolve(512.,b).unwrap().output_hz.unwrap()-640.).abs()<1e-8);
+   assert_eq!(g.resolve(20.,b).unwrap().kind,Kind::OutsidePass);
+  }
+  let g=Geometry::new(Spec{low:100.,high:1000.,anchor:1200.,curvature:1.,invert:1.,mode:Progression::Blend,slope:2.,shift_curvature:1.,shift:0.}).unwrap();
+  // I(H)=L; outside reference continues the displacement, not the audio.
+  assert!((g.raw_hz(1200.).unwrap()-300.).abs()<1e-8);
+  assert!((g.raw_hz(500.).unwrap()-900.).abs()<1e-8);
+  let empty=Geometry::new(Spec::affine(5000.,8000.,300.,1.,0.).unwrap()).unwrap();
+  assert_eq!(empty.resolve(512.,b).unwrap().kind,Kind::OutsidePass);
+  assert_eq!(empty.resolve(512.,Boundary{outside:Outside::Kill,..b}).unwrap().kind,Kind::OutsideKill);
  }
 }

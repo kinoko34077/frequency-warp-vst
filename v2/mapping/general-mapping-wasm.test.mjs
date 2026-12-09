@@ -130,3 +130,18 @@ test("graph reflection uses the same signed crossing and actual fold gain",async
  const fold=(f,kind)=>w.fw_v2_general_reflection(f,100,1000,1,.5,0,350,1,1,0,.25,0,kind);
  assert.ok(fold(900,0)>0);approx(fold(900,1),.25);approx(fold(200,0),0);
 });
+
+test("logical band above Nyquist and external reference do not prevent audio initialization",async()=>{
+ const core=new URL("../../core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",import.meta.url);
+ const {instance}=await WebAssembly.instantiate(await readFile(core),{}),w=instance.exports;
+ for(const [rate,low,high,anchor] of [[44100,100,30000,20],[48000,100,30000,40000],[8192,5000,8000,350]]){
+  const args=[low,high,1,0,3,anchor,1,1,0,1,1,0],p=w.warp_stream_create_v2(rate,1,0,...args);
+  assert.ok(p,JSON.stringify({rate,low,high,anchor}));try{
+   assert.equal(w.warp_stream_v2_high(p),Math.min(high,rate/2));
+   assert.equal(w.warp_stream_set_v2(p,...args),0);
+  }finally{w.warp_stream_free(p)}
+ }
+ const {instance:m}=await WebAssembly.instantiate(await readFile(path),{}),g=m.exports;
+ approx(g.fw_v2_general_raw(1200,100,1000,1,1,1,1200,2,1,0),300);
+ approx(g.fw_v2_general_raw(500,100,1000,1,1,1,1200,2,1,0),900);
+});
