@@ -63,7 +63,7 @@ function setAffineOffset(engine,g,s,b){
 export function resolve(engine,model){
  const {f,m,n,v}=goalValues(model),g=effectiveGeometry(model),s=model.s;
  validateGeometry(engine,g,s);
- const Q=geometryRaw(engine,g,s,g.anchor),raw=x=>geometryRaw(engine,g,s,x);
+ const Q=geometryRaw(engine,g,s,g.anchor),J=geometryRaw(engine,{...g,u:0},s,g.anchor),move=g.q===1?g.anchor*g.u:Q-J,raw=x=>geometryRaw(engine,g,s,x);
  const target=x=>x<g.low||x>g.high?g.outside?x:NaN:raw(x);
  const isLinear=linear(g),canEditB=bEditable(g),b=isLinear?affineOffset(engine,g,s):0;
  const range=targetRange(g,f);
@@ -71,7 +71,7 @@ export function resolve(engine,model){
  let goalState=range.count===0?"empty":"unverified";
  if(range.count===1)goalState=close(raw(range.first*f),goalTarget(goal,range.first))?"exact":"mismatch";
  else if(range.count>1&&isLinear)goalState=close(s,expected.s)&&close(b,expected.b)?"exact":"mismatch";
- return {model,f,v,m,n,s,b,Q,...g,geometry:g,geometryArgs:geometryArgs(g,s),sample:(frequencies,rate=0)=>evaluateGeometry(engine,geometryArgs(g,s),frequencies,rate),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
+ return {model,f,v,m,n,s,b,Q,J,move,...g,geometry:g,geometryArgs:geometryArgs(g,s),sample:(frequencies,rate=0)=>evaluateGeometry(engine,geometryArgs(g,s),frequencies,rate),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
 }
 /** Keep endpoints ordered without coupling either to the reference.
  * On a crossing the edited endpoint wins, with only the minimum
@@ -111,6 +111,29 @@ function solveGoal(engine,model){
  // linearize silently, or discard the last mapping for an unproven goal.
  return model;
 }
+/** One signed Hz displacement at I(A), independent of curvature.
+ * Try the actual inverse first; only a real numeric/domain boundary can
+ * stop an operation. The resulting value is read from the accepted map. */
+function moveGeometry(engine,p,value){
+ const g=p.geometry,target=p.J+value;
+ if(Object.is(value,p.move)||!Number.isFinite(target))return p.model;
+ const endpoint=g.q===0&&target<=0?Number.MIN_VALUE:target;
+ const u=engine.fw_v2_shift_for_target(p.J,endpoint,g.anchor,g.q);
+ const candidate=coord=>{
+  const next=setGeometry(p.model,{...g,u:coord});
+  try{resolve(engine,next);return next}catch{return null}
+ };
+ if(Number.isFinite(u)){
+  const exact=candidate(u);if(exact)return exact;
+  let lo=0,hi=1,best=p.model;
+  for(let i=0;i<54;i++){
+   const mid=(lo+hi)/2,next=candidate(g.u*(1-mid)+u*mid);
+   if(next){lo=mid;best=next;}else hi=mid;
+  }
+  return best;
+ }
+ return p.model;
+}
 export function command(engine,current,action){
  const p=current,model=p.model;
  let next=model,goalEdit=false,direct=false;
@@ -133,11 +156,8 @@ export function command(engine,current,action){
   else if(key==="b"){
    if(!p.bEditable)throw RangeError("この形状は基準点の変換先で編集してください");
    next=setGeometry(model,setAffineOffset(engine,g,p.s,value));direct=true;
-  }else if(key==="Q"){
-   const start=geometryRaw(engine,{...g,u:0},p.s,g.anchor);
-   const u=engine.fw_v2_shift_for_target(start,value,g.anchor,g.q);
-   if(!Number.isFinite(u))throw RangeError("この移動曲率では指定した変換先に到達できません");
-   next=setGeometry(model,{...g,u});direct=true;
+  }else if(key==="move"||key==="Q"){
+   next=moveGeometry(engine,p,key==="Q"?value-p.J:value);if(next===model)return p;direct=true;
   }else if(key==="v"){next=p.keep?{...model,f:value*model.m}:{...model,virtual:value};goalEdit=true;}
   else if(["f","m","n"].includes(key)){next={...model,[key]:value};goalEdit=true;}
   else throw RangeError("未対応の操作");

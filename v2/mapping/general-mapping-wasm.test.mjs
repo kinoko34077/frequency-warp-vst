@@ -201,3 +201,19 @@ test("native prepared batch separates signed theory, reflection and physical bou
  for(let i=0;i<many.length;i++)approx(points[i].raw,w.fw_v2_general_raw(many[i],...args.slice(0,9)));
  assert.equal(w.fw_v2_batch_evaluate(2000,...args,0),-1);
 });
+
+test("one reference displacement across positive shift curvatures and logarithmic boundary",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const {initialState,resolve,command}=await import("../web/workbench-model.mjs");
+ for(const q of [1,.5,.1,.01,.001]){
+  let p=resolve(w,initialState());p=command(w,p,{type:"edit",key:"q",value:q});
+  for(const value of [-700,500,0]){
+   p=command(w,p,{type:"edit",key:"move",value});
+   approx(p.move,value);approx(p.Q,p.J+value);assert.equal(p.q,q);
+  }
+  assert.ok(!("move" in p.model)&&!("Q" in p.model));
+ }
+ let p=resolve(w,initialState());p=command(w,p,{type:"edit",key:"q",value:0});
+ p=command(w,p,{type:"edit",key:"move",value:-700});
+ assert.ok(p.Q>=0&&p.Q<1e-100);assert.equal(p.q,0);
+});

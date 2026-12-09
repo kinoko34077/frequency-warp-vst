@@ -19,16 +19,16 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
-export function mountParameterControl({root,key,label,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value}){
+export function mountParameterControl({root,key,label,compact=false,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
- root.className="parameter";
+ root.className=compact?"parameter compact-parameter":"parameter";
  const head=doc.createElement("div");head.className="param-head";
  const name=doc.createElement("span");name.className="param-label";name.textContent=label;
  const main=doc.createElement("span");main.className="param-values";
  head.append(name,main);root.append(head);
  const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;head.append(outsideHint);
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
- const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);
+ const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);if(compact){slider.tabIndex=-1;slider.setAttribute("aria-hidden","true");}
  root.append(slider,message);
  const fields=[],drafts=new Map();let pointer=null,keys=false,stepPointer=null,stepPending=false;
  function viewValue(unit,exact=false){
