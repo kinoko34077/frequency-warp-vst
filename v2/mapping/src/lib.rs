@@ -212,3 +212,12 @@ pub extern "C" fn fw_v2_general_reflection(f:f64,low:f64,high:f64,p:f64,a:f64,mo
 pub extern "C" fn fw_v2_legacy_high(rate:f64)->f64{
     frequency_warp_core::default_frequency_high(rate)
 }
+
+#[no_mangle]
+pub extern "C" fn fw_v2_affine_shift(anchor:f64,slope:f64,b:f64)->f64{
+    frequency_warp_core::mapping_v2::affine_shift_coordinate(anchor,slope,b).unwrap_or(f64::NAN)
+}
+#[no_mangle]
+pub extern "C" fn fw_v2_affine_offset(anchor:f64,slope:f64,u:f64)->f64{
+    frequency_warp_core::mapping_v2::affine_offset_hz(anchor,slope,u).unwrap_or(f64::NAN)
+}

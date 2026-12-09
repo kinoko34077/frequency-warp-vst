@@ -36,14 +36,13 @@ function targetRange(g,f){
  const first=Math.max(1,Math.ceil(g.low/f)),last=Math.floor(g.high/f);
  return {first,last,count:last<first?0:last===first&&Number.isSafeInteger(first)?1:2};
 }
-function affineOffset(g,s){return ((1-s)+g.u)*g.anchor;}
+function affineOffset(engine,g,s){return engine.fw_v2_affine_offset(g.anchor,s,g.u);}
 function goalTarget({m,n,v},k){return (n+(k-1)*m)*v;}
 function goalCoefficients(engine,{f,v,m,n}){
  return {s:engine.fw_v2_goal_slope(f,v,m,n),b:engine.fw_v2_goal_offset(f,v,m,n)};
 }
-function setAffineOffset(g,s,b){
- // Existing Rust affine specialization uses the same conversion b -> u.
- const u=(b-(1-s)*g.anchor)/g.anchor;
+function setAffineOffset(engine,g,s,b){
+ const u=engine.fw_v2_affine_shift(g.anchor,s,b);
  if(!Number.isFinite(u))throw RangeError("有限な移動量を構成できません");
  return {...g,u};
 }
@@ -52,7 +51,7 @@ export function resolve(engine,model){
  validateGeometry(engine,g,s);
  const Q=geometryRaw(engine,g,s,g.anchor),raw=x=>geometryRaw(engine,g,s,x);
  const target=x=>x<g.low||x>g.high?g.outside?x:NaN:raw(x);
- const isLinear=linear(g),canEditB=bEditable(g),b=isLinear?affineOffset(g,s):0;
+ const isLinear=linear(g),canEditB=bEditable(g),b=isLinear?affineOffset(engine,g,s):0;
  const range=targetRange(g,f);
  const goal={f,m,n,v},expected=goalCoefficients(engine,goal);
  let goalState=range.count===0?"empty":"unverified";
@@ -92,7 +91,7 @@ function solveGoal(engine,model){
  if(bEditable(g)){
   const {s,b}=goalCoefficients(engine,goal);
   if(!Number.isFinite(s)||!(s>0)||!Number.isFinite(b))throw RangeError("有限な線形写像を構成できません");
-  return setGeometry(model,setAffineOffset(g,s,b),s);
+  return setGeometry(model,setAffineOffset(engine,g,s,b),s);
  }
  // Non-affine all-k proof remains D2. Never substitute a two-point fit,
  // linearize silently, or discard the last mapping for an unproven goal.
@@ -119,7 +118,7 @@ export function command(engine,current,action){
   }else if(key==="s"){next={...model,s:value};direct=true;}
   else if(key==="b"){
    if(!p.bEditable)throw RangeError("この形状は基準点の変換先で編集してください");
-   next=setGeometry(model,setAffineOffset(g,p.s,value));direct=true;
+   next=setGeometry(model,setAffineOffset(engine,g,p.s,value));direct=true;
   }else if(key==="Q"){
    const start=geometryRaw(engine,{...g,u:0},p.s,g.anchor);
    const u=engine.fw_v2_shift_for_target(start,value,g.anchor,g.q);
@@ -133,7 +132,7 @@ export function command(engine,current,action){
  case "graph":{
   if("u" in action){next=setGeometry(model,{...p.geometry,u:action.u});direct=true;}
   else if("f" in action){next={...model,f:action.f,virtual:p.keep?null:action.v};goalEdit=true;}
-  else {next=setGeometry(model,setAffineOffset(p.geometry,action.s,action.b),action.s);direct=true;}
+  else {next=setGeometry(model,setAffineOffset(engine,p.geometry,action.s,action.b),action.s);direct=true;}
   break;
  }
  default:throw RangeError("未対応の操作");
@@ -166,7 +165,7 @@ export function migrate(raw,engine,rate){
   model.s=manual.s;model.geometry=Object.fromEntries(geometryKeys.map(k=>[k,manual.geometry[k]]));return model;
  }
  const {s,b}=manual??goalCoefficients(engine,goalValues(model));
- model.s=s;model.geometry={...setAffineOffset(model.geometry,s,b),high:null};
+ model.s=s;model.geometry={...setAffineOffset(engine,model.geometry,s,b),high:null};
  return rate?finalizeLegacyBand(model,engine,rate):model;
 }
 export function finalizeLegacyBand(model,engine,rate){

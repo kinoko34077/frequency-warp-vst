@@ -6,6 +6,7 @@ import {createWorkspaceStorage} from "./workspace-storage.mjs";
 const engine={fw_v2_goal_slope:(f,v,m)=>m*v/f,fw_v2_goal_offset:(f,v,m,n)=>(n-m)*v,
  fw_v2_general_raw:(f,l,h,p,a,mode,A,s,q,u)=>a===0&&q===1?s*f+((1-s)+u)*A:NaN,
  fw_v2_shift_for_target:(y,t,A,q)=>q===1?(t-y)/A:NaN,
+ fw_v2_affine_shift:(A,s,b)=>(b-(1-s)*A)/A,fw_v2_affine_offset:(A,s,u)=>((1-s)+u)*A,
  fw_v2_legacy_high:r=>Math.min(16000,r/2-Number.EPSILON*r/2)};
 const goalInitial=n=>command(engine,resolve(engine,initialState()),{type:"edit",key:"n",value:n});
 const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-9*Math.max(1,Math.abs(b)),a+" != "+b);

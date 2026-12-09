@@ -173,3 +173,10 @@ test("unified persisted geometry and legacy migration use actual WASM",async()=>
  p=command(w,p,{type:"edit",key:"Q",value:p.Q+100});approx(p.Q,migrated.Q+100);
  assert.ok(!("manual" in p.model)&&!("b" in p.model)&&!("Q" in p.model));
 });
+
+test("unified affine specialization avoids cancellation for representable tiny targets",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const {initialState,resolve,command}=await import("../web/workbench-model.mjs");
+ let p=resolve(w,initialState());p=command(w,p,{type:"spacing",value:false});p=command(w,p,{type:"edit",key:"v",value:1e-20});
+ assert.equal(p.b,0);assert.ok(p.goalExact);assert.ok(Math.abs(p.raw(350)/4e-20-1)<1e-12);
+});
