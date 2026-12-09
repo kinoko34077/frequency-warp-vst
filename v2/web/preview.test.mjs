@@ -70,6 +70,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Real rail gesture and long-hold fine step each occupy one Undo.
  await page.click("#reset");
  const center=async selector=>page.$eval(selector,e=>{e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height};});
+ await page.focus("#v-note");
  const plus=await center("#v-control .range-step[data-range-step=plus]");
  await page.mouse.move(plus.x,plus.y);await page.mouse.down();await new Promise(r=>setTimeout(r,650));await page.mouse.up();
  assert.ok(await val("#v-hz")>87.6,"hold must repeat");
