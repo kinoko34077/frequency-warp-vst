@@ -25,12 +25,12 @@ export function createWorkspaceStorage({local=()=>localStorage,session=()=>sessi
    record=typeof recent==="string"?read(local,prefix+recent):null;
    initial=record?.data??read(local,legacy);
   }
-  if(record?.data)lastId=record.id;
+  if(record?.data)lastId=record.sourceId??record.id;
   last=initial===null?null:JSON.stringify(initial);
   // Fork once on document boot, not per edit. Duplicated tabs may have
   // copied sessionStorage, so never reuse their writer id for new writes.
   writer=id();
-  anchored=put(session,tab,{id:writer,rev:0,time:now(),data:initial});
+  anchored=put(session,tab,{id:writer,rev:0,time:now(),sourceId:lastId,data:initial});
   return initial;
  }
  function save(data){
