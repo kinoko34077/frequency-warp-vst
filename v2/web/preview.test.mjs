@@ -21,7 +21,9 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.evaluate(()=>localStorage.removeItem("frequency-warp-v2-workbench:1"));await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
   const click=async id=>{await page.$eval(id,el=>el.scrollIntoView({block:"center"}));if(touch)await page.tap(id);else await page.click(id);};
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
-  assert.equal(await page.$$eval("input[type=range]",e=>e.length),6);
+  assert.equal(await page.$eval("input[type=range]",e=>e.length),6);
+  await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
+  assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
   assert.equal(await val("#v-hz"),87.5);
   const before=await grid();
   await click("#v-control .range-step[data-range-step=plus]");assert.ok(await val("#v-hz")>87.5);assert.equal(await grid(),before);
@@ -54,6 +56,36 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const box=await page.$eval("#handle-first",e=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}});
  const old=await val("#v-hz"),before=await grid();await page.mouse.move(box.x,box.y);await page.mouse.down();await page.mouse.move(box.x+12,box.y-14,{steps:15});await page.mouse.up();
  assert.notEqual(await val("#v-hz"),old);assert.equal(await grid(),before);await page.click("#undo");assert.equal(await val("#v-hz"),old);
+ // Real rail gesture and long-hold fine step each occupy one Undo.
+ await page.click("#reset");
+ const center=async selector=>page.$eval(selector,e=>{e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height};});
+ const plus=await center("#v-control .range-step[data-range-step=plus]");
+ await page.mouse.move(plus.x,plus.y);await page.mouse.down();await new Promise(r=>setTimeout(r,650));await page.mouse.up();
+ assert.ok(await val("#v-hz")>87.6,"hold must repeat");
+ await page.click("#undo");assert.equal(await val("#v-hz"),87.5);
+ const rail=await center("#v-rail");await page.mouse.move(rail.x-rail.w*.2,rail.y);await page.mouse.down();await page.mouse.move(rail.x+rail.w*.25,rail.y,{steps:25});await page.mouse.up();
+ assert.notEqual(await val("#v-hz"),87.5);await page.click("#undo");assert.equal(await val("#v-hz"),87.5);
+ // Existing wheel, cancellation restores all linked state, not just one value.
+ await page.focus("#slope");await page.keyboard.down("Alt");await page.keyboard.press("ArrowDown");await page.keyboard.up("Alt");
+ await page.waitForSelector("#vr-wheel-overlay:not([hidden])");
+ await new Promise(r=>setTimeout(r,100));await page.focus('.vr-wheel-track[data-wheel-place="-2"]');await page.keyboard.press("ArrowDown");
+ assert.equal(await page.$eval("#goal-link",e=>e.checked),false);
+ await page.click("button[data-wheel-cancel]");assert.equal(await val("#slope"),1);assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
+ // Actual two-finger CDP transition: rollback first-point edit, zoom view only.
+ await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ await page.tap("#reset");const graphBefore=await grid(),v0=await val("#v-hz"),f0=await val("#f-hz");
+ const h=await center("#handle-first"),g=await center("#graph"),cdp=await page.createCDPSession();
+ const t1={x:h.x,y:h.y,id:1};
+ const send=(type,points)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:points});
+ await send("touchStart",[t1]);const a1={...t1,x:t1.x+10,y:t1.y-10};await send("touchMove",[a1]);
+ assert.notEqual(await val("#v-hz"),v0,"first finger edit did not begin");
+ const a2={x:Math.min(g.x+g.w*.24,a1.x+100),y:Math.max(g.y-g.h*.22,a1.y-65),id:2};
+ await send("touchStart",[a1,a2]);
+ assert.equal(await val("#f-hz"),f0);assert.equal(await val("#v-hz"),v0);
+ await send("touchMove",[{...a1,x:a1.x-12,y:a1.y+8},{...a2,x:a2.x+20,y:a2.y-10}]);await new Promise(r=>setTimeout(r,100));
+ await send("touchEnd",[]);assert.notEqual(await grid(),graphBefore);assert.equal(await val("#v-hz"),v0);assert.equal(await val("#f-hz"),f0);
+ await cdp.detach();
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });
