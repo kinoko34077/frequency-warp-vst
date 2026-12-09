@@ -144,6 +144,7 @@ export function attachParameterContextMenu({doc,targets,getItems,suppressClickAf
 
 // Modifier bypass is gesture-scoped; it never changes the saved ON/OFF state.
 const held={alt:false,ctrl:false};
+export const parameterSnapBypassed=event=>Boolean(held.alt||held.ctrl||event?.altKey||event?.ctrlKey);
 if(typeof window!=="undefined"){
   window.addEventListener("keydown",event=>{held.alt=event.altKey;held.ctrl=event.ctrlKey;},true);
   window.addEventListener("keyup",event=>{held.alt=event.altKey;held.ctrl=event.ctrlKey;},true);
@@ -183,7 +184,7 @@ export function attachParameterSnapControls({doc,targets,defaultEnabled=true}){
     get enabled(){return snapEnabled;},
     setEnabled:setSnapEnabled,
     gestureEnabled:event=>!disposed&&snapEnabled&&
-      !(held.alt||held.ctrl||event?.altKey||event?.ctrlKey),
+      !parameterSnapBypassed(event),
     dispose(){
       if(disposed)return;
       disposed=true;context.dispose();
