@@ -3,12 +3,13 @@
  * No duplicated solved coefficients or persisted derived virtual frequency. */
 export const initialState=()=>({f:350,m:4,n:1,virtual:null,manual:null});
 export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295;
-// V is a virtual reference, not a processing lower bound. Its supported
-// minimum follows from the smallest F and largest supported interval.
-export const MIN_V_HZ=MIN_F_HZ/MAX_HARMONIC;
+// V is a virtual reference, not an actual processing frequency floor.
+export const MIN_V_HZ=Number.MIN_VALUE;
 const frequency=(x,min)=>Number.isFinite(x)&&x>=min;
 const count=x=>Number.isInteger(x)&&x>=1&&x<=MAX_HARMONIC;
-export const MIN_FIRST=-2147483648,MAX_FIRST=2147483647;
+// Retain all previously accepted positive u32 start values while admitting
+// the symmetric signed domain. Avoid an i32 migration that loses old work.
+export const MIN_FIRST=-MAX_HARMONIC,MAX_FIRST=MAX_HARMONIC;
 const first=x=>Number.isInteger(x)&&x>=MIN_FIRST&&x<=MAX_FIRST;
 export const geometryDefaults=()=>({low:MIN_F_HZ,high:16000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
 const geometryKeys=Object.keys(geometryDefaults());

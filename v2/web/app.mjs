@@ -30,7 +30,7 @@ const configs={
 const keys=Object.keys(configs),bindings={},controls={};
 let audition=null,engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
 let tuning=440;
-const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
 const storage=createWorkspaceStorage({onStatus:status=>{
  $("save-status").textContent=status==="saved"?"":status==="session"?"端末保存に失敗。このタブ内で保持中":status==="recovery"?"作業は端末に保存済み・自動復元不可。保存した作業から復元できます":status==="latest"?"このタブに保存済み・新規タブへの引継ぎに失敗":"保存できません。現在の作業は保持中";
@@ -181,7 +181,7 @@ function graphEnd(e,abort=false){
 function graphAbort(){if(graphGesture?.kind==="edit")cancel("graph");else if(graphGesture?.view)changeView(graphGesture.view);if(pinchFrame)cancelAnimationFrame(pinchFrame);pinchFrame=0;graphPointers.clear();graphGesture=null;}
 function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();const g=state(),dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
  if(g.general){if(e.key==="ArrowUp"||e.key==="ArrowDown")propose("u",g.u+dir*.01);}
- else if(g.linked){const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k],tuning)+dir*.01,tuning));}
+ else if(g.linked){if(g.n===0&&!g.keep&&(e.key==="ArrowUp"||e.key==="ArrowDown"))return;const k=g.keep||e.key==="ArrowLeft"||e.key==="ArrowRight"?"f":"v";propose(k,midiToHz(hzToMidi(g[k],tuning)+dir*.01,tuning));}
  else if(e.key==="ArrowUp"||e.key==="ArrowDown")propose(index===0?"b":"s",index===0?g.b+dir*.1:g.s+dir*.01);
 }
 async function boot(){

@@ -120,3 +120,5 @@ test("actual WASM inverse signed shift preserves the requested anchor target",as
   approx(w.fw_v2_signed_shift(y,350,q,u),target);
  }
 });
+
+test("signed goal ABI preserves historical u32 positive domain without wrap",async()=>{const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;for(const n of [-4294967295,-2,0,1,4294967295]){assert.equal(w.fw_v2_goal_offset(350,87.5,4,n),(n-4)*87.5);approx(w.fw_v2_goal_target(350,87.5,4,n,350),n*87.5);}for(const n of [NaN,.5,4294967296,-4294967296])assert.ok(Number.isNaN(w.fw_v2_goal_offset(350,87.5,4,n)));});

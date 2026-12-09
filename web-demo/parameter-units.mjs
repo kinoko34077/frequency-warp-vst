@@ -29,7 +29,8 @@ export function compatibleUnits(parameter){
 }
 export function midiToHz(midi,reference=440){
   if(!finite(midi)||!finite(reference)||reference<=0)throw RangeError("invalid MIDI pitch");
-  return reference*2**((midi-69)/12);
+  const exponent=(midi-69)/12,result=reference*2**exponent;
+  return finite(result)&&result>0?result:2**(Math.log2(reference)+exponent);
 }
 export function hzToMidi(hz,reference=440){
   if(!finite(hz)||hz<=0||!finite(reference)||reference<=0)throw RangeError("invalid frequency");
@@ -37,13 +38,13 @@ export function hzToMidi(hz,reference=440){
 }
 export function noteCentsToHz(note,reference=440){
  if(!finite(reference)||reference<=0)throw RangeError("invalid tuning");
- const match=/^\s*([A-Ga-g])([#♯b♭]?)(-?\d+)(?:\s*([+-])\s*(\d+(?:\.\d+)?)\s*c?)?\s*$/.exec(String(note));
+ const match=/^\s*([A-Ga-g])([#♯b♭]?)(-?\d+)(?:\s*([+-])\s*(\d+(?:\.\d+)?)\s*[c¢]?)?\s*$/.exec(String(note));
  if(!match)throw RangeError("音名は A4, C#4+25c, Bb3-12.5c の形式");
  const base={C:0,D:2,E:4,F:5,G:7,A:9,B:11}[match[1].toUpperCase()];
  const accidental=["#","♯"].includes(match[2])?1:["b","♭"].includes(match[2])?-1:0;
  const cents=match[4]?(match[4]==="-"?-1:1)*Number(match[5]):0;
  const midi=12*(Number(match[3])+1)+base+accidental+cents/100;
- const hz=reference*Math.pow(2,(midi-69)/12);
+ const hz=midiToHz(midi,reference);
  if(!finite(hz)||hz<=0)throw RangeError("pitch outside numeric range");
  return hz;
 }
@@ -111,7 +112,7 @@ export function compactNumber(value,{digits=2,fixed=false,limit=1e5}={}){
  return fixed?value.toFixed(digits):String(rounded);
 }
 export function compactView(value,unit,options={}){
- if(unit==="note")return hzToNoteCents(value,0,options.reference??440);
+ if(unit==="note")return hzToNoteCents(value,0,options.reference??440).replace(/c$/,"¢");
  if(unit==="integer")return String(value);
  if(unit==="percent"){
   const p=options.toRail(value)*100;

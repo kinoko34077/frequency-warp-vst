@@ -14,7 +14,7 @@ pub struct HarmonicGoal {
     pub fundamental_hz: f64,
     pub virtual_hz: f64,
     pub interval: u32,
-    pub first: i32,
+    pub first: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,13 +53,13 @@ impl HarmonicGoal {
         if !positive(f) || !positive(v) {
             return Err(MappingError::InvalidFrequency);
         }
-        if self.interval == 0 {
+        if self.interval == 0 || !(-(u32::MAX as i64)..=u32::MAX as i64).contains(&self.first) {
             return Err(MappingError::InvalidHarmonicNumber);
         }
         let step_hz = f64::from(self.interval) * v;
-        let first_hz = f64::from(self.first) * v;
+        let first_hz = (self.first as f64) * v;
         let slope = step_hz / f;
-        let offset_hz = (f64::from(self.first) - f64::from(self.interval)) * v;
+        let offset_hz = ((self.first as f64) - f64::from(self.interval)) * v;
         if !positive(step_hz) || !first_hz.is_finite() ||
             !positive(slope) || !offset_hz.is_finite() {
             return Err(MappingError::NumericRange);
@@ -71,7 +71,7 @@ impl HarmonicGoal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn goal(f: f64, v: f64, interval: u32, first: i32) -> HarmonicGoal {
+    fn goal(f: f64, v: f64, interval: u32, first: i64) -> HarmonicGoal {
         HarmonicGoal { fundamental_hz: f, virtual_hz: v, interval, first }
     }
     fn approx(actual: f64, expected: f64) {
@@ -110,7 +110,7 @@ mod tests {
                     for n in [-4,0,1,3,10,64] {
                         let g = goal(f, v, m, n).solve_affine().unwrap();
                         for k in 1..=32 {
-                            let number = i64::from(n) + i64::from((k-1)*m);
+                            let number = n + i64::from((k-1)*m);
                             approx(g.target_hz(f * f64::from(k)).unwrap(),
                                    (number as f64)*v);
                         }
@@ -146,18 +146,21 @@ mod tests {
 
 // Pure WASM boundary; NaN signifies rejected input, never an audio value.
 #[no_mangle]
-pub extern "C" fn fw_v2_goal_slope(f:f64,v:f64,m:u32,n:i32)->f64 {
-    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n})
+pub extern "C" fn fw_v2_goal_slope(f:f64,v:f64,m:u32,n:f64)->f64 {
+
+    if !n.is_finite() || n.fract()!=0.0 || n.abs()>u32::MAX as f64 { return f64::NAN; }    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n as i64})
         .solve_affine().map(|x|x.slope()).unwrap_or(f64::NAN)
 }
 #[no_mangle]
-pub extern "C" fn fw_v2_goal_offset(f:f64,v:f64,m:u32,n:i32)->f64 {
-    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n})
+pub extern "C" fn fw_v2_goal_offset(f:f64,v:f64,m:u32,n:f64)->f64 {
+
+    if !n.is_finite() || n.fract()!=0.0 || n.abs()>u32::MAX as f64 { return f64::NAN; }    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n as i64})
         .solve_affine().map(|x|x.offset_hz()).unwrap_or(f64::NAN)
 }
 #[no_mangle]
-pub extern "C" fn fw_v2_goal_target(f:f64,v:f64,m:u32,n:i32,input:f64)->f64 {
-    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n})
+pub extern "C" fn fw_v2_goal_target(f:f64,v:f64,m:u32,n:f64,input:f64)->f64 {
+
+    if !n.is_finite() || n.fract()!=0.0 || n.abs()>u32::MAX as f64 { return f64::NAN; }    (HarmonicGoal{fundamental_hz:f,virtual_hz:v,interval:m,first:n as i64})
         .solve_affine().and_then(|x|x.target_hz(input)).unwrap_or(f64::NAN)
 }
 

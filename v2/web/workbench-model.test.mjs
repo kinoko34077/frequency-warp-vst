@@ -16,8 +16,8 @@ test("keep-spacing projected graph is one degree of freedom and low F is accepte
  assert.equal(command(engine,p,linkedGraphDrag(p,{dx:0,dy:0,sx,sy})),p);
  const low=command(engine,p,{type:"edit",key:"f",value:MIN_F_HZ});
  assert.equal(low.v,.00025);assert.equal(low.s,1);
- const min=command(engine,low,{type:"edit",key:"m",value:MAX_HARMONIC});assert.equal(min.v,MIN_V_HZ);
- assert.equal(command(engine,min,{type:"spacing",value:false}).v,MIN_V_HZ);
+ const min=command(engine,low,{type:"edit",key:"m",value:MAX_HARMONIC});assert.equal(min.v,MIN_F_HZ/MAX_HARMONIC);
+ assert.equal(command(engine,min,{type:"spacing",value:false}).v,min.v);
 });
 test("durable commit beats stale session, and temporary commit beats stale durable",()=>{
  const l=memory(),s=memory(),status=[];let n=0,denyL=false,denyS=false;
@@ -39,3 +39,4 @@ test("failed session anchor is reported, duplicated document edits stay independ
 });
 
 test("signed start is a target, not an unsigned index or positive audio constraint",()=>{let p=resolve(engine,initialState());p=command(engine,p,{type:"edit",key:"n",value:-2});assert.equal(p.target(350),-175);p=command(engine,p,{type:"edit",key:"n",value:0});assert.equal(p.target(350),0);p=command(engine,p,{type:"spacing",value:false});assert.equal(linkedGraphDrag(p,{dx:10,dy:10,sx:1,sy:1}).v,p.v);});
+test("previous unsigned maximum is preserved and virtual reference is independent of input floor",()=>{let p=resolve(engine,{...initialState(),n:MAX_HARMONIC});assert.equal(p.n,MAX_HARMONIC);p=command(engine,p,{type:"edit",key:"n",value:-MAX_HARMONIC});assert.equal(p.n,-MAX_HARMONIC);p=command(engine,p,{type:"edit",key:"v",value:1e-15});assert.equal(p.v,1e-15);});
