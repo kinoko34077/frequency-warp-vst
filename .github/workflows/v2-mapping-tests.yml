@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --manifest-path core/Cargo.toml mapping_v2::
+      - run: 'cargo test --manifest-path core/Cargo.toml mapping_v2::'
       - run: cargo test --manifest-path v2/mapping/Cargo.toml
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo check --manifest-path v2/mapping/Cargo.toml --target wasm32-unknown-unknown
