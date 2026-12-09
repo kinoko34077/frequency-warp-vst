@@ -27,14 +27,14 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const main=doc.createElement("span");main.className="param-values";
  head.append(name,main);root.append(head);
  const secondary=doc.createElement("div");secondary.className="param-secondary";root.append(secondary);
- const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;head.append(outsideHint);
+ const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;secondary.append(outsideHint);
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
  const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);
  root.append(slider,message);
  const fields=[];let draft=null,pointer=null,keys=false,stepPointer=null,stepPending=false;
  function viewValue(unit,exact=false){
   const v=binding.value;
-  if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "—";
+  if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
   if(unit==="hz"||unit==="ratio"||unit==="coordinate"||unit==="integer")return exact?String(v):formatNumber(v);
   return String(formatView(v,unit,{id:d.id,toRail:rail.toPosition,digits:exact?10:unit==="note"?1:1}));
  }
@@ -43,7 +43,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   if(draft){draft.field.focus({preventScroll:true});return;}
   draft={field,unit,initial:viewValue(unit,true)};
   if(doc.activeElement===field)field.blur();
-  field.readOnly=false;field.value=draft.initial==="—"?"":draft.initial;draft.initial=field.value;
+  field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
   field.focus({preventScroll:true});try{field.select()}catch{}
  }
  function commitDraft(){
@@ -69,10 +69,10 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
   field.addEventListener("keydown",e=>{if(field.readOnly||e.isComposing)return;if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.stopPropagation();if(e.key==="Enter")commitDraft();else{discard();field.blur();}}});
   for(const type of ["pointerdown","contextmenu"])field.addEventListener(type,e=>{if(!field.readOnly)e.stopImmediatePropagation();},true);
  }
- const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.textContent="⌁";snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(d.units.includes("note")){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
+ const snapButton=doc.createElement("button");snapButton.className="snap";snapButton.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18a2 2 0 0 0 2-2v-4a4 4 0 0 1 8 0v4a2 2 0 0 0 2 2h2v-6a8 8 0 0 0-16 0v6z"/><path d="M4 15h4m8 0h4"/></svg>';snapButton.setAttribute("aria-label",label+" 吸着");snapButton.title="吸着 ON/OFF";if(d.units.includes("note")){secondary.append(snapButton);snapButton.addEventListener("click",()=>{setSnap(!getSnap());refresh();});}
  function refresh(){
   const pos=rail.toPosition(binding.value),outside=pos<0||pos>1;
-  slider.dataset.outside=String(outside);outsideHint.hidden=!outside;slider.value=String(clamp(pos,0,1));
+  slider.dataset.outside=String(outside);outsideHint.hidden=!outside||views.includes("percent");slider.value=String(clamp(pos,0,1));
   slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";
   slider.setAttribute("aria-valuetext",viewValue(views[0])+ (outside?"（レール範囲外）":""));
   snapButton.setAttribute("aria-pressed",String(getSnap()));
