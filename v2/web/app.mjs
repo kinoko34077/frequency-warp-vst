@@ -2,8 +2,9 @@ import {hzToNoteCents,hzToMidi,midiToHz} from "../parameter-units.mjs";
 import {defineParameter,createParameterBinding} from "../parameter-binding.mjs";
 import {createDigitWheelPicker} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "./shared/parameter-control.mjs";
+import {initialState,resolve,createWorkbench,migrate} from "./workbench-model.mjs";
+import {createWorkspaceStorage} from "./workspace-storage.mjs";
 const $=id=>document.getElementById(id);
-const defaultState={f:350,v:87.5,m:4,n:1,s:1,b:-262.5,linked:true};
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[1,64],s:[-4,4],b:[-2000,2000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
 const snaps={f:true,v:true};
@@ -15,99 +16,90 @@ const configs={
  s:["axis-slope","傾き s",-Number.MAX_VALUE,Number.MAX_VALUE,["ratio","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
  b:["affine-offset","移動 b",-Number.MAX_VALUE,Number.MAX_VALUE,["hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]]
 };
+
 const keys=Object.keys(configs),bindings={},controls={};
-let engine,linked=true,undo=[],redo=[],gesture=null,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
-const storageKey="frequency-warp-v2-workbench:1",fmt=x=>String(Number(x.toPrecision(8))),pitch=x=>hzToNoteCents(x,1),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-for(const key of keys){
- const [id,,min,max,units]=configs[key],freq=units.includes("note");
- const rail={toPosition:v=>{const [a,b]=spans[key];return freq?(Math.log(v)-Math.log(a))/(Math.log(b)-Math.log(a)):(v-a)/(b-a);},
- fromPosition:p=>{const [a,b]=spans[key];if(p===0)return a;if(p===1)return b;return freq?Math.exp(Math.log(a)+p*(Math.log(b)-Math.log(a))):a+p*(b-a);}};
- bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,defaultValue:defaultState[key]}));
-}
-const state=()=>({...Object.fromEntries(keys.map(k=>[k,bindings[k].value])),linked});
-const same=(a,b)=>a.linked===b.linked&&keys.every(k=>Object.is(a[k],b[k]));
-function evaluate(g){
- for(const k of keys){const d=bindings[k].descriptor;if(!Number.isFinite(g[k])||g[k]<d.min||g[k]>d.max||d.units.includes("integer")&&!Number.isInteger(g[k]))throw Error("変換可能範囲外");}
- if(g.linked){
-  g={...g,s:engine.fw_v2_goal_slope(g.f,g.v,g.m,g.n),b:engine.fw_v2_goal_offset(g.f,g.v,g.m,g.n)};
- }
- const target=x=>engine.fw_v2_affine_target(g.s,g.b,x);
- const xs=Array.from({length:6},(_,i)=>(i+1)*g.f),ys=xs.map(target);
- if(![g.s,g.b,xs[5],...ys,target(g.f/1000)].every(Number.isFinite)||g.linked&&ys.some(y=>y<=0))throw Error("変換可能範囲外");
- return {g,xs,ys,target};
-}
-function setState(g){const accepted=evaluate(g).g;keys.forEach(k=>bindings[k].setCanonical(accepted[k],{notify:false,overflow:"reject"}));linked=accepted.linked;render();}
-function save(){if(gesture)return;try{const next=JSON.stringify({state:state(),view,spans,snaps});if(localStorage.getItem(storageKey)!==next)localStorage.setItem(storageKey,next);}catch{$("status").textContent="変換は保持中・端末保存に失敗";}}
-function load(){
- try{const raw=JSON.parse(localStorage.getItem(storageKey)||"null");if(!raw)return;
-  if(raw.state&&typeof raw.state.linked==="boolean"){const valid=evaluate(raw.state).g;keys.forEach(k=>bindings[k].setCanonical(valid[k],{notify:false,overflow:"reject"}));linked=valid.linked;}
-  for(const k of keys){const s=raw.spans?.[k];if(configs[k][5].some(a=>a[0]===s?.[0]&&a[1]===s?.[1]))spans[k]=s;}
-  for(const k of ["f","v"])if(typeof raw.snaps?.[k]==="boolean")snaps[k]=raw.snaps[k];
-  if(raw.view){const candidate={xlo:0,...raw.view};if(validView(candidate))view=candidate;}
- }catch{/* invalid saved state never modifies accepted defaults */}
-}
+let engine,workbench,view={xlo:0,x:2400,lo:-600,hi:2400},wheel=null,graphGesture=null;
+const fmt=x=>String(Number(x.toPrecision(8))),pitch=x=>hzToNoteCents(x,1),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const state=()=>workbench.current;
+const storage=createWorkspaceStorage({onStatus:status=>{
+ $("save-status").textContent=status==="saved"?"":status==="session"?"端末保存に失敗。このタブ内で保持中":"保存できません。現在の作業は保持中";
+ $("save-status").hidden=status==="saved";
+}});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
-function begin(owner){if(gesture)return false;gesture={owner,old:state()};return true;}
-function end(owner){if(!gesture||owner!==undefined&&gesture.owner!==owner)return;const old=gesture.old;gesture=null;if(!same(old,state())){undo.push(old);redo=[];save();}renderHistory();}
-function cancel(owner){if(!gesture||owner!==undefined&&gesture.owner!==owner)return;const old=gesture.old;gesture=null;setState(old);renderHistory();}
-function apply(proposal,owner=null){
- if(gesture&&gesture.owner!==owner)return false;
- try{const old=state(),next=evaluate(proposal).g;if(same(old,next))return true;setState(next);if(!gesture){undo.push(old);redo=[];save();renderHistory();}return true;}catch{return false;}
+function save(){if(workbench.owner!==null)return;storage.save({state:state().model,view,spans,snaps});}
+function loadView(raw){
+ for(const k of keys){const s=raw?.spans?.[k];if(configs[k][5].some(a=>a[0]===s?.[0]&&a[1]===s?.[1]))spans[k]=s;}
+ for(const k of ["f","v"])if(typeof raw?.snaps?.[k]==="boolean")snaps[k]=raw.snaps[k];
+ const candidate={xlo:0,...raw?.view};if(validView(candidate))view=candidate;
 }
-function propose(k,v){const old=state();if(Object.is(old[k],v))return true;return apply({...old,[k]:v,linked:!["s","b"].includes(k)},k);}
-function reset(k){if(k)propose(k,defaultState[k]);else{if(gesture)cancel();for(const c of Object.values(controls))c.discard();apply({...defaultState});fit();}}
-function renderHistory(){$("undo").disabled=!undo.length;$("redo").disabled=!redo.length;}
-function history(back){for(const c of Object.values(controls))c.discard();if(gesture)cancel();const from=back?undo:redo,to=back?redo:undo;if(!from.length)return;to.push(state());setState(from.pop());save();renderHistory();}
+const begin=owner=>workbench.begin(owner),end=owner=>workbench.end(owner),cancel=owner=>workbench.cancel(owner);
+function propose(key,value){return workbench.dispatch({type:"edit",key,value},key)}
+function reset(k){if(k){const d=resolve(engine,initialState());propose(k,d[k]);}else{if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});fit();}}
+function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
+function history(back){if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();workbench.history(back);}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
 const X=57,Y=10,W=291,H=177;
 const px=(x,v=view)=>X+W*((x-v.xlo)/(v.x-v.xlo)),py=(y,v=view)=>Y+H*((v.hi-y)/(v.hi-v.lo));
-function fit(){const {g,xs,ys}=evaluate(state());const x=xs[5],lo=Math.min(0,g.b,...ys),hi=Math.max(x,0,g.b,...ys);const next={xlo:0,x,lo,hi};if(validView(next)){view=next;renderGraph();save();}}
+function fit(){const g=state(),x=8*g.f,y1=g.target(g.f),y8=g.target(x),lo=Math.min(0,g.b,y1,y8),hi=Math.max(x,0,g.b,y1,y8),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
 function zoom(scale){const mid=view.lo+(view.hi-view.lo)/2,half=(view.hi-view.lo)*scale/2,xw=(view.x-view.xlo)*scale,xlo=Math.max(0,view.xlo+((view.x-view.xlo)-xw)/2);const next={xlo,x:xlo+xw,lo:mid-half,hi:mid+half};if(validView(next)){view=next;renderGraph();save();}}
-let gridKey="";
+/** Density-dependent sample indices; no fixed harmonic count. Include every
+ * visible harmonic when legible, otherwise label the integer stride. */
+function sampleHarmonics(g){
+ const lo=Math.max(1,Math.ceil(view.xlo/g.f)),hi=Math.min(Number.MAX_SAFE_INTEGER,Math.floor(view.x/g.f));
+ if(!Number.isSafeInteger(lo)||hi<lo)return {rows:[],stride:1};
+ const budget=Math.max(8,Math.min(64,Math.floor(($("graph").clientWidth||360)/11))),stride=Math.max(1,Math.ceil((hi-lo+1)/budget));
+ const rows=[];for(let k=lo; k<=hi&&rows.length<budget; k+=stride){const f=k*g.f,y=g.target(f);if(Number.isFinite(y))rows.push({k,f,y});}
+ return {rows,stride};
+}
+let gridKey="",lastSamples={rows:[],stride:1};
 function renderGraph(){
- const {g,xs,ys,target}=evaluate(state()),x=v=>px(v),y=v=>py(v),key=JSON.stringify(view);
+ const g=state(),x=v=>px(v),y=v=>py(v),key=JSON.stringify(view);
  if(key!==gridKey){gridKey=key;const grid=$("grid");grid.replaceChildren();
   for(let i=0;i<=4;i++){const q=i/4,xx=X+W*q,yy=Y+H*(1-q),f=view.xlo+(view.x-view.xlo)*q,fy=view.lo+(view.hi-view.lo)*q;
-   grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("line",{x1:X,x2:X+W,y1:yy,y2:yy}),svg("text",{x:xx,y:199,"text-anchor":"middle"},fmt(f)),svg("text",{x:X-3,y:yy+3,"text-anchor":"end"},fmt(fy)));
+   grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("line",{x1:X,x2:X+W,y1:yy,y2:yy}),svg("text",{x:xx,y:199,"text-anchor":"middle"},fmt(f)),svg("text",{x:X-3,y:yy+2,"text-anchor":"end"},fmt(fy)));
    if(f>0)grid.append(svg("text",{x:xx,y:209,"text-anchor":"middle"},pitch(f)));
+   if(fy>0)grid.append(svg("text",{x:X-3,y:yy+10,"text-anchor":"end",class:"pitch-tick"},pitch(fy)));
   }
   const zero=clamp(y(0),Y,Y+H);$("negative-zone").setAttribute("y",zero);$("negative-zone").setAttribute("height",Y+H-zero);
+  $("zero-line").setAttribute("visibility",view.lo<=0&&view.hi>=0?"visible":"hidden");
   for(const [k,v] of Object.entries({x1:X,x2:X+W,y1:zero,y2:zero}))$("zero-line").setAttribute(k,v);
-  const id=$("identity");for(const [k,v] of Object.entries({x1:x(view.xlo),y1:y(view.xlo),x2:x(view.x),y2:y(view.x)}))id.setAttribute(k,v);
+  for(const [k,v] of Object.entries({x1:x(view.xlo),y1:y(view.xlo),x2:x(view.x),y2:y(view.x)}))$("identity").setAttribute(k,v);
  }
- // Evaluate the same Rust affine mapping, not a duplicate JS target formula.
- const samples=[Math.max(Number.MIN_VALUE,view.xlo||view.x*1e-9),view.x].map(a=>[x(a),y(target(a))]);
- // SVG cannot represent nonfinite coordinates. Extreme offscreen values are
- // clipped at a generous visual bound, never change the canonical value.
+ const samples=[Math.max(Number.MIN_VALUE,view.xlo||view.x*1e-9),view.x].map(a=>[x(a),y(g.target(a))]);
  const safe=a=>Number.isFinite(a)?clamp(a,-100000,100000):Math.sign(a)*100000;
  $("curve").setAttribute("d",samples.every(p=>p.every(a=>!Number.isNaN(a)))?samples.map(([a,b],i)=>(i?"L":"M")+safe(a)+" "+safe(b)).join(" "):"");
  const inside=(a,b)=>a>=view.xlo&&a<=view.x&&b>=view.lo&&b<=view.hi;
- const points=$("points");if(points.childElementCount!==6)points.replaceChildren(...xs.map(()=>svg("circle",{r:3,class:"point"})));
- xs.forEach((a,i)=>{const p=points.children[i];p.setAttribute("visibility",inside(a,ys[i])?"visible":"hidden");if(inside(a,ys[i])){p.setAttribute("cx",x(a));p.setAttribute("cy",y(ys[i]));}});
- for(const [id,i] of [["handle-first",0],["handle-second",1]]){const h=$(id),visible=inside(xs[i],ys[i])&&(i===0||!g.linked);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(xs[i]));h.setAttribute("cy",y(ys[i]));}}
- $("handle-first").setAttribute("aria-label",g.linked?"基音と仮想基音の操作点":"移動量の操作点");
- $("graph-mode").textContent=g.linked?"基音 ↔ 仮想基音":"移動／傾き";
- $("offscreen").textContent=xs.some((a,i)=>!inside(a,ys[i]))?"範囲外あり":"";
- const strip=$("harmonic-lines");strip.replaceChildren(svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:54},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:61,x2:X+W,y2:61}));
- const lo=Math.min(0,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(z-lo)/(hi-lo);
- for(let i=0;i<xs.length;i++){const a=pos(xs[i]),b=pos(ys[i]);if(a>=X&&a<=X+W)strip.append(svg("line",{x1:a,x2:a,y1:25,y2:8,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:7,"text-anchor":"middle"},i+1));if(b>=X&&b<=X+W){strip.append(svg("line",{x1:b,x2:b,y1:61,y2:43,style:"stroke:#79d7c4;stroke-width:2"}));if(a>=X&&a<=X+W)strip.append(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
+ const {rows,stride}=lastSamples=sampleHarmonics(g),points=$("points");
+ while(points.childElementCount<rows.length)points.append(svg("circle",{r:2.7,class:"point"}));
+ while(points.childElementCount>rows.length)points.lastElementChild.remove();
+ rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
+ for(const [id,k] of [["handle-first",1],["handle-second",2]]){const h=$(id),f=k*g.f,hz=g.target(f),visible=inside(f,hz)&&(k===1||!g.linked);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}h.setAttribute("aria-label",(g.linked?"基音と仮想基音":k===1?"移動量":"傾き")+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");}
+ $("graph-mode").textContent=g.linked?"倍音連動":"手動";
+ $("offscreen").textContent=stride>1?stride+"倍音ごと":rows.length?rows.length+"倍音":"表示域に倍音なし";
+ const strip=$("harmonic-lines"),lo=Math.min(view.xlo,view.lo),hi=Math.max(view.x,view.hi),pos=z=>X+W*(z-lo)/(hi-lo);
+ const children=[svg("text",{x:3,y:11},"元"),svg("text",{x:3,y:54},"先"),svg("line",{x1:X,y1:25,x2:X+W,y2:25}),svg("line",{x1:X,y1:61,x2:X+W,y2:61})];
+ if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
+ for(const {k,f,y:hz} of rows){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:a,y1:25,y2:8,style:"stroke:#9ba9bc;stroke-width:2"}));if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:61,y2:43,style:"stroke:#79d7c4;stroke-width:2"}));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}}
+ strip.replaceChildren(...children);
  if($("rows").closest("details").open)renderTable();
 }
-function renderTable(){const {g,xs,ys}=evaluate(state());$("rows").replaceChildren(...xs.map((a,i)=>{const tr=document.createElement("tr");for(const v of [i+1,fmt(a),g.n+i*g.m,fmt(ys[i]),ys[i]>0?pitch(ys[i]):"—"]){const td=document.createElement("td");td.textContent=v;tr.append(td)}return tr}));}
+function renderTable(){const g=state();$("target-col").hidden=!g.linked;$("rows").replaceChildren(...lastSamples.rows.map(({k,f,y})=>{const tr=document.createElement("tr");for(const v of [k,fmt(f),...(g.linked?[g.n+(k-1)*g.m]:[]),fmt(y),y>0?pitch(y):"—"]){const td=document.createElement("td");td.textContent=v;tr.append(td)}return tr}));}
 function render(){
- const g=state();for(const c of Object.values(controls))c.refresh();
+ const g=state();for(const k of keys){bindings[k].setCanonical(g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
  $("u").textContent=Number.isFinite(g.b/g.f)?fmt(g.b/g.f):"—";
  $("equation").textContent="f′ = "+fmt(g.s)+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
- $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked?"目標連動":"手動";
- $("goal-status").textContent=g.linked?"目標 → 共通写像":"手動中・倍音目標は保持";
- $("status").textContent="WASM · 理論写像";renderGraph();renderHistory();
+ $("goal-link").checked=g.linked;$("mapping-mode").textContent=g.linked?"導出値":"手動";
+ $("spacing-keep").setAttribute("aria-pressed",String(g.keep));$("spacing-target").setAttribute("aria-pressed",String(!g.keep));
+ $("goal-status").textContent=g.linked?"":"未連動 · 目標設定のみ";
+ $("goal-status").hidden=g.linked;
+ renderGraph();renderHistory();
 }
 function point(e){const svg=$("graph"),p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse());}
 const graphPointers=new Map();
 let pinchFrame=0;
 function graphStart(e){
  if(e.button!==0||graphPointers.has(e.pointerId)||graphPointers.size>=2)return;
- if(gesture&&gesture.owner!=="graph")return;
+ if(workbench.owner!==null&&workbench.owner!=="graph")return;
  e.preventDefault();const p=point(e),target=e.target.id;
  graphPointers.set(e.pointerId,p);$("graph").setPointerCapture(e.pointerId);
  if(graphPointers.size===1){
@@ -140,9 +132,8 @@ function graphMove(e){
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
  const dx=(p.x-q.start.x)/W*(q.view.x-q.view.xlo),dy=-(p.y-q.start.y)/H*(q.view.hi-q.view.lo),g=q.initial;
- if(g.linked){const f=Math.max(.001,g.f+dx),v=Math.max(.001,g.v+dy/g.n);apply({...g,f,v},"graph");}
- else if(q.index===0)apply({...g,b:g.b+dy},"graph");
- else apply({...g,s:g.s+dy/(2*g.f)},"graph");
+ if(g.linked){const f=Math.max(.001,g.f+dx),v=Math.max(.001,g.v+dy/g.n);workbench.dispatch({type:"graph",f,v},"graph",g);}
+ else workbench.dispatch({type:"graph",s:q.index===0?g.s:g.s+dy/(2*g.f),b:q.index===0?g.b+dy:g.b},"graph",g);
 }
 function graphEnd(e,abort=false){
  if(!graphPointers.has(e.pointerId))return;
@@ -160,19 +151,30 @@ function graphKeys(e,index){if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"]
 }
 async function boot(){
  const r=await fetch("./dsp_core.wasm");if(!r.ok)throw Error("WASM "+r.status);engine=(await WebAssembly.instantiate(await r.arrayBuffer(),{})).instance.exports;
- load();
+ const raw=storage.load();let initial=initialState();try{if(raw?.state){initial=migrate(raw.state);resolve(engine,initial)}}catch{initial=initialState();}
+ loadView(raw);
+ workbench=createWorkbench(engine,{initial,onRender:render,onCommit:save});
+ for(const key of keys){
+  const [id,,min,max,units]=configs[key],freq=units.includes("note");
+  const rail={toPosition:v=>{const [a,b]=spans[key];return freq?(Math.log(v)-Math.log(a))/(Math.log(b)-Math.log(a)):(v-a)/(b-a);},
+  fromPosition:p=>{const [a,b]=spans[key];if(p===0)return a;if(p===1)return b;return freq?Math.exp(Math.log(a)+p*(Math.log(b)-Math.log(a))):a+p*(b-a);}};
+  bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,defaultValue:state()[key]}));
+ }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
- const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=bindings[key].value,highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("status").textContent="この値は桁ロール範囲外。直接編集できます。";}};
+ const openWheel=(key,trigger)=>{if(wheel.isOpen())return;const value=state()[key],highest=Math.max(0,Math.floor(Math.log10(Math.max(1,Math.abs(value))))),digits=bindings[key].descriptor.units.includes("integer")?0:Math.min(6,Math.max(2,14-highest));const places=Array.from({length:highest+digits+1},(_,i)=>highest-i);try{if(!begin(key))return;wheel.open({key,label:configs[key][1],value,places,signed:bindings[key].descriptor.min<0,trigger});}catch{cancel(key);$("save-status").textContent="桁ロール範囲外。直接編集できます。";$("save-status").hidden=false;}};
  for(const k of keys){const c=configs[k],freq=c[4].includes("note");
   controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.join(" … "),step:(v,dir)=>freq?midiToHz(hzToMidi(v)+dir*.01):v+dir*(c[4].includes("integer")?1:k==="s"?.01:.1),propose,begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();}});
  }
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
- $("goal-link").onchange=e=>{if(!apply({...state(),linked:e.target.checked}))render();};
+ $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};
+ $("spacing-keep").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:true}))render();};$("spacing-target").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:false}))render();};
  $("fit").onclick=fit;$("zoom-in").onclick=()=>zoom(.8);$("zoom-out").onclick=()=>zoom(1.25);
  $("rows").closest("details").addEventListener("toggle",()=>{if($("rows").closest("details").open)renderTable();else $("rows").replaceChildren();});
+ $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+(item.data.state?.f??"—")+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state);resolve(engine,m);if(workbench.owner!==null)return;for(const c of Object.values(controls))c.discard();loadView(item.data);if(workbench.restore(m)){render();save();$("recoveries").open=false;}}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
  const graph=$("graph");graph.addEventListener("pointerdown",graphStart);graph.addEventListener("pointermove",graphMove);graph.addEventListener("pointerup",e=>graphEnd(e));graph.addEventListener("pointercancel",e=>graphEnd(e,true));graph.addEventListener("lostpointercapture",e=>graphEnd(e,true));window.addEventListener("blur",graphAbort);document.addEventListener("visibilitychange",()=>{if(document.hidden)graphAbort();});
  for(const [id,index] of [["handle-first",0],["handle-second",1]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
- render();document.documentElement.dataset.v2Boot="ready";
+ new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
+ $("status").textContent="理論写像・音響未接続";render();document.documentElement.dataset.v2Boot="ready";
 }
 boot().catch(err=>{$("status").textContent="起動失敗: "+err.message;document.documentElement.dataset.v2Boot="failed";document.querySelectorAll("input,button").forEach(el=>el.disabled=true);});

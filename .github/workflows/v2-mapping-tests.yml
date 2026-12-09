@@ -32,6 +32,7 @@ jobs:
         with:
           node-version: '22'
       - run: |
+          node --test v2/web/workbench-model.test.mjs
           node --test web-demo/stage-pages.test.mjs
           node web-demo/stage-pages.mjs core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm
           node --input-type=module -e 'import {stageSite} from "./web-demo/stage-pages.mjs"; await stageSite({sourceDir:"v2/web",outputDir:"_site/v2",wasmPath:"v2/mapping/target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm"})'

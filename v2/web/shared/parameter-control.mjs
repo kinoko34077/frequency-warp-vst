@@ -26,8 +26,8 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const name=doc.createElement("span");name.className="param-label";name.textContent=label;
  const main=doc.createElement("span");main.className="param-values";
  head.append(name,main);root.append(head);
- const secondary=doc.createElement("div");secondary.className="param-secondary";root.append(secondary);
- const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;secondary.append(outsideHint);
+ const secondary=doc.createElement("div");secondary.className="param-secondary";if(views.length>1)root.append(secondary);
+ const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;(views.length>1?secondary:head).append(outsideHint);
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
  const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);
  root.append(slider,message);
@@ -41,17 +41,18 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  function discard(){if(!draft)return;const old=draft;draft=null;old.field.readOnly=true;old.field.removeAttribute("aria-invalid");message.textContent="";refresh();}
  function activate(field,unit){
   if(draft){draft.field.focus({preventScroll:true});return;}
-  draft={field,unit,initial:viewValue(unit,true)};
+  draft={field,unit,initial:viewValue(unit,true),fromRail:rail.fromPosition,span:[...getSpan()]};
   if(doc.activeElement===field)field.blur();
   field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
   field.focus({preventScroll:true});try{field.select()}catch{}
  }
  function commitDraft(){
   if(!draft)return;
-  const {field,unit,initial}=draft,raw=field.value;
+  const {field,unit,initial,span}=draft,raw=field.value;
   if(raw===initial){discard();field.blur();return;}
   try{
    if(!raw.trim())throw Error("値を入力してください");
+   if(unit==="percent"&&span.some((n,i)=>n!==getSpan()[i]))throw Error("操作範囲が変わりました。取消して再編集してください");
    const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
    if(!propose(key,next))throw Error("変換可能範囲外");
@@ -116,7 +117,7 @@ export function mountParameterControl({root,key,label,binding,views,spanLabel,sp
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
   if(node.matches("input")&&!node.readOnly)return [];
-  return [...spans.map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{setSpan(span);refresh();onViewChange();}})),
+  return [...spans.map(span=>({label:spanLabel(span),role:"menuitemradio",checked:getSpan()[0]===span[0]&&getSpan()[1]===span[1],onSelect:()=>{if(draft?.unit==="percent")discard();setSpan(span);refresh();onViewChange();}})),
    ...(d.units.includes("note")?[{label:"音高吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
    {label:"桁ロール",onSelect:()=>{discard();openWheel(key,fields[0].field);}}];
