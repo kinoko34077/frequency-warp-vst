@@ -4,7 +4,8 @@ import {spawn} from "node:child_process";
 import {readFile} from "node:fs/promises";
 import puppeteer from "puppeteer-core";
 test("local WAV through actual shared Worklet: position, revision, dry/wet and source retention",async()=>{
- const server=spawn("python3",["-m","http.server","8769","--bind","127.0.0.1"],{cwd:"_site",stdio:"ignore"});
+ const live=process.env.WARP_ENTRY_URL?.trim(),url=live?live.replace(/\/$/,"")+"/v2/":"http://127.0.0.1:8769/v2/";
+ const server=live?null:spawn("python3",["-m","http.server","8769","--bind","127.0.0.1"],{cwd:"_site",stdio:"ignore"});
  let browser;
  try{
   browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--autoplay-policy=no-user-gesture-required"]});
@@ -22,7 +23,7 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
     return connect.call(this,target,...args);
    };
   });
-  let ready=false;for(let i=0;i<10&&!ready;i++){try{await page.goto("http://127.0.0.1:8769/v2/");await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{timeout:5000});ready=true}catch{await new Promise(r=>setTimeout(r,400))}}
+  let ready=false;for(let i=0;i<10&&!ready;i++){try{await page.goto(url);await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{timeout:5000});ready=true}catch{await new Promise(r=>setTimeout(r,400))}}
   assert.ok(ready,errors.join(";"));
   await page.evaluate(()=>{
    const rate=48000,frames=rate*12,buf=new ArrayBuffer(44+frames*2),v=new DataView(buf);
@@ -104,5 +105,24 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   assert.equal(await page.$eval("#anchor-hz",e=>Number(e.dataset.canonicalValue)),200000);
   await page.click("#audio-wet");await page.click("#audio-play");await waitTone(512,1664);await page.click("#audio-play");
   assert.deepEqual(errors,[]);
- }finally{await browser?.close();server.kill()}
+  // A native-playable compressed file must not depend on a second decoder
+  // or on successful DSP initialization. Force both failures separately.
+  const degraded=await browser.newPage();
+  let rejectDSP=true;
+  await degraded.evaluateOnNewDocument(()=>{
+   const original=AudioWorklet.prototype.addModule;
+   AudioWorklet.prototype.addModule=function(url,options){if(window.__rejectDSP!==false)return Promise.reject(Error("simulated DSP fetch failure"));return original.call(this,url,options);};
+  });
+  await degraded.setRequestInterception(true);
+  degraded.on("request",req=>{if(req.url().includes("mediabunny-1.66.1.mjs"))req.abort("failed");else req.continue()});
+  await degraded.goto(url);await degraded.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+  await degraded.click("#audio-open").catch(()=>{});
+  await degraded.evaluate(bytes=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"native-only.mp3",{type:"audio/mpeg"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))},encoded);
+  await degraded.waitForFunction(()=>document.querySelector("#audio-name").textContent==="native-only.mp3"&&!document.querySelector("#audio-play").disabled,{timeout:20000});
+  assert.equal(await degraded.$eval("#audio-dry",e=>e.getAttribute("aria-pressed")),"true");
+  await degraded.evaluate(()=>window.__rejectDSP=false);
+  await degraded.click("#audio-play");await degraded.waitForFunction(()=>!document.querySelector("audio").paused&&document.querySelector("audio").currentTime>0.1,{timeout:10000});
+  await degraded.waitForFunction(()=>document.querySelector("#audio-wet").getAttribute("aria-pressed")==="true",{timeout:15000});
+  await degraded.close();
+ }finally{await browser?.close();server?.kill()}
 });
