@@ -285,7 +285,6 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Native details toggle events are dispatched asynchronously. Wait for
  // the actual table content, not merely the reflected open attribute.
  await page.waitForFunction(()=>document.querySelector(".harmonics").open&&document.querySelectorAll("#rows tr").length===24,{polling:100,timeout:5000});
- assert.equal(await page.$eval("#rows tr",e=>e.length),24);
  await type("#a-percent","100");assert.match(await page.$eval("#engine-auto-result",e=>e.textContent),/A ·/);
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{polling:100});
  assert.equal(await page.$eval("#processing-engine",e=>e.value),"auto");assert.equal(await page.$eval("#harmonic-count",e=>e.value),"24");assert.equal(await page.$eval("#decimal-digits",e=>e.value),"3");assert.equal(await val("#f-hz"),400.12345);
