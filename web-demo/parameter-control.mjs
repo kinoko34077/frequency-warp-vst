@@ -19,7 +19,7 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
-export function mountParameterControl({root,key,label,compact=false,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value}){
+export function mountParameterControl({root,key,label,compact=false,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value,getDisplayDigits=()=>2}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className=compact?"parameter compact-parameter":"parameter";
  const head=doc.createElement("div");head.className="param-head";
@@ -34,7 +34,7 @@ export function mountParameterControl({root,key,label,compact=false,binding,view
  function viewValue(unit,exact=false){
   const v=binding.value;
   if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
-  const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440};
+  const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440,displayDigits:getDisplayDigits()};
   return exact?preciseView(v,unit,options):compactView(v,unit,options);
  }
  function discard(field){

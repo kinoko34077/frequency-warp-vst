@@ -258,6 +258,18 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.notEqual(await val(id),before,"restored rail "+key+" did not edit");
   await page.$eval("#undo",e=>e.click());assert.equal(await val(id),before,"restored rail "+key+" undo");
  }
+ await page.click("#reset");
+ await page.click("[aria-label=表示設定]");
+ const selectSetting=async(id,value)=>page.$eval(id,(e,value)=>{e.value=value;e.dispatchEvent(new Event("change",{bubbles:true}))},String(value));
+ await selectSetting("#processing-engine","auto");assert.match(await page.$eval("#engine-auto-result",e=>e.textContent),/B ·/);
+ await selectSetting("#harmonic-count",24);await selectSetting("#decimal-digits",3);
+ await page.click("[aria-label=表示設定]");
+ await type("#f-hz","400.12345");assert.equal(await val("#f-hz"),400.12345);assert.equal(await page.$eval("#f-hz",e=>e.value),"400.123");
+ if(!await page.$eval(".harmonics",e=>e.open))await page.click(".harmonics summary");
+ assert.equal(await page.$$eval("#rows tr",e=>e.length),24);
+ await type("#a-percent","100");assert.match(await page.$eval("#engine-auto-result",e=>e.textContent),/A ·/);
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{polling:100});
+ assert.equal(await page.$eval("#processing-engine",e=>e.value),"auto");assert.equal(await page.$eval("#harmonic-count",e=>e.value),"24");assert.equal(await page.$eval("#decimal-digits",e=>e.value),"3");assert.equal(await val("#f-hz"),400.12345);
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });

@@ -155,7 +155,7 @@ export function compactView(value,unit,options={}){
   if(p<100&&Number(p.toFixed(1))===100)return ">99.9";
   return p.toFixed(1);
  }
- return compactNumber(value,{fixed:unit==="ratio"||unit==="coordinate"});
+ return compactNumber(value,{digits:[1,2,3].includes(options.displayDigits)?options.displayDigits:2,fixed:unit==="ratio"||unit==="coordinate"});
 }
 /** Ordinary Hz grid, independent from canonical mapping and view extent. */
 export function niceHzTicks(low,high,pixels,minSpacing){
