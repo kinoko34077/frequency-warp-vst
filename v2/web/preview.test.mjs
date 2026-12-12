@@ -45,6 +45,13 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.ok(retired&&retried,"retired release must have recovered through a fresh request");
  assert.equal(await isolated.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),432);
  await isolated.close();
+ const waitBoot=async p=>{
+  try{
+   await p.waitForFunction(()=>["ready","failed"].includes(document.documentElement.dataset.v2Boot),{polling:100,timeout:30000});
+   const boot=await p.evaluate(()=>({state:document.documentElement.dataset.v2Boot,status:document.querySelector("#status")?.textContent,hidden:document.hidden,url:location.href}));
+   assert.equal(boot.state,"ready",JSON.stringify(boot));
+  }catch(e){throw Error("Tab boot: "+JSON.stringify(await p.evaluate(()=>({state:document.documentElement.dataset.v2Boot,status:document.querySelector("#status")?.textContent,hidden:document.hidden,url:location.href})).catch(()=>null)),{cause:e});}
+ };
  const val=id=>page.$eval(id,el=>Number(el.dataset.canonicalValue));
  const rect=id=>page.$eval(id,el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
  const grid=()=>page.$eval("#grid",e=>e.innerHTML);
@@ -55,10 +62,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
   // Required direct manipulation, not an arbitrary total number of bars.
   for(const key of ["f","v","m","n","s","move","a","anchor","p","q"]){
-   const rail=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return {width:b.width,hit:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,hidden:e.getAttribute("aria-hidden"),tab:e.tabIndex};});
-   assert.ok(rail.width>=48&&rail.hit&&rail.hidden!=="true"&&rail.tab>=0,"required rail "+key+" inaccessible at "+width+" "+JSON.stringify(rail));
+   const rail=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return {width:b.width,height:b.height,hit:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,hidden:e.getAttribute("aria-hidden"),tab:e.tabIndex};});
+   assert.ok(rail.width>=40&&rail.height>=70&&rail.hit&&rail.hidden!=="true"&&rail.tab>=0,"required rail "+key+" inaccessible at "+width+" "+JSON.stringify(rail));
   }
-  assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every(x=>Math.abs(x.y-r[0].y)<1&&x.width>20)&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
+  assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every((x,i)=>x.width>20&&(i===0||x.y>r[i-1].y))&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
+  assert.ok(await page.$eval("#v-control",e=>{const rail=e.querySelector("input[type=range]"),b=rail.getBoundingClientRect(),name=e.querySelector(".param-label").getBoundingClientRect(),values=e.querySelector(".param-values").getBoundingClientRect();return rail.getAttribute("aria-orientation")==="vertical"&&b.height>b.width&&name.bottom<=b.top&&values.top>=b.bottom&&e.getBoundingClientRect().width<=80;}),"compact vertical strip "+width);
   assert.ok(await page.$eval("#graph-log",e=>e.getBoundingClientRect().width<=115),"compact log rail");
   const axisPosition=await page.evaluate(()=>{
    const graph=document.querySelector("#graph"),area=document.querySelector("#graph-bg"),m=graph.getScreenCTM(),at=(x,y)=>{const p=graph.createSVGPoint();p.x=x;p.y=y;return p.matrixTransform(m)},center=id=>{const b=document.getElementById(id).getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}},l=at(+area.getAttribute("x"),+area.getAttribute("y")),r=at(+area.getAttribute("x") + +area.getAttribute("width"),+area.getAttribute("y") + +area.getAttribute("height"));
@@ -67,7 +75,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   });assert.ok(axisPosition.ok,"axis-end button position "+width+" "+JSON.stringify(axisPosition));
   await click("[aria-label=操作ヘルプ]");assert.ok(await page.$eval(".quick-help",e=>e.closest("details").open));await click("#reset");assert.ok(await page.$eval(".quick-help",e=>!e.closest("details").open));
   await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
-  assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
+  assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=40&&r.height>=70&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
   assert.equal(await val("#v-hz"),87.5);assert.equal(await val("#move-hz"),0);assert.equal(await val("#first"),4);
   const before=await grid();
   await click("#v-control .range-step[data-range-step=plus]");assert.ok(await val("#v-hz")>87.5);assert.equal(await grid(),before);
@@ -116,7 +124,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.mouse.move(plus.x,plus.y);await page.mouse.down();await new Promise(r=>setTimeout(r,650));await page.mouse.up();
  assert.ok(await val("#v-hz")>87.6,"hold must repeat");
  await page.click("#undo");assert.equal(await val("#v-hz"),87.5);
- const rail=await center("#v-rail");await page.mouse.move(rail.x-rail.w*.2,rail.y);await page.mouse.down();await page.mouse.move(rail.x+rail.w*.25,rail.y,{steps:25});await page.mouse.up();
+ const rail=await center("#v-rail");await page.mouse.move(rail.x,rail.y+rail.h*.2);await page.mouse.down();await page.mouse.move(rail.x,rail.y-rail.h*.25,{steps:25});await page.mouse.up();
  assert.notEqual(await val("#v-hz"),87.5);await page.click("#undo");assert.equal(await val("#v-hz"),87.5);
  // Existing wheel, cancellation restores all linked state, not just one value.
  await page.focus("#slope");await page.keyboard.down("Alt");await page.keyboard.press("ArrowDown");await page.keyboard.up("Alt");
@@ -167,8 +175,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.click("#spacing-link");assert.equal(await val("#v-hz"),110);assert.equal(await val("#slope"),1);
  await type("#slope","2");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);assert.equal(await val("#v-hz"),110);assert.equal(await page.$eval("#spacing-link",e=>e.getAttribute("aria-pressed")),"true");assert.equal(await page.$eval("#goal-status",e=>e.textContent),"目標と不一致");await page.click("#goal-link");await page.click(".harmonics summary");await page.waitForFunction(()=>document.querySelector("#target-col").hidden&&document.querySelector("#rows tr")?.cells.length===4);assert.equal(await page.$eval("#rows tr",e=>e.cells.length),4);
  await page.click("#reset");await type("#f-hz","100");assert.ok(await page.$$eval("#points circle",e=>e.length)>6);await page.click("#reset");
- await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.$eval("#m-rail",e=>e.scrollIntoView({block:"center"}));const beforeError=await rect("#m-rail");await type("#v-hz","-1");const afterError=await rect("#m-rail");assert.ok(beforeError.every((v,i)=>Math.abs(v-afterError[i])<1),"error shifted controls");await page.keyboard.press("Escape");
- await page.setViewport({width:1365,height:900,isMobile:false,hasTouch:false});await page.click("#reset");const tab=await browser.newPage();await tab.goto(url);await tab.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");await type("#v-hz","100");await type("#f-hz","440",tab);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);await tab.reload();await tab.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await tab.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),440);await tab.close();
+ await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await waitBoot(page);await page.$eval("#m-rail",e=>e.scrollIntoView({block:"center"}));const beforeError=await rect("#m-rail");await type("#v-hz","-1");const afterError=await rect("#m-rail");assert.ok(beforeError.every((v,i)=>Math.abs(v-afterError[i])<1),"error shifted controls");await page.keyboard.press("Escape");
+ // A background tab may not receive requestAnimationFrame callbacks.
+ // Poll actual boot state independently of painting, without reloading
+ // again or accepting a failed boot. Report the real failure if present.
+ await page.setViewport({width:1365,height:900,isMobile:false,hasTouch:false});await waitBoot(page);await page.click("#reset");const tab=await browser.newPage();await tab.goto(url);await waitBoot(tab);await page.bringToFront();await type("#v-hz","100");await tab.bringToFront();await type("#f-hz","440",tab);await page.reload();await waitBoot(page);assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);await tab.reload();await waitBoot(tab);assert.equal(await tab.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),440);await tab.close();await page.bringToFront();
  // Keep-spacing drag stays on its visible constraint, without silently changing mode.
  await page.click("#reset");const pt0=await center("#handle-first"),track=await page.$eval("#goal-track",e=>e.getAttribute("visibility"));assert.equal(track,"visible");
  await page.mouse.move(pt0.x,pt0.y);await page.mouse.down();await page.mouse.move(pt0.x+30,pt0.y,{steps:8});await page.mouse.up();
@@ -214,8 +225,13 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1365,900]]){
   await page.setViewport({width,height});const overflow=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1?[]:[...document.querySelectorAll("body *")].filter(e=>{const b=e.getBoundingClientRect();return b.width&&b.right>innerWidth+1}).slice(0,12).map(e=>[e.id||e.className?.baseVal||e.className,e.getBoundingClientRect().right]));assert.deepEqual(overflow,[],"general horizontal overflow "+width);
   for(const key of ["a","low","high","anchor","p","q","reflection","decay"]){
-   const r=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return [b.width,document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,e.tabIndex]});
-   assert.ok(r[0]>=48&&r[1]&&r[2]>=0,"general rail "+key+" inaccessible "+width+" "+JSON.stringify(r));
+   const id="#"+key+"-rail";
+   await page.$eval(id,e=>e.scrollIntoView({block:"center",behavior:"instant"}));
+   // Scroll and ResizeObserver settle on a later frame; verify the real
+   // hit target, not simply whether the native range has a client rect.
+   const measure=e=>{const b=e.getBoundingClientRect(),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return {width:b.width,height:b.height,hit:hit===e,obstruction:hit?.id||hit?.className?.baseVal||hit?.className,top:b.top,tab:e.tabIndex};};
+   await page.waitForFunction(id=>{const e=document.querySelector(id),b=e.getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e},{polling:100,timeout:3000},id).catch(()=>{});
+   const r=await page.$eval(id,measure);assert.ok(r.width>=40&&r.height>=70&&r.hit&&r.tab>=0,"general rail "+key+" inaccessible "+width+" "+JSON.stringify(r));
   }
   console.log("V2_GENERAL_VIEWPORT",width,height,"PASS");
  }
@@ -258,6 +274,20 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.notEqual(await val(id),before,"restored rail "+key+" did not edit");
   await page.$eval("#undo",e=>e.click());assert.equal(await val(id),before,"restored rail "+key+" undo");
  }
+ await page.click("#reset");
+ await page.click("[aria-label=表示設定]");
+ const selectSetting=async(id,value)=>page.$eval(id,(e,value)=>{e.value=value;e.dispatchEvent(new Event("change",{bubbles:true}))},String(value));
+ await selectSetting("#processing-engine","auto");assert.match(await page.$eval("#engine-auto-result",e=>e.textContent),/B ·/);
+ await selectSetting("#harmonic-count",24);await selectSetting("#decimal-digits",3);
+ await page.click("[aria-label=表示設定]");
+ await type("#f-hz","400.12345");assert.equal(await val("#f-hz"),400.12345);assert.equal(await page.$eval("#f-hz",e=>e.value),"400.123");
+ if(!await page.$eval(".harmonics",e=>e.open))await page.click(".harmonics summary");
+ // Native details toggle events are dispatched asynchronously. Wait for
+ // the actual table content, not merely the reflected open attribute.
+ await page.waitForFunction(()=>document.querySelector(".harmonics").open&&document.querySelectorAll("#rows tr").length===24,{polling:100,timeout:5000});
+ await type("#a-percent","100");assert.match(await page.$eval("#engine-auto-result",e=>e.textContent),/A ·/);
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{polling:100});
+ assert.equal(await page.$eval("#processing-engine",e=>e.value),"auto");assert.equal(await page.$eval("#harmonic-count",e=>e.value),"24");assert.equal(await page.$eval("#decimal-digits",e=>e.value),"3");assert.equal(await val("#f-hz"),400.12345);
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });
