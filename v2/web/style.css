@@ -43,11 +43,6 @@ main{display:grid;grid-template-columns:minmax(240px,1fr) minmax(300px,1.8fr) mi
 .parameter-group .parameter{border-bottom:0}
 .compact-group label{display:flex;justify-content:space-between;align-items:center;font-size:11px}
 .mapping select{background:#1e252c;color:#b9d7d0;max-width:125px;border:1px solid #39434c;font:inherit;padding:2px}
-.parameter.compact-parameter{display:flex;align-items:center;gap:2px;min-width:0;flex-wrap:wrap;padding-bottom:1px}
-.compact-parameter .param-head{flex:1;min-width:0}
-.compact-parameter .range-stepper{display:flex;gap:1px;flex:none;position:relative}
-.compact-parameter .range-stepper input{position:absolute;width:1px;height:1px;min-height:0;opacity:0;pointer-events:none;clip-path:inset(50%);}
-.compact-parameter .range-stepper button{min-height:25px;width:23px;padding:0}
 @media(min-width:440px) and (max-width:650px){.mapping-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.mapping-groups>.parameter-group:last-child{grid-column:1/-1}}
 .visual .section-heading{gap:3px}
 .visual .graph-scale{margin-left:auto;padding:0;gap:2px;white-space:nowrap}
