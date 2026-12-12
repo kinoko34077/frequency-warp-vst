@@ -53,7 +53,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.evaluate(()=>{localStorage.clear();sessionStorage.clear()});await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
   const click=async id=>{await page.$eval(id,el=>el.scrollIntoView({block:"center"}));if(touch)await page.tap(id);else await page.click(id);};
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
-  assert.equal(await page.$$eval("main input[type=range]",e=>e.filter(x=>x.getClientRects().length&&!x.closest(".compact-parameter")).length),6);
+  // Required direct manipulation, not an arbitrary total number of bars.
+  for(const key of ["f","v","m","n","s","move","a","anchor","p","q"]){
+   const rail=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return {width:b.width,hit:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,hidden:e.getAttribute("aria-hidden"),tab:e.tabIndex};});
+   assert.ok(rail.width>=48&&rail.hit&&rail.hidden!=="true"&&rail.tab>=0,"required rail "+key+" inaccessible at "+width+" "+JSON.stringify(rail));
+  }
   assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every(x=>Math.abs(x.y-r[0].y)<1&&x.width>20)&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
   assert.ok(await page.$eval("#graph-log",e=>e.getBoundingClientRect().width<=115),"compact log rail");
   const axisPosition=await page.evaluate(()=>{
@@ -209,8 +213,10 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.notEqual(await val("#move-hz"),u0);await page.click("#undo");assert.equal(await val("#move-hz"),u0);
  for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1365,900]]){
   await page.setViewport({width,height});const overflow=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1?[]:[...document.querySelectorAll("body *")].filter(e=>{const b=e.getBoundingClientRect();return b.width&&b.right>innerWidth+1}).slice(0,12).map(e=>[e.id||e.className?.baseVal||e.className,e.getBoundingClientRect().right]));assert.deepEqual(overflow,[],"general horizontal overflow "+width);
-  const r=await page.$eval("#a-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return [b.width,document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e]});
-  assert.ok(r[0]>=48&&r[1],"general rail inaccessible "+width);
+  for(const key of ["a","low","high","anchor","p","q","reflection","decay"]){
+   const r=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return [b.width,document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,e.tabIndex]});
+   assert.ok(r[0]>=48&&r[1]&&r[2]>=0,"general rail "+key+" inaccessible "+width+" "+JSON.stringify(r));
+  }
   console.log("V2_GENERAL_VIEWPORT",width,height,"PASS");
  }
  assert.equal(await page.evaluate(()=>{const ids=[...document.querySelectorAll("[id]")].map(e=>e.id);return new Set(ids).size===ids.length}),true);
@@ -242,6 +248,16 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.ok(await page.evaluate(el=>el===document.querySelector("#move-hz"),move));
  await type("#q-percent","1");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);await type("#move-hz","-700");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);
  await page.click("#reset");
+ // Each restored rail must actually edit its value through the shared
+ // control owner, keep one undo, and not just exist in the DOM.
+ if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");
+ for(const [key,id,direction] of [["anchor","#anchor-hz","ArrowRight"],["p","#p-percent","ArrowLeft"],["q","#q-percent","ArrowLeft"],["decay","#decay-percent","ArrowRight"],["m","#denominator","ArrowRight"],["n","#first","ArrowRight"]]){
+  const before=await val(id);
+  await page.$eval("#"+key+"-rail",e=>e.scrollIntoView({block:"center"}));
+  await page.focus("#"+key+"-rail");await page.keyboard.press(direction);
+  assert.notEqual(await val(id),before,"restored rail "+key+" did not edit");
+  await page.$eval("#undo",e=>e.click());assert.equal(await val(id),before,"restored rail "+key+" undo");
+ }
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });
