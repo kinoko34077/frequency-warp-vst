@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {switchAudioRoute,settleAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory} from "./audio-route.mjs";
+import {switchAudioRoute,settleAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory,bindAudioSessionActivation} from "./audio-route.mjs";
 test("direct and media routes use complementary gains",()=>{
  const param=()=>({value:1,last:null,
   cancelScheduledValues(t){this.cancel=t;},
@@ -46,4 +46,12 @@ test("active ownership transfer and explicit disposal remain local",()=>{
  b.dispose();assert.deepEqual(calls.slice(-2),[["state","none"],["meta",null]]);
  let category="auto",writes=0;const audioSession={get type(){return category},set type(v){category=v;writes++}};
  requestAudioPlaybackCategory(audioSession);requestAudioPlaybackCategory(audioSession);assert.equal(writes,1);
+});
+
+test("session interruption recovery only responds to active and is detached locally",()=>{
+ const session=new EventTarget();session.state="interrupted";let resumes=0;
+ const detach=bindAudioSessionActivation(session,()=>resumes++);
+ session.dispatchEvent(new Event("statechange"));assert.equal(resumes,0);
+ session.state="active";session.dispatchEvent(new Event("statechange"));assert.equal(resumes,1);
+ detach();session.dispatchEvent(new Event("statechange"));assert.equal(resumes,1);
 });

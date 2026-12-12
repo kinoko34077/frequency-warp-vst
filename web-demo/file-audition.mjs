@@ -4,7 +4,7 @@
 import {probeLocalAudio} from "./local-audio-source.mjs";
 import {createPlaybackFeedback} from "./playback-feedback.mjs";
 import {auditionFeedbackView} from "./audition-feedback-view.mjs";
-import {switchAudioRoute,settleAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory} from "./audio-route.mjs";
+import {switchAudioRoute,settleAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory,bindAudioSessionActivation} from "./audio-route.mjs";
 const format=t=>{t=Math.max(0,Number.isFinite(t)?t:0);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
 const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
  let timeout;
@@ -239,10 +239,9 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   if(p.mediaElement?.paused)startBridge(p,op);
   refresh();
  }
- const audioSession=navigator.audioSession,restoreSession=()=>{if(audioSession?.state==="active")restoreRoute(true);};
- audioSession?.addEventListener?.("statechange",restoreSession);
+ const detachAudioSession=bindAudioSessionActivation(navigator.audioSession,()=>restoreRoute(true));
  document.addEventListener("visibilitychange",restoreRoute);window.addEventListener("pageshow",restoreRoute);
  window.addEventListener("dragover",drop);window.addEventListener("drop",drop);
  refresh();
- return {update(){apply(active)},dispose({documentClosing=false}={}){closed=true;pending?.abort();mediaControls.dispose({documentClosing});dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);audioSession?.removeEventListener?.("statechange",restoreSession);void ctx?.close()}};
+ return {update(){apply(active)},dispose({documentClosing=false}={}){closed=true;pending?.abort();mediaControls.dispose({documentClosing});dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);detachAudioSession();void ctx?.close()}};
 }

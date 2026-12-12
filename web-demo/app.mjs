@@ -2,7 +2,7 @@ import {QUALITY,mixWet} from "./dsp.mjs";
 import {frequencyFromSlider,sliderFromFrequency,sliderPositionFromFrequency,holdFromFrequency,drawCrusherPreview} from "./crusher-visual.mjs";
 import {drawFrequencyGraph} from "./graph.mjs";
 import {mountDualThumb} from "./dual-thumb.mjs";
-import {switchAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory} from "./audio-route.mjs";
+import {switchAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory,bindAudioSessionActivation} from "./audio-route.mjs";
 import {engineForInbandCurve} from "./engine-policy.mjs";
 import {canExportChannels} from "./export-policy.mjs";
 import {encodePcm16Wav} from "./wav-stream-writer.mjs";
@@ -967,6 +967,11 @@ const mediaControls=bindAudioMediaSession({
  commands:{play:()=>play(state.player?.mode||"wet",state.seek),pause:()=>stop(),stop:()=>stop(),seekto:seek}
 });
 function mediaStatus(playing){mediaControls.update({playing,title:state.name||"Frequency Warp"});}
+const detachAudioSession=bindAudioSessionActivation(navigator.audioSession,()=>{
+ const p=state.player,ctx=state.ctx,element=$("#background-output");if(!p||!ctx)return;
+ if(ctx.state!=="running")void ctx.resume().catch(()=>{});
+ if(element?.srcObject&&element.paused&&!p.bridgeInternalPause)void element.play().catch(()=>{if(state.player===p)switchAudioRoute(p,ctx,false);});
+});
 async function mediaBridge(player){
   const element=$("#background-output");
   if(!element||!state.ctx?.createMediaStreamDestination)return;
@@ -1604,7 +1609,7 @@ controls.stop.addEventListener("click",()=>{
   void stop();
 });
 window.addEventListener("resize",()=>{drawCurve();drawAudio();});
-window.addEventListener("pagehide",event=>{if(event.persisted)return;if(state.rebuildTimer)clearTimeout(state.rebuildTimer);mediaControls.dispose({documentClosing:true});void stop({documentClosing:true});if(state.offlineWorker)state.offlineWorker.terminate();});
+window.addEventListener("pagehide",event=>{if(event.persisted)return;if(state.rebuildTimer)clearTimeout(state.rebuildTimer);detachAudioSession();mediaControls.dispose({documentClosing:true});void stop({documentClosing:true});if(state.offlineWorker)state.offlineWorker.terminate();});
 // Cold-start audio decode on iOS can stall after the file picker closes.
 // A single OfflineAudioContext promise with a 45s timeout produced the
 // reported "loading forever" appearance; do not require a second picker tap.

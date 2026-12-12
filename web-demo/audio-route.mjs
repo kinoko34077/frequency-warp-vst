@@ -69,3 +69,11 @@ export function bindAudioMediaSession({session,commands={},createMetadata}={}){
 export function requestAudioPlaybackCategory(session){
  try{if(session&&session.type!=="playback")session.type="playback";}catch{}
 }
+
+// AudioSession is optional and browser-owned. Recover only an explicitly
+// retained local play intent when the OS reports the session active again.
+export function bindAudioSessionActivation(session,onActive){
+ const listener=()=>{if(session?.state==="active")onActive();};
+ session?.addEventListener?.("statechange",listener);
+ return ()=>session?.removeEventListener?.("statechange",listener);
+}

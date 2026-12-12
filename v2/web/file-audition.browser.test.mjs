@@ -133,10 +133,14 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await degraded.waitForFunction(()=>document.querySelector("#audio-wet").getAttribute("aria-pressed")==="true",{timeout:15000});
   // Keep two real players active, then retire one document. The surviving
   // player must preserve its source clock and actual PCM output.
+  // Puppeteer pointer helpers depend on a foreground painting frame.
+  await page.bringToFront();
   await page.$eval("#audio-seek",e=>{e.value="0";e.dispatchEvent(new Event("change",{bubbles:true}))});
   await page.click("#audio-play");await waitTone(512,1664);
   const beforeClose=await page.$eval("audio",e=>e.currentTime);
+  await degraded.bringToFront();
   await degraded.close();
+  await page.bringToFront();
   await page.waitForFunction(t=>{const e=document.querySelector("audio");return !e.paused&&e.currentTime>t+.15},{polling:100,timeout:5000},beforeClose);
   await waitTone(512,1664);
   await page.click("#audio-play");
