@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,preciseView,
+import {compactView,compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,preciseView,
  semitonesToRatio,ratioToSemitones} from "./parameter-units.mjs";
 test("canonical Hz <-> note+cents uses a stable A4 reference and direct decimal cents",()=>{
  assert.equal(noteCentsToHz("A4"),440);
@@ -67,3 +67,5 @@ test("explicit precision is round-trip numeric text and parseable tiny cent text
  assert.equal(Number(preciseView(999.1234567890123,"hz",{id:"low"})),999.1234567890123);
  assert.equal(preciseView(1e-200,"hz",{id:"low"}),"1e-200");
 });
+
+test("display precision is optional and preserves signed nonzero and percent conventions",()=>{assert.equal(compactView(400.12345,"hz",{displayDigits:3}),"400.123");assert.equal(compactView(400.12345,"hz",{displayDigits:1}),"400.1");assert.equal(compactView(0.123456,"ratio",{displayDigits:3}),"0.123");assert.equal(compactView(1,"percent",{toRail:()=>0.123456,displayDigits:3}),"12.3");assert.notEqual(compactView(0.00001,"hz",{displayDigits:1}),"0");});

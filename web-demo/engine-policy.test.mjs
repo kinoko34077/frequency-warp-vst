@@ -39,3 +39,5 @@ test("display scaling must not affect DSP auto A/B selection",()=>{
   const sampled=f=>1100-f;
   assert.equal(engineForInbandCurve(base,sampled),0);
 });
+
+test("batch and scalar auto selection agree, including wide finite coordinates",()=>{const base={low:100,high:1000},curve=f=>1100-f;assert.equal(engineForInbandCurve(base,null,fs=>fs.map(curve)),engineForInbandCurve(base,curve));assert.equal(engineForInbandCurve({low:1e305,high:1e308},null,fs=>fs.map(f=>1.01e308-f)),0);});
