@@ -251,7 +251,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Each restored rail must actually edit its value through the shared
  // control owner, keep one undo, and not just exist in the DOM.
  if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");
- for(const [key,id,direction] of [["anchor","#anchor-hz","ArrowRight"],["p","#p-percent","ArrowLeft"],["q","#q-percent","ArrowLeft"],["decay","#decay-percent","ArrowRight"],["m","#denominator","ArrowRight"],["n","#first","ArrowRight"]]){
+ for(const [key,id,direction] of [["anchor","#anchor-hz","ArrowRight"],["p","#p-percent","ArrowLeft"],["q","#q-percent","ArrowLeft"],["decay","#decay-percent","ArrowRight"],["m","#interval","ArrowRight"],["n","#first","ArrowRight"]]){
   const before=await val(id);
   await page.$eval("#"+key+"-rail",e=>e.scrollIntoView({block:"center"}));
   await page.focus("#"+key+"-rail");await page.keyboard.press(direction);
