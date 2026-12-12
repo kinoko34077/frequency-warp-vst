@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {readFile} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
 import puppeteer from "puppeteer-core";
 test("local WAV through actual shared Worklet: position, revision, dry/wet and source retention",async()=>{
  const live=process.env.WARP_ENTRY_URL?.trim(),url=live?live.replace(/\/$/,"")+"/v2/":"http://127.0.0.1:8769/v2/";
@@ -108,17 +109,24 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   // A native-playable compressed file must not depend on a second decoder
   // or on successful DSP initialization. Force both failures separately.
   const degraded=await browser.newPage();
-  let rejectDSP=true;
   await degraded.evaluateOnNewDocument(()=>{
-   const original=AudioWorklet.prototype.addModule;
-   AudioWorklet.prototype.addModule=function(url,options){if(window.__rejectDSP!==false)return Promise.reject(Error("simulated DSP fetch failure"));return original.call(this,url,options);};
+   const getter=Object.getOwnPropertyDescriptor(BaseAudioContext.prototype,"audioWorklet");
+   const seen=new WeakSet();
+   Object.defineProperty(BaseAudioContext.prototype,"audioWorklet",{...getter,get(){
+    const worklet=getter.get.call(this);
+    if(!seen.has(worklet)){
+     seen.add(worklet);const original=worklet.addModule.bind(worklet);
+     worklet.addModule=(...args)=>window.__rejectDSP!==false?Promise.reject(Error("simulated DSP fetch failure")):original(...args);
+    }
+    return worklet;
+   }});
   });
   await degraded.setRequestInterception(true);
   degraded.on("request",req=>{if(req.url().includes("mediabunny-1.66.1.mjs"))req.abort("failed");else req.continue()});
   await degraded.goto(url);await degraded.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
-  await degraded.click("#audio-open").catch(()=>{});
-  await degraded.evaluate(bytes=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"native-only.mp3",{type:"audio/mpeg"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))},encoded);
-  await degraded.waitForFunction(()=>document.querySelector("#audio-name").textContent==="native-only.mp3"&&!document.querySelector("#audio-play").disabled,{timeout:20000});
+  const [chooser]=await Promise.all([degraded.waitForFileChooser(),degraded.click("#audio-open")]);
+  await chooser.accept([fileURLToPath(new URL("./fixtures/512hz-stereo.mp3",import.meta.url))]);
+  await degraded.waitForFunction(()=>document.querySelector("#audio-name").textContent==="512hz-stereo.mp3"&&!document.querySelector("#audio-play").disabled,{timeout:20000});
   assert.equal(await degraded.$eval("#audio-dry",e=>e.getAttribute("aria-pressed")),"true");
   await degraded.evaluate(()=>window.__rejectDSP=false);
   await degraded.click("#audio-play");await degraded.waitForFunction(()=>!document.querySelector("audio").paused&&document.querySelector("audio").currentTime>0.1,{timeout:10000});

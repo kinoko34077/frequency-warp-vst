@@ -19,7 +19,7 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
 });
 export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{},onContextRate=()=>{}}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
- let ctx=null,core=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false,priorAudioSessionType;
+ let ctx=null,core=null,worklet=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false,priorAudioSessionType;
  const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),general:g.geometryArgs}};
  const view=()=>{
   const p=active,media=p?.media;
@@ -47,8 +47,9 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   return ctx;
  }
  function prepare(){
-  if(!core)core=Promise.all([ctx.audioWorklet.addModule(new URL("./realtime.worklet.js",import.meta.url)),fetch(new URL("./dsp_core.wasm",import.meta.url)).then(r=>{if(!r.ok)throw Error("DSP読込失敗");return r.arrayBuffer()})]).then(([,bytes])=>bytes).catch(e=>{core=null;throw e});
-  return core;
+  if(!worklet)worklet=Promise.resolve().then(()=>ctx.audioWorklet.addModule(new URL("./realtime.worklet.js",import.meta.url))).catch(e=>{worklet=null;throw e});
+  if(!core)core=fetch(new URL("./dsp_core.wasm",import.meta.url)).then(r=>{if(!r.ok)throw Error("DSP読込失敗");return r.arrayBuffer()}).catch(e=>{core=null;throw e});
+  return Promise.all([worklet,core]).then(([,bytes])=>bytes);
  }
  function dispose(p){
   if(!p)return;
@@ -82,7 +83,11 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   if(p.disposed||signal.aborted||p.node||p.preparing)return;
   p.preparing=true;
   try{
-   const bytes=await prepare();if(p.disposed||signal.aborted)throw Error("読込取消");
+   // Bound this attempt without invalidating a shared in-flight resource.
+   // A late successful fetch can still serve a later explicit retry.
+   let timer;
+   const bytes=await Promise.race([prepare(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("変換資源の準備が時間切れです")),10000)})]).finally(()=>clearTimeout(timer));
+   if(p.disposed||signal.aborted)throw Error("読込取消");
    const channels=p.channels;
    p.node=new AudioWorkletNode(ctx,"frequency-warp-rust",{numberOfInputs:1,numberOfOutputs:2,outputChannelCount:[channels,channels],channelCount:channels,channelCountMode:"explicit"});
    p.source.connect(p.node);p.node.connect(p.wet,0);p.node.connect(p.dry,1);
@@ -129,15 +134,21 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   try{
    await waitMedia(media,signal);
    if(!(Number.isFinite(media.duration)&&media.duration>0))throw Error("音源の長さが不明です");
+   // Probe is opportunistic: it must not leave a native-playable source
+   // waiting on a codec worker or on a permission that never resolves.
+   const probeAbort=new AbortController(),cancelProbe=()=>probeAbort.abort();
+   signal.addEventListener("abort",cancelProbe,{once:true});
+   let timer;
    try{
-    const meta=await probeLocalAudio(blob,{signal});
+    const meta=await Promise.race([probeLocalAudio(blob,{signal:probeAbort.signal}),new Promise((_,reject)=>{
+     timer=setTimeout(()=>{probeAbort.abort();reject(Error("補助音源情報の取得中断"));},2000);
+    })]);
     p.channels=meta.channels;p.sourceRate=meta.sampleRate;
    }catch(e){
     if(signal.aborted||media.error)throw e;
-    // Native media has accepted this file; use the browser's standard
-    // two-channel mix rather than invent source channel metadata.
     p.channels=2;
-   }
+   }finally{clearTimeout(timer);signal.removeEventListener("abort",cancelProbe);}
+   if(signal.aborted||media.error)throw Error("音源の読込が中断されました");
    p.source=ctx.createMediaElementSource(media);
    p.dry=ctx.createGain();p.wet=ctx.createGain();p.fallback=ctx.createGain();p.master=ctx.createGain();
    p.master.gain.value=0;p.dry.gain.value=0;p.wet.gain.value=0;p.fallback.gain.value=0;
