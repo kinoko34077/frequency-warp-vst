@@ -433,7 +433,7 @@ async function boot(){
   if(Object.keys(visual).every(k=>visual[k]===audioVisual[k]))return;
   audioVisual=visual;audioVisualRevision++;renderGraph();
  }});
- window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
+ window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose({documentClosing:true})});
  $("status").textContent=restored?"設定を復元 · 音源を選択":"周波数写像・音源試聴";render();if(restored&&!("geometry" in raw.state))save();document.documentElement.dataset.v2Boot="ready";
 }
 export const bootResult=boot().then(()=>({ok:true})).catch(err=>{

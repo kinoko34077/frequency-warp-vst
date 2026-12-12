@@ -4,7 +4,7 @@
 import {probeLocalAudio} from "./local-audio-source.mjs";
 import {createPlaybackFeedback} from "./playback-feedback.mjs";
 import {auditionFeedbackView} from "./audition-feedback-view.mjs";
-import {switchAudioRoute,settleAudioRoute,bindAudioMediaSession} from "./audio-route.mjs";
+import {switchAudioRoute,settleAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory,bindAudioSessionActivation} from "./audio-route.mjs";
 const format=t=>{t=Math.max(0,Number.isFinite(t)?t:0);return Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0")};
 const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
  let timeout;
@@ -19,7 +19,7 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
 });
 export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{},onContextRate=()=>{}}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
- let ctx=null,core=null,worklet=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false,priorAudioSessionType;
+ let ctx=null,core=null,worklet=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
  const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),general:g.geometryArgs}};
  const view=()=>{
   const p=active,media=p?.media;
@@ -187,7 +187,6 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   // MediaSession pause/stop is the explicit transport command. A bridge
   // pause is also emitted by OS route negotiation, notably in background.
   el.onpause=()=>{if(p!==active||p.bridgeInternalPause||!p.playIntent)return;
-    if(navigator.mediaSession?.playbackState==="paused"){stop(p);return;}
     if(document.hidden&&navigator.audioSession?.state==="interrupted"){notice="OSによる音声中断 · 再生意図を保持";refresh();return;}
     fallback();
   };
@@ -202,7 +201,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   p.start=p.media.currentTime;p.node?.port.postMessage({type:"reset"});gate(p,1);
   // Both calls are made in the initiating gesture, without an awaited
   // rebuild between activation and the browser's native play request.
-  try{if(navigator.audioSession&&navigator.audioSession.type!=="playback"){priorAudioSessionType??=navigator.audioSession.type;navigator.audioSession.type="playback";}}catch{}
+  requestAudioPlaybackCategory(navigator.audioSession);
   const resumed=ctx.resume(),playing=p.media.play();startBridge(p,op);mediaState();
   if(p.directDry&&!p.node)void resumed.then(()=>attachDSP(p)).catch(()=>{});
   Promise.all([resumed,playing]).catch(e=>{if(p===active&&op===p.op){p.playIntent=false;p.media.pause();gate(p,0);notice="再生失敗: "+e.message;refresh()}});
@@ -231,17 +230,18 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  seek.onchange=()=>{dragging=false;jump(Number(seek.value))};
  seek.onpointercancel=()=>{dragging=false;view()};
  function drop(e){if(!e.dataTransfer?.types.includes("Files"))return;e.preventDefault();if(e.type==="drop")void load(e.dataTransfer.files[0])}
- function restoreRoute(){
+ function restoreRoute(resumeAfterInterruption=false){
   const p=active;if(!p?.playIntent||p.disposed||p.media.ended)return;
-  if(document.hidden){settleAudioRoute(p,ctx);return;}
+  if(document.hidden&&resumeAfterInterruption!==true){settleAudioRoute(p,ctx);return;}
   const op=p.op;
   if(ctx.state!=="running")void ctx.resume().catch(()=>{});
   if(p.media.paused&&!p.media.seeking)void p.media.play().catch(()=>{if(p===active&&p.op===op){notice="音声再開に失敗 · 再生操作で再開";refresh()}});
   if(p.mediaElement?.paused)startBridge(p,op);
   refresh();
  }
+ const detachAudioSession=bindAudioSessionActivation(navigator.audioSession,()=>restoreRoute(true));
  document.addEventListener("visibilitychange",restoreRoute);window.addEventListener("pageshow",restoreRoute);
  window.addEventListener("dragover",drop);window.addEventListener("drop",drop);
  refresh();
- return {update(){apply(active)},dispose(){closed=true;pending?.abort();mediaControls.dispose();dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);try{if(priorAudioSessionType!==undefined&&navigator.audioSession?.type==="playback")navigator.audioSession.type=priorAudioSessionType;}catch{}void ctx?.close()}};
+ return {update(){apply(active)},dispose({documentClosing=false}={}){closed=true;pending?.abort();mediaControls.dispose({documentClosing});dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);detachAudioSession();void ctx?.close()}};
 }
