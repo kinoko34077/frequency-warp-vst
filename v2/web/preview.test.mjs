@@ -55,10 +55,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow "+width);
   // Required direct manipulation, not an arbitrary total number of bars.
   for(const key of ["f","v","m","n","s","move","a","anchor","p","q"]){
-   const rail=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return {width:b.width,hit:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,hidden:e.getAttribute("aria-hidden"),tab:e.tabIndex};});
-   assert.ok(rail.width>=48&&rail.hit&&rail.hidden!=="true"&&rail.tab>=0,"required rail "+key+" inaccessible at "+width+" "+JSON.stringify(rail));
+   const rail=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return {width:b.width,height:b.height,hit:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,hidden:e.getAttribute("aria-hidden"),tab:e.tabIndex};});
+   assert.ok(rail.width>=40&&rail.height>=70&&rail.hit&&rail.hidden!=="true"&&rail.tab>=0,"required rail "+key+" inaccessible at "+width+" "+JSON.stringify(rail));
   }
-  assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every(x=>Math.abs(x.y-r[0].y)<1&&x.width>20)&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
+  assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every((x,i)=>x.width>20&&(i===0||x.y>r[i-1].y))&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
+  assert.ok(await page.$eval("#v-control",e=>{const rail=e.querySelector("input[type=range]"),b=rail.getBoundingClientRect(),name=e.querySelector(".param-label").getBoundingClientRect(),values=e.querySelector(".param-values").getBoundingClientRect();return rail.getAttribute("aria-orientation")==="vertical"&&b.height>b.width&&name.bottom<=b.top&&values.top>=b.bottom&&e.getBoundingClientRect().width<=80;}),"compact vertical strip "+width);
   assert.ok(await page.$eval("#graph-log",e=>e.getBoundingClientRect().width<=115),"compact log rail");
   const axisPosition=await page.evaluate(()=>{
    const graph=document.querySelector("#graph"),area=document.querySelector("#graph-bg"),m=graph.getScreenCTM(),at=(x,y)=>{const p=graph.createSVGPoint();p.x=x;p.y=y;return p.matrixTransform(m)},center=id=>{const b=document.getElementById(id).getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}},l=at(+area.getAttribute("x"),+area.getAttribute("y")),r=at(+area.getAttribute("x") + +area.getAttribute("width"),+area.getAttribute("y") + +area.getAttribute("height"));
@@ -67,7 +68,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   });assert.ok(axisPosition.ok,"axis-end button position "+width+" "+JSON.stringify(axisPosition));
   await click("[aria-label=操作ヘルプ]");assert.ok(await page.$eval(".quick-help",e=>e.closest("details").open));await click("#reset");assert.ok(await page.$eval(".quick-help",e=>!e.closest("details").open));
   await page.$eval("#v-rail",e=>e.scrollIntoView({block:"center"}));
-  assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=48&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
+  assert.ok(await page.$eval("#v-rail",e=>{const r=e.getBoundingClientRect();return r.width>=40&&r.height>=70&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;}),"rail inaccessible "+width);
   assert.equal(await val("#v-hz"),87.5);assert.equal(await val("#move-hz"),0);assert.equal(await val("#first"),4);
   const before=await grid();
   await click("#v-control .range-step[data-range-step=plus]");assert.ok(await val("#v-hz")>87.5);assert.equal(await grid(),before);
@@ -116,7 +117,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.mouse.move(plus.x,plus.y);await page.mouse.down();await new Promise(r=>setTimeout(r,650));await page.mouse.up();
  assert.ok(await val("#v-hz")>87.6,"hold must repeat");
  await page.click("#undo");assert.equal(await val("#v-hz"),87.5);
- const rail=await center("#v-rail");await page.mouse.move(rail.x-rail.w*.2,rail.y);await page.mouse.down();await page.mouse.move(rail.x+rail.w*.25,rail.y,{steps:25});await page.mouse.up();
+ const rail=await center("#v-rail");await page.mouse.move(rail.x,rail.y+rail.h*.2);await page.mouse.down();await page.mouse.move(rail.x,rail.y-rail.h*.25,{steps:25});await page.mouse.up();
  assert.notEqual(await val("#v-hz"),87.5);await page.click("#undo");assert.equal(await val("#v-hz"),87.5);
  // Existing wheel, cancellation restores all linked state, not just one value.
  await page.focus("#slope");await page.keyboard.down("Alt");await page.keyboard.press("ArrowDown");await page.keyboard.up("Alt");
@@ -215,7 +216,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.setViewport({width,height});const overflow=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1?[]:[...document.querySelectorAll("body *")].filter(e=>{const b=e.getBoundingClientRect();return b.width&&b.right>innerWidth+1}).slice(0,12).map(e=>[e.id||e.className?.baseVal||e.className,e.getBoundingClientRect().right]));assert.deepEqual(overflow,[],"general horizontal overflow "+width);
   for(const key of ["a","low","high","anchor","p","q","reflection","decay"]){
    const r=await page.$eval("#"+key+"-rail",e=>{e.scrollIntoView({block:"center"});const b=e.getBoundingClientRect();return [b.width,document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===e,e.tabIndex]});
-   assert.ok(r[0]>=48&&r[1]&&r[2]>=0,"general rail "+key+" inaccessible "+width+" "+JSON.stringify(r));
+   assert.ok(r[0]>=40&&r[1]&&r[2]>=0,"general rail "+key+" inaccessible "+width+" "+JSON.stringify(r));
   }
   console.log("V2_GENERAL_VIEWPORT",width,height,"PASS");
  }

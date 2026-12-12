@@ -19,16 +19,17 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
-export function mountParameterControl({root,key,label,compact=false,binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value}){
+export function mountParameterControl({root,key,label,compact=false,orientation="horizontal",binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className=compact?"parameter compact-parameter":"parameter";
+ if(orientation==="vertical")root.classList.add("vertical-parameter");
  const head=doc.createElement("div");head.className="param-head";
  const name=doc.createElement("span");name.className="param-label";name.textContent=label;
  const main=doc.createElement("span");main.className="param-values";
  head.append(name,main);root.append(head);
  const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;head.append(outsideHint);
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
- const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);if(compact){slider.tabIndex=-1;slider.setAttribute("aria-hidden","true");}
+ const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);slider.setAttribute("aria-orientation",orientation);if(compact){slider.tabIndex=-1;slider.setAttribute("aria-hidden","true");}
  root.append(slider,message);
  const fields=[],drafts=new Map();let pointer=null,keys=false,stepPointer=null,stepPending=false;
  function viewValue(unit,exact=false){
@@ -119,7 +120,7 @@ export function mountParameterControl({root,key,label,compact=false,binding,view
  const changeRail=e=>{
   const p=Number(slider.value);let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
-  else if(snapPolicyForUnit(d,binding.unit)?.enabled&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect().width),unit:binding.unit});
+  else if(snapPolicyForUnit(d,binding.unit)?.enabled&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect()[orientation==="vertical"?"height":"width"]),unit:binding.unit});
   if(!propose(key,v))message.textContent=errorMessage();else message.textContent="";
   refresh();
  };
