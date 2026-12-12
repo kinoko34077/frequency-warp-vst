@@ -6,6 +6,7 @@
 import {readFile,copyFile,mkdir,rm,writeFile} from "node:fs/promises";
 import {resolve,join,dirname,relative,isAbsolute,sep,posix} from "node:path";
 import {fileURLToPath} from "node:url";
+import {createHash} from "node:crypto";
 
 const here=dirname(fileURLToPath(import.meta.url));
 const assetReference=/["']\.\/([A-Za-z0-9_./-]+\.(?:mjs|js|css|wasm|html|svg|png|jpe?g|webp|gif|ico|json|woff2?|txt|md))["']/gi;
@@ -64,6 +65,43 @@ export async function stageSite({sourceDir=here,outputDir=resolve("_site"),wasmP
   await writeFile(join(dest,".nojekyll"),"");
   return files;
 }
+/** Keep each v2 browser dependency graph under one content-addressed
+ * directory. The entry URL and storage origin stay stable; shared assets
+ * still have their original paths for legacy consumers. A cached document
+ * cannot silently load a different version of a module/WASM file.
+ * Copy only the actual v2 closure from the already validated artifact. */
+export async function stageRevisionGraph(outputDir,entry="v2/index.html"){
+ const root=resolve(outputDir),assets=new Map(),queue=[entry];
+ const refs=/["']((?:\.\.\/|\.\/)[A-Za-z0-9_./-]+\.(?:mjs|js|css|wasm|html|svg|png|jpe?g|webp|gif|ico|json|woff2?|txt|md))["']/gi;
+ const styles=/url\(\s*["']?((?:\.\.\/|\.\/)[A-Za-z0-9_./-]+\.(?:svg|png|jpe?g|webp|gif|ico|woff2?))["']?\s*\)/gi;
+ const pathFor=(from,reference)=>safePath(posix.normalize(posix.join(posix.dirname(from),reference)));
+ while(queue.length){
+  const name=queue.shift();if(assets.has(name))continue;
+  const data=await readFile(join(root,name));assets.set(name,data);
+  if(!/\.(?:mjs|js|css|html)$/.test(name))continue;
+  for(const pattern of [refs,styles]){
+   pattern.lastIndex=0;
+   for(const m of data.toString("utf8").matchAll(pattern))queue.push(pathFor(name,m[1]));
+  }
+ }
+ const hash=createHash("sha256");
+ for(const name of [...assets.keys()].sort()){
+  hash.update(name+"\0");hash.update(assets.get(name));hash.update("\0");
+ }
+ const revision=hash.digest("hex").slice(0,24),prefix="_assets/"+revision;
+ for(const [name,data] of assets){
+  if(name===entry)continue;
+  const file=join(root,prefix,name);await mkdir(dirname(file),{recursive:true});await writeFile(file,data);
+ }
+ const html=assets.get(entry).toString("utf8").replace(refs,(match,ref)=>{
+  const target=pathFor(entry,ref);
+  if(target===entry)return match;
+  const path=posix.relative(posix.dirname(entry),posix.join(prefix,target));
+  return match[0]+(path.startsWith(".")?path:"./"+path)+match.at(-1);
+ });
+ await writeFile(join(root,entry),html);
+ return {revision,assets:[...assets.keys()].sort()};
+}
 /** Joint entry graph: stage the v2 parent imports from their canonical root
  * source rather than copying common modules into v2 or maintaining a list. */
 export async function stageWorkbenchSite({sourceDir=here,v2SourceDir=resolve(here,"../v2/web"),outputDir=resolve("_site"),legacyWasmPath,mappingWasmPath}={}){
@@ -80,7 +118,8 @@ export async function stageWorkbenchSite({sourceDir=here,v2SourceDir=resolve(her
  }
  const root=await stageSite({sourceDir,outputDir,wasmPath:legacyWasmPath,extraEntries:[...rootEntries]});
  await stageSite({sourceDir:v2SourceDir,outputDir:join(outputDir,"v2"),wasmPath:mappingWasmPath});
- return {root,v2};
+ const release=await stageRevisionGraph(outputDir);
+ return {root,v2,release};
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{

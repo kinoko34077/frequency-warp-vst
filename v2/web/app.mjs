@@ -378,7 +378,7 @@ function graphKeys(e,index){
  }else if(vertical)step("s",dir);
 }
 async function boot(){
- const r=await fetch("./dsp_core.wasm");if(!r.ok)throw Error("WASM "+r.status);engine=(await WebAssembly.instantiate(await r.arrayBuffer(),{})).instance.exports;
+ const r=await fetch(new URL("./dsp_core.wasm",import.meta.url));if(!r.ok)throw Error("WASM "+r.status);engine=(await WebAssembly.instantiate(await r.arrayBuffer(),{})).instance.exports;
  const raw=storage.load();let initial=initialState(),restored=false;try{if(raw?.state){initial=migrate(raw.state,engine);resolve(engine,initial);restored=true}}catch{initial=initialState();}
  loadView(restored?raw:null);
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:save});
@@ -437,4 +437,14 @@ async function boot(){
  window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
  $("status").textContent=restored?"設定を復元 · 音源を選択":"周波数写像・音源試聴";render();if(restored&&!("geometry" in raw.state))save();document.documentElement.dataset.v2Boot="ready";
 }
-boot().catch(err=>{$("status").textContent="起動失敗: "+err.message;document.documentElement.dataset.v2Boot="failed";document.querySelectorAll("input,button").forEach(el=>el.disabled=true);});
+export const bootResult=boot().then(()=>({ok:true})).catch(err=>{
+ const reason=err?.message||String(err);
+ // An old cached entry with a newly loaded stable app is a known mixed
+ // version failure. A fresh document request preserves workspace storage.
+ if(!$("move-control")){
+  const url=new URL(location.href);
+  if(!url.searchParams.has("fw-reload")){url.searchParams.set("fw-reload",String(Date.now()));location.replace(url.href);return {ok:false,reason};}
+ }
+ $("status").textContent="起動失敗: "+reason;document.documentElement.dataset.v2Boot="failed";document.querySelectorAll("input,button").forEach(el=>el.disabled=true);
+ return {ok:false,reason};
+});
