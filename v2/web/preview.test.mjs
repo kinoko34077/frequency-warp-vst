@@ -169,7 +169,17 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#slope","2");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);assert.equal(await val("#v-hz"),110);assert.equal(await page.$eval("#spacing-link",e=>e.getAttribute("aria-pressed")),"true");assert.equal(await page.$eval("#goal-status",e=>e.textContent),"目標と不一致");await page.click("#goal-link");await page.click(".harmonics summary");await page.waitForFunction(()=>document.querySelector("#target-col").hidden&&document.querySelector("#rows tr")?.cells.length===4);assert.equal(await page.$eval("#rows tr",e=>e.cells.length),4);
  await page.click("#reset");await type("#f-hz","100");assert.ok(await page.$$eval("#points circle",e=>e.length)>6);await page.click("#reset");
  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.$eval("#m-rail",e=>e.scrollIntoView({block:"center"}));const beforeError=await rect("#m-rail");await type("#v-hz","-1");const afterError=await rect("#m-rail");assert.ok(beforeError.every((v,i)=>Math.abs(v-afterError[i])<1),"error shifted controls");await page.keyboard.press("Escape");
- await page.setViewport({width:1365,height:900,isMobile:false,hasTouch:false});await page.click("#reset");const tab=await browser.newPage();await tab.goto(url);await tab.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");await type("#v-hz","100");await type("#f-hz","440",tab);await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);await tab.reload();await tab.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await tab.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),440);await tab.close();
+ // A background tab may not receive requestAnimationFrame callbacks.
+ // Poll actual boot state independently of painting, without reloading
+ // again or accepting a failed boot. Report the real failure if present.
+ const waitBoot=async p=>{
+  try{
+   await p.waitForFunction(()=>["ready","failed"].includes(document.documentElement.dataset.v2Boot),{polling:100,timeout:30000});
+   const boot=await p.evaluate(()=>({state:document.documentElement.dataset.v2Boot,status:document.querySelector("#status")?.textContent,hidden:document.hidden,url:location.href}));
+   assert.equal(boot.state,"ready",JSON.stringify(boot));
+  }catch(e){throw Error("Tab boot: "+JSON.stringify(await p.evaluate(()=>({state:document.documentElement.dataset.v2Boot,status:document.querySelector("#status")?.textContent,hidden:document.hidden,url:location.href})).catch(()=>null)),{cause:e});}
+ };
+ await page.setViewport({width:1365,height:900,isMobile:false,hasTouch:false});await page.click("#reset");const tab=await browser.newPage();await tab.goto(url);await waitBoot(tab);await type("#v-hz","100");await type("#f-hz","440",tab);await page.reload();await waitBoot(page);assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);await tab.reload();await waitBoot(tab);assert.equal(await tab.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),440);await tab.close();
  // Keep-spacing drag stays on its visible constraint, without silently changing mode.
  await page.click("#reset");const pt0=await center("#handle-first"),track=await page.$eval("#goal-track",e=>e.getAttribute("visibility"));assert.equal(track,"visible");
  await page.mouse.move(pt0.x,pt0.y);await page.mouse.down();await page.mouse.move(pt0.x+30,pt0.y,{steps:8});await page.mouse.up();
