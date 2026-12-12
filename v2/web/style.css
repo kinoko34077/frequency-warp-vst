@@ -68,3 +68,40 @@ main{display:grid;grid-template-columns:minmax(240px,1fr) minmax(300px,1.8fr) mi
 .preferences h3{grid-column:1/-1;font-size:11px;margin:0;color:#a6eadb}
 .preferences output,.preferences small{grid-column:1/-1;line-height:1.4}
 .preferences select,.preferences input{background:#1e252c;color:inherit;border:1px solid #52616d;font:inherit;max-width:100%;padding:3px}
+
+/* Compact mixer strips. Native ranges retain the shared gesture, unit,
+   accessibility and history contracts. Only parameter rails are vertical. */
+main{--strip-width:76px;--fader-height:100px}
+.vertical-parameter.parameter{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:28px calc(var(--fader-height) + 48px) 24px 63px;justify-items:center;align-items:center;width:var(--strip-width);min-width:0;padding:0 2px 2px;border:0;border-right:1px solid #303940}
+.vertical-parameter .param-head{display:contents}
+.vertical-parameter .param-label{grid-row:1;grid-column:1;width:100%;text-align:center;white-space:normal;overflow-wrap:anywhere;line-height:1.15;font-size:11px}
+.vertical-parameter .range-stepper{grid-row:2;grid-column:1;display:grid;grid-template-columns:44px;grid-template-rows:24px var(--fader-height) 24px;gap:0;align-items:center;justify-items:center}
+.vertical-parameter .range-stepper input{grid-row:2;grid-column:1;writing-mode:vertical-lr;direction:rtl;width:44px;height:var(--fader-height);min-height:0;margin:0;touch-action:none}
+.vertical-parameter .range-stepper button{width:44px;height:24px;min-height:24px;padding:0;line-height:24px}
+.vertical-parameter .range-step[data-range-step=plus]{grid-row:1;grid-column:1}
+.vertical-parameter .range-step[data-range-step=minus]{grid-row:3;grid-column:1}
+.vertical-parameter .snap{grid-row:3;grid-column:1;min-height:24px;min-width:36px}
+.vertical-parameter .range-outside{grid-row:3;grid-column:1;font-size:10px}
+.vertical-parameter .param-values{grid-row:4;grid-column:1;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:21px;align-content:start;align-items:center;gap:0;width:100%;margin:0;height:63px;max-width:none}
+.vertical-parameter .param-values .inline-value{width:100%;height:21px;min-width:0;max-width:100%;font-size:11px;text-align:center;padding:0}
+.vertical-parameter .param-values .inline-value[data-view=note],.vertical-parameter .param-values .inline-value[data-view=signedNote],.vertical-parameter .param-values .inline-value[data-view=integer]{grid-column:1/-1}
+.vertical-parameter .param-values .inline-value[data-view=hz],.vertical-parameter .param-values .inline-value[data-view=percent],.vertical-parameter .param-values .inline-value[data-view=ratio]{text-align:right}
+.vertical-parameter .view-unit{font-size:10px;padding-right:1px}
+.vertical-parameter .param-message{bottom:0;left:0;right:auto;width:170px;max-width:calc(100vw - 20px);overflow-wrap:anywhere}
+.mapping .mapping-groups,#general-fields:not([hidden]),#goal-content{display:flex;flex-wrap:wrap;gap:4px;align-items:flex-start;justify-content:flex-start}
+.mapping .mapping-groups>.parameter-group,#general-fields>.parameter-group{display:grid;grid-template-columns:repeat(2,var(--strip-width));gap:0;align-items:start;min-width:0;width:max-content;border:0;border-left:1px solid #53616a;padding:0 0 2px 1px;flex:none}
+.mapping .mapping-groups>.parameter-group:last-child{grid-column:auto}
+.inversion-choice,#general-fields .mode-row{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;font-size:11px;gap:2px;padding:2px 1px;min-height:25px}
+#general-fields .band-group .mode-row{grid-row:2}
+#general-fields .formula{flex-basis:100%}
+.goal .frequency-link-row{display:grid;grid-template-columns:var(--strip-width) 24px var(--strip-width);gap:0;align-items:center;width:max-content;flex:none}
+.goal .frequency-link-row .chain{transform:none;justify-self:center}
+.goal #goal-content>.pair{display:grid;grid-template-columns:repeat(2,var(--strip-width));gap:0;flex:none}
+@media(max-width:650px){main{--strip-width:73px;--fader-height:86px}}
+@media(min-width:1051px){main{grid-template-columns:minmax(178px, .65fr) minmax(300px,1.6fr) minmax(318px,1fr)}}
+@media(max-height:549px){main{--fader-height:74px}}
+
+/* Leave a real interaction area below the pinned graph in portrait. */
+@media(max-width:650px) and (min-height:550px){html{scroll-padding-top:calc(35dvh + 68px)}}
+.vertical-parameter .snap{justify-self:start}.vertical-parameter .range-outside{justify-self:end}
+.vertical-parameter .range-stepper .range-step{height:24px}

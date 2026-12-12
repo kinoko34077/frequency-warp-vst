@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {compactView,compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,preciseView,
+import {compatibleUnits,noteCentsToHz,hzToNoteCents,parseView,formatView,preciseView,
  semitonesToRatio,ratioToSemitones} from "./parameter-units.mjs";
 test("canonical Hz <-> note+cents uses a stable A4 reference and direct decimal cents",()=>{
  assert.equal(noteCentsToHz("A4"),440);

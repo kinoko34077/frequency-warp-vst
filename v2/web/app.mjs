@@ -419,7 +419,7 @@ async function boot(){
   catch{cancel(key);controls[key].editUnit(unit);}
  };
  for(const k of keys){const c=configs[k];
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],orientation:"vertical",binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
  }
  $("processing-engine").onchange=e=>{processingEngine=e.target.value==="auto"?"auto":Number(e.target.value)===0?0:1;renderEngineChoice();audition?.update();save();};
  $("harmonic-count").onchange=e=>{tableCount=Number(e.target.value);if($("rows").closest("details").open)renderTable();save();};
@@ -456,7 +456,7 @@ async function boot(){
   if(Object.keys(visual).every(k=>visual[k]===audioVisual[k]))return;
   audioVisual=visual;audioVisualRevision++;renderGraph();
  }});
- window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose()});
+ window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose({documentClosing:true})});
  $("status").textContent=restored?"設定を復元 · 音源を選択":"周波数写像・音源試聴";render();if(restored&&!("geometry" in raw.state))save();document.documentElement.dataset.v2Boot="ready";
 }
 export const bootResult=boot().then(()=>({ok:true})).catch(err=>{

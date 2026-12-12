@@ -2,7 +2,7 @@ import {QUALITY,mixWet} from "./dsp.mjs";
 import {frequencyFromSlider,sliderFromFrequency,sliderPositionFromFrequency,holdFromFrequency,drawCrusherPreview} from "./crusher-visual.mjs";
 import {drawFrequencyGraph} from "./graph.mjs";
 import {mountDualThumb} from "./dual-thumb.mjs";
-import {switchAudioRoute} from "./audio-route.mjs";
+import {switchAudioRoute,bindAudioMediaSession,requestAudioPlaybackCategory,bindAudioSessionActivation} from "./audio-route.mjs";
 import {engineForInbandCurve} from "./engine-policy.mjs";
 import {canExportChannels} from "./export-policy.mjs";
 import {encodePcm16Wav} from "./wav-stream-writer.mjs";
@@ -854,7 +854,6 @@ $("#wave").addEventListener("keydown",event=>{
   refreshStatusSeek();
 });
 async function context(){
-  try{if(navigator.audioSession)navigator.audioSession.type="playback";}catch{}
   if(!state.ctx)state.ctx=new AudioContext();
   await state.ctx.resume();return state.ctx;
 }
@@ -962,25 +961,17 @@ function seek(seconds){
   p.master.gain.setTargetAtTime(1,now+.040,.02);
   message("波形位置 "+fmtTime(where)+" から再生します。","info");
 }
-function mediaStatus(playing){
-  const session=navigator.mediaSession;
-  if(!session)return;
-  try{
-    if(typeof MediaMetadata==="function")session.metadata=new MediaMetadata({title:state.name||"Frequency Warp"});
-    session.playbackState=playing?"playing":"paused";
-  }catch{}
-}
-function installMediaControls(){
-  const session=navigator.mediaSession;
-  if(!session?.setActionHandler)return;
-  for(const [name,fn] of [
-    ["play",()=>play(state.player?.mode||"wet",state.seek)],
-    ["pause",()=>stop()],
-    ["stop",()=>stop()],
-    ["seekto",event=>seek(event.seekTime||0)]
-  ])try{session.setActionHandler(name,fn);}catch{}
-}
-installMediaControls();
+const mediaControls=bindAudioMediaSession({
+ session:navigator.mediaSession,
+ createMetadata:title=>typeof MediaMetadata==="function"?new MediaMetadata({title}):null,
+ commands:{play:()=>play(state.player?.mode||"wet",state.seek),pause:()=>stop(),stop:()=>stop(),seekto:seek}
+});
+function mediaStatus(playing){mediaControls.update({playing,title:state.name||"Frequency Warp"});}
+const detachAudioSession=bindAudioSessionActivation(navigator.audioSession,()=>{
+ const p=state.player,ctx=state.ctx,element=$("#background-output");if(!p||!ctx)return;
+ if(ctx.state!=="running")void ctx.resume().catch(()=>{});
+ if(element?.srcObject&&element.paused&&!p.bridgeInternalPause)void element.play().catch(()=>{if(state.player===p)switchAudioRoute(p,ctx,false);});
+});
 async function mediaBridge(player){
   const element=$("#background-output");
   if(!element||!state.ctx?.createMediaStreamDestination)return;
@@ -997,13 +988,9 @@ async function mediaBridge(player){
     // a route failure. Rerouting a looping BufferSource here kept playing.
     element.onpause=()=>{
       if(state.player!==player||player.bridgeInternalPause)return;
-      // Browser audio elements can pause spontaneously during output-route
-      // negotiations. An unhidden element pause is NOT a user Pause command.
-      // The installed MediaSession pause handler is the primary transport stop;
-      // a hidden iOS document pause is its physical-control fallback.
-      if(document.visibilityState==="hidden" ||
-         navigator.mediaSession?.playbackState==="paused")void stop();
-      else fallback();
+      // Route negotiation and closing another tab can pause the bridge.
+      // Only an explicit transport/MediaSession command owns source stop.
+      fallback();
     };
     element.onwaiting=fallback;
     element.onstalled=fallback;
@@ -1035,14 +1022,14 @@ async function mediaBridge(player){
     }
   }
 }
-async function stop(){
+async function stop({documentClosing=false}={}){
   // Fence any pending async AudioContext/WASM/Worklet launch. A successful
   // file replacement and explicit stop must never be undone by an old click.
   state.transportEpoch++;
   if(state.rebuildTimer){clearTimeout(state.rebuildTimer);state.rebuildTimer=null;}
   const p=state.player;
   if(!p){
-    controls.stop.disabled=true;mediaStatus(false);
+    controls.stop.disabled=true;if(!documentClosing)mediaStatus(false);
     controls.dry.disabled=!state.dry;controls.wet.disabled=!state.dry;
     indicator("停止中");
     return;
@@ -1056,7 +1043,7 @@ async function stop(){
     p.bridgeRoute?.disconnect();}catch{}
   try{p.worklet?.port.postMessage({type:"dispose"});}catch{}
   try{const el=$("#background-output");el.pause();el.srcObject=null;}catch{}
-  mediaStatus(false);
+  if(!documentClosing)mediaStatus(false);
   if(p.worklet)p.worklet.port.onmessage=null;
   controls.stop.disabled=true;
   controls.dry.disabled=!state.dry;controls.wet.disabled=!state.dry;
@@ -1066,6 +1053,7 @@ async function stop(){
 }
 async function play(mode="wet",offset=null){
   if(!state.dry)return;
+  requestAudioPlaybackCategory(navigator.audioSession);
   if(state.player?.directDry&&mode==="wet"){
     // A rejected wet request must not destroy a currently audible original.
     const check=prepareStreamSettings(settings());
@@ -1621,7 +1609,7 @@ controls.stop.addEventListener("click",()=>{
   void stop();
 });
 window.addEventListener("resize",()=>{drawCurve();drawAudio();});
-window.addEventListener("pagehide",()=>{if(state.rebuildTimer)clearTimeout(state.rebuildTimer);stop();if(state.offlineWorker)state.offlineWorker.terminate();});
+window.addEventListener("pagehide",event=>{if(event.persisted)return;if(state.rebuildTimer)clearTimeout(state.rebuildTimer);detachAudioSession();mediaControls.dispose({documentClosing:true});void stop({documentClosing:true});if(state.offlineWorker)state.offlineWorker.terminate();});
 // Cold-start audio decode on iOS can stall after the file picker closes.
 // A single OfflineAudioContext promise with a 45s timeout produced the
 // reported "loading forever" appearance; do not require a second picker tap.

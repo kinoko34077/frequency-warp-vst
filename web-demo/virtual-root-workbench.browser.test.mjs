@@ -17,6 +17,10 @@ test("V5 virtual harmonic UI: linear integer sliders, live audio config, signed 
       const page=await browser.newPage();
       await page.setViewport({width,height:844,deviceScaleFactor:1,isMobile:width<=390,hasTouch:width<=390});
       const errors=[];page.on("pageerror",err=>errors.push(err.message));
+      await page.evaluateOnNewDocument(()=>{
+       const original=MediaSession.prototype.setActionHandler;window.__mediaActions=new Map();
+       MediaSession.prototype.setActionHandler=function(action,fn){window.__mediaActions.set(action,fn);return original.call(this,action,fn)};
+      });
       await page.goto("http://127.0.0.1:8798/index.html",{waitUntil:"domcontentloaded"});
       await page.waitForFunction(()=>document.documentElement.dataset.fwBoot==="ready",{timeout:20000});
       assert.equal(await page.$eval("#vr-placement",el=>el.value),"keep-spacing");
@@ -309,15 +313,17 @@ test("V5 virtual harmonic UI: linear integer sliders, live audio config, signed 
       await page.click("#play-dry");
       await page.waitForFunction(()=>!document.querySelector("#stop").disabled &&
         !!document.querySelector("#background-output").srcObject,{timeout:15000});
-      // Simulate iOS remote-control HTMLMediaElement pause; source must stop.
+      // A hidden route pause is ambiguous: closing another tab can emit
+      // it. Preserve the player; the actual MediaSession action still stops.
       await page.evaluate(()=>{
         const el=document.querySelector("#background-output");
         el.dispatchEvent(new Event("playing"));
-        // iPhone's lock-screen pause arrives with the document hidden; unlike
-        // a spontaneous route interruption, it must release the audio loop.
         Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"hidden"});
         el.dispatchEvent(new Event("pause"));
       });
+      assert.equal(await page.$eval("#stop",e=>e.disabled),false);
+      assert.ok(await page.$eval("#background-output",el=>!!el.srcObject));
+      await page.evaluate(()=>window.__mediaActions.get("pause")({action:"pause"}));
       await page.waitForFunction(()=>document.querySelector("#stop").disabled,{timeout:10000});
       assert.equal(await page.$eval("#background-output",el=>el.srcObject),null);
       assert.deepEqual(errors,[],width+" JavaScript errors");
