@@ -93,7 +93,14 @@ export async function stageRevisionGraph(outputDir,entry="v2/index.html"){
   if(name===entry)continue;
   const file=join(root,prefix,name);await mkdir(dirname(file),{recursive:true});await writeFile(file,data);
  }
- const html=assets.get(entry).toString("utf8").replace(refs,(match,ref)=>{
+ const source=assets.get(entry).toString("utf8");
+ // Self-contained styling: no network dependency for the current v2 UI.
+ // Styles with relative resources/imports must keep their own URL base.
+ const styled=source.replace(/<link rel="stylesheet" href="([^"]+\.css)">/g,(tag,ref)=>{
+  const css=assets.get(pathFor(entry,ref))?.toString("utf8");
+  return css&&!/(?:url\s*\(|@import\b|<\/style)/i.test(css)?`<style data-staged-css>${css}</style>`:tag;
+ });
+ const html=styled.replace(refs,(match,ref)=>{
   const target=pathFor(entry,ref);
   if(target===entry)return match;
   const path=posix.relative(posix.dirname(entry),posix.join(prefix,target));

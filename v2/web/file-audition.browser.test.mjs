@@ -14,8 +14,10 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   // Observe actual destination signal without adding a production diagnostic path.
   await page.evaluateOnNewDocument(()=>{
    const connect=AudioNode.prototype.connect,disconnect=AudioNode.prototype.disconnect;window.__destinationRoutes=new Set();
+   window.__actualWorklet=null;
    AudioNode.prototype.disconnect=function(target,...args){if(target instanceof AudioDestinationNode||target===undefined)window.__destinationRoutes.delete(this);return disconnect.apply(this,arguments)};
    AudioNode.prototype.connect=function(target,...args){
+    if(this instanceof AudioWorkletNode)window.__actualWorklet=this;
     if(target instanceof AudioDestinationNode)window.__destinationRoutes.add(this);
     if(target instanceof MediaStreamAudioDestinationNode){
      const analyser=this.context.createAnalyser();analyser.fftSize=8192;analyser.smoothingTimeConstant=0;
@@ -74,10 +76,36 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await waitTone(640,512);
   await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
   await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);assert.equal(await page.evaluate(()=>navigator.mediaSession?.playbackState),"paused");
+  const savedPosition=await page.$eval("audio",e=>e.currentTime);
+  await page.evaluate(()=>window.__actualOutput.context.close());
+  await page.evaluate(()=>window.dispatchEvent(new Event("pageshow")));
+  assert.equal(await page.$eval("audio",e=>e.paused),true,"paused source must not auto-start");
+  await page.click("#audio-play");await waitTone(640,512);
+  assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
+  assert.ok(await page.$eval("audio",e=>e.currentTime)>=savedPosition-.1,"recovered source position");
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  // Simulate WebKit returning running/resume success while its render clock is stopped.
+  await page.$eval("#audio-seek",e=>{e.value="2";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-2)<.05);
+  await page.evaluate(async()=>{const c=window.__actualOutput.context;await c.suspend();Object.defineProperty(c,"state",{get:()=>"running"});c.resume=()=>Promise.resolve();window.__stuckContext=c;});
+  await page.click("#audio-play");
+  await page.waitForFunction(()=>window.__actualOutput.context!==window.__stuckContext,{polling:100,timeout:8000});
+  await waitTone(640,512);assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
   await page.$eval("#audio-seek",e=>{e.value="4";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
   await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-4)<.05);
   assert.equal(await page.$eval("audio",e=>e.paused),true);
   await page.click("#audio-play");await waitTone(640,512);
+  await page.evaluate(()=>window.__actualWorklet.dispatchEvent(new Event("processorerror")));
+  await waitTone(512,640);await page.click("#audio-wet");await waitTone(640,512);
+  await page.$eval("#audio-seek",e=>{e.value="2";e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>document.querySelector("audio").currentTime>=1.95&&!document.querySelector("audio").paused);
+  await page.setCacheEnabled(false);await page.setRequestInterception(true);
+  let blocked=0;const retire=req=>{if(new URL(req.url()).pathname.endsWith("/realtime.worklet.js")){blocked++;req.abort("failed")}else req.continue()};page.on("request",retire);
+  await page.evaluate(async()=>{window.__retiredContext=window.__actualOutput.context;await window.__retiredContext.close();window.dispatchEvent(new Event("pageshow"));});
+  await page.waitForFunction(()=>window.__actualOutput.context!==window.__retiredContext,{polling:100,timeout:8000});await waitTone(640,512);
+  assert.ok(blocked>0,"retired worklet URL was exercised");assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
+  page.off("request",retire);await page.setRequestInterception(false);
   // Rapid seeks during play must preserve the explicit play intent, not
   // interpret the internal pause as a user pause. No second source clock.
   await page.$eval("#audio-seek",e=>{for(const at of ["7","8"]){e.value=at;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}});
