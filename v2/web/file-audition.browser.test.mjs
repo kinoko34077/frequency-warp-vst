@@ -98,6 +98,14 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.click("#audio-play");await waitTone(640,512);
   await page.evaluate(()=>window.__actualWorklet.dispatchEvent(new Event("processorerror")));
   await waitTone(512,640);await page.click("#audio-wet");await waitTone(640,512);
+  await page.$eval("#audio-seek",e=>{e.value="2";e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>document.querySelector("audio").currentTime>=1.95&&!document.querySelector("audio").paused);
+  await page.setCacheEnabled(false);await page.setRequestInterception(true);
+  let blocked=0;const retire=req=>{if(new URL(req.url()).pathname.endsWith("/realtime.worklet.js")){blocked++;req.abort("failed")}else req.continue()};page.on("request",retire);
+  await page.evaluate(async()=>{window.__retiredContext=window.__actualOutput.context;await window.__retiredContext.close();window.dispatchEvent(new Event("pageshow"));});
+  await page.waitForFunction(()=>window.__actualOutput.context!==window.__retiredContext,{polling:100,timeout:8000});await waitTone(640,512);
+  assert.ok(blocked>0,"retired worklet URL was exercised");assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
+  page.off("request",retire);await page.setRequestInterception(false);
   // Rapid seeks during play must preserve the explicit play intent, not
   // interpret the internal pause as a user pause. No second source clock.
   await page.$eval("#audio-seek",e=>{for(const at of ["7","8"]){e.value=at;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}});

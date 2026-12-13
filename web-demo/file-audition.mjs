@@ -220,7 +220,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  }
  function start(p){
   if(p!==active||p.disposed)return;
-  if(p.context.state==="closed"){rebuild(p,true);return;}
+  if(p.context.state==="closed"||p.media.error){rebuild(p,true);return;}
   const op=++p.op;clearTimeout(p.tailTimer);p.tail=false;p.playIntent=true;notice="";
   if(p.media.ended)p.media.currentTime=0;
   if(!p.recovered)p.lastStats=performance.now();
@@ -230,7 +230,12 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   requestAudioPlaybackCategory(navigator.audioSession);
   const resumed=p.context.resume(),playing=p.media.play();startBridge(p,op);mediaState();
   if(p.directDry&&!p.node)void resumed.then(()=>attachDSP(p)).catch(()=>{});
-  Promise.all([resumed,playing]).catch(e=>{if(p===active&&op===p.op){p.playIntent=false;p.media.pause();gate(p,0);pauseBridge(p);mediaState();notice="再生失敗: "+e.message;refresh()}});
+  Promise.all([resumed,playing]).catch(e=>{
+   if(p!==active||p.disposed||op!==p.op)return;
+   if(navigator.audioSession?.state==="interrupted"){notice="OSによる音声中断 · 再生意図を保持";refresh();return;}
+   if(!p.recovered&&e?.name!=="NotAllowedError"&&(p.context.state!=="running"||p.media.error)){rebuild(p,true);return;}
+   stop(p);notice="再生失敗: "+e.message;refresh();
+  });
   checkProgress(p,op);refresh();
  }
  function stop(p){
@@ -285,6 +290,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    const contextStuck=p.context.state!=="running"||p.context.currentTime<=clock+.02;
    const sourceStuck=p.media.paused||p.media.currentTime<=position+.02;
    if(contextStuck||sourceStuck){
+    if(navigator.audioSession?.state==="interrupted"){notice="OSによる音声中断 · 再生意図を保持";refresh();return;}
     if(!p.recovered){rebuild(p,true);return;}
     stop(p);notice="音声出力を再開できません · 再生操作で再試行";refresh();return;
    }
@@ -303,7 +309,10 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   if(p.media.paused&&!p.media.seeking)void p.media.play().catch(()=>{});
   // The media bridge may still claim to be playing after OS interruption.
   // Rebind its existing stream without creating another source clock.
-  if(p.mediaElement){p.bridgeInternalPause=true;p.mediaElement.pause();p.mediaElement.srcObject=p.bridgeDestination.stream;}
+  // Only a foreground/restore event forces the existing bridge to rebind.
+  // An AudioSession active notification must not pause the bridge again,
+  // because that can itself cause another session transition on iOS.
+  if(resumeAfterInterruption!==true&&p.mediaElement){p.bridgeInternalPause=true;p.mediaElement.pause();p.mediaElement.srcObject=p.bridgeDestination.stream;}
   startBridge(p,op);if(p.directDry&&!p.node)void attachDSP(p);
   checkProgress(p,op);refresh();
  }

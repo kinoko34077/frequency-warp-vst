@@ -14,23 +14,33 @@
 <section class="effects"><div class="section-heading"><h2>FX</h2></div><div class="fx-row"><div class="fx-group"><label class="fx-switch"><input id="ring-enabled" type="checkbox">リング変調</label><details id="ring-details"><summary>搬送波</summary><div class="fx-strips"><div id="carrier-control"></div></div><label class="fx-switch"><input id="carrier-link" type="checkbox">反転基準に連動</label><output id="carrier-effective"></output></details></div><div class="fx-group"><label class="fx-switch"><input id="crusher-enabled" type="checkbox">クラッシャー</label><details id="crusher-details"><summary>量子化・打刻</summary><div class="fx-strips"><div id="bits-control"></div><div id="rate-control"></div></div><output id="rate-effective"></output></details></div></div></section></div>
 <details class="harmonics"><summary>倍音対応・理論値</summary><table><thead><tr><th>元</th><th>入力 Hz</th><th id="target-col">目標番号</th><th>理論 Hz</th><th>音高</th></tr></thead><tbody id="rows"></tbody></table></details>
 </main><footer><output id="save-status" hidden role="status"></output><span id="status" role="status">数理エンジン読込中…</span><a href="../">旧版</a></footer><script type="module">
+const retryKey="frequency-warp-v2:boot-retry";
+function clearRetry(url){
+ try{sessionStorage.removeItem(retryKey)}catch{}
+ if(url.searchParams.has("fw-reload")){url.searchParams.delete("fw-reload");try{history.replaceState(history.state,"",url.href)}catch{}}
+}
+function freshEntry(url){
+ const token="retry-"+Date.now();
+ try{sessionStorage.setItem(retryKey,token)}catch{}
+ url.searchParams.set("fw-reload",token);location.replace(url.href);
+}
 async function start(){
  try{
   const app=await import("./app.mjs"),result=await app.bootResult;
   if(result?.ok===false)throw Error(result.reason);
   const url=new URL(location.href);
-  if(url.searchParams.has("fw-reload")){url.searchParams.delete("fw-reload");history.replaceState(history.state,"",url.href);}
+  clearRetry(url);
  }catch(error){
   const url=new URL(location.href);
   // One automatic fresh-document request, including when a cached
   // entry points at a retired immutable release. Never clear storage.
-  const stamp=Number(url.searchParams.get("fw-reload")),now=Date.now();
-  // An old bookmark/recovery URL is not evidence of a current retry.
-  if(!(stamp>0&&now-stamp>=0&&now-stamp<60000)){
-   url.searchParams.set("fw-reload",String(now));location.replace(url.href);return;
-  }
+  const token=url.searchParams.get("fw-reload");
+  let retried;
+  try{retried=!!token&&sessionStorage.getItem(retryKey)===token}catch{retried=!!token&&token.startsWith("retry-")}
+  if(!retried){freshEntry(url);return;}
+  clearRetry(url);
   const status=document.getElementById("status");status.textContent="起動失敗: "+(error?.message||String(error));
-  const retry=document.createElement("button");retry.textContent="再取得";retry.onclick=()=>{url.searchParams.set("fw-reload",String(Date.now()));location.replace(url.href)};status.after(retry);
+  const retry=document.createElement("button");retry.textContent="再取得";retry.onclick=()=>freshEntry(new URL(location.href));status.after(retry);
   document.documentElement.dataset.v2Boot="failed";
  }
 }
