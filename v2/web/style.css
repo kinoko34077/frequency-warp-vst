@@ -117,7 +117,7 @@ main{--strip-width:60px;--fader-height:76px;display:grid;grid-template-columns:m
 .fx-row,.fx-strips{display:flex;flex-flow:row nowrap;align-items:flex-start;gap:0}
 .fx-group{min-width:92px;border-right:1px solid #39434c;padding:0 2px}
 .fx-switch{display:flex;align-items:center;gap:2px;font-size:10px;white-space:nowrap;min-height:22px}
-.fx-switch input{margin:0;accent-color:#79d7c4}
+.fx-switch input{margin:0;accent-color:var(--fw-ui-range-accent)}
 .fx-group summary{font-size:10px;cursor:pointer;color:#a9c3cb;min-height:22px}
 .fx-group output{font-size:10px;display:block;color:#9ddaca}
 #rate-control{grid-template-rows:25px calc(var(--fader-height) + 24px) 72px 20px}
