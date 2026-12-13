@@ -16,7 +16,6 @@
 </main><footer><output id="save-status" hidden role="status"></output><span id="status" role="status">数理エンジン読込中…</span><a href="../">旧版</a></footer><script type="module">
 async function start(){
  try{
-  if([...document.querySelectorAll("link[rel=stylesheet]")].some(link=>!link.sheet))throw Error("表示資源を読み込めません");
   const app=await import("./app.mjs"),result=await app.bootResult;
   if(result?.ok===false)throw Error(result.reason);
   const url=new URL(location.href);
@@ -25,10 +24,13 @@ async function start(){
   const url=new URL(location.href);
   // One automatic fresh-document request, including when a cached
   // entry points at a retired immutable release. Never clear storage.
-  if(!url.searchParams.has("fw-reload")){
-   url.searchParams.set("fw-reload",String(Date.now()));location.replace(url.href);return;
+  const stamp=Number(url.searchParams.get("fw-reload")),now=Date.now();
+  // An old bookmark/recovery URL is not evidence of a current retry.
+  if(!(stamp>0&&now-stamp>=0&&now-stamp<60000)){
+   url.searchParams.set("fw-reload",String(now));location.replace(url.href);return;
   }
-  document.getElementById("status").textContent="起動失敗: "+(error?.message||String(error));
+  const status=document.getElementById("status");status.textContent="起動失敗: "+(error?.message||String(error));
+  const retry=document.createElement("button");retry.textContent="再取得";retry.onclick=()=>{url.searchParams.set("fw-reload",String(Date.now()));location.replace(url.href)};status.after(retry);
   document.documentElement.dataset.v2Boot="failed";
  }
 }

@@ -20,6 +20,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  isolated.on("framenavigated",frame=>{if(frame===isolated.mainFrame()&&new URL(frame.url()).searchParams.has("fw-reload"))retried=true;});
  isolated.on("request",req=>{
   const url=new URL(req.url());
+  if(url.pathname.endsWith(".css")){req.abort("failed");return;}
   if(/\.(?:mjs|js|wasm)$/.test(url.pathname)){
    const m=url.pathname.match(/\/_assets\/([a-f0-9]{24})\//);
    if(!m){req.abort("failed");return;}
@@ -31,6 +32,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await isolated.goto(url,{waitUntil:"domcontentloaded"});
  await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{timeout:15000});
  assert.equal(seen.size,1,"one revision must own the entire v2 boot");
+ assert.ok(await isolated.$eval(".mixer-bank",e=>getComputedStyle(e).display==="flex"),"all CSS network requests blocked; actual compact layout must survive");
  // Simulate an entry cached from a now-retired release. The first module
  // request fails; a fresh document must recover without clearing work.
  await isolated.evaluate(()=>{
@@ -40,7 +42,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   }));
  });
  await isolated.setCacheEnabled(false);retireOnce=true;
- await isolated.goto(url,{waitUntil:"domcontentloaded"}).catch(()=>{});
+ await isolated.goto(url+"?fw-reload=424",{waitUntil:"domcontentloaded"}).catch(()=>{});
  await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready"&&!new URL(location.href).searchParams.has("fw-reload"),{timeout:20000});
  assert.ok(retired&&retried,"retired release must have recovered through a fresh request");
  assert.equal(await isolated.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),432);

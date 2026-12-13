@@ -66,6 +66,8 @@ test("v2 entry graph has one content-addressed namespace across shared module an
   const first=await stageRevisionGraph(root),dir=join(root,"_assets",first.revision);
   assert.ok((await readFile(join(root,"v2/index.html"),"utf8")).includes("../_assets/"+first.revision+"/v2/app.mjs"));
   assert.match(await readFile(join(root,"v2/index.html"),"utf8"),/<a href="..\/">old<\/a>/);
+  assert.match(await readFile(join(root,"v2/index.html"),"utf8"),/<style data-staged-css>body\{color:white\}<\/style>/);
+  assert.doesNotMatch(await readFile(join(root,"v2/index.html"),"utf8"),/<link rel="stylesheet"/);
   assert.equal(await readFile(join(dir,"common.mjs"),"utf8"),'new URL("./dsp_core.wasm",import.meta.url);');
   assert.deepEqual(await readFile(join(dir,"v2/dsp_core.wasm")),Buffer.from([0,97,115,109,1,0,0,0]));
   await put("v2/index.html",html);assert.equal((await stageRevisionGraph(root)).revision,first.revision);
