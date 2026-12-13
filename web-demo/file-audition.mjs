@@ -20,7 +20,7 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
 export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{},onContextRate=()=>{}}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
  let ctx=null,core=null,worklet=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
- const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),general:g.geometryArgs}};
+ const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),general:g.geometryArgs,ringEnabled:!!g.ring,carrierHz:g.effectiveCarrier??0,crusherBits:g.crusher?g.bits:0,crusherRateHz:g.rate??ctx?.sampleRate??48000}};
  const view=()=>{
   const p=active,media=p?.media;
   const playing=!!p&&(p.playIntent||p.tail);
@@ -107,7 +107,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
     if(p!==active||p.disposed)return;
     if(data.type==="parameters-applied"){const {appliedRevision,requestedRevision}=p.feedback.current;
      if(data.revision>appliedRevision&&data.revision<=requestedRevision){
-      if(Array.isArray(data.appliedGeneral))p.applied={...p.applied,general:data.appliedGeneral,engine:data.appliedEngine};
+      if(Array.isArray(data.appliedGeneral))p.applied={...p.applied,general:data.appliedGeneral,engine:data.appliedEngine,...data.appliedEffects};
       else if(data.revision===requestedRevision)p.applied=p.requested;
       p.high=data.processingHigh??p.high;
      }

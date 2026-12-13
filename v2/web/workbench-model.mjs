@@ -7,7 +7,14 @@ const frequency=(x,min)=>Number.isFinite(x)&&x>=min;
 const count=x=>Number.isInteger(x)&&x>=1&&x<=MAX_HARMONIC;
 const first=x=>Number.isInteger(x)&&x>=MIN_FIRST&&x<=MAX_FIRST;
 export const geometryDefaults=()=>({low:MIN_F_HZ,high:16000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
-export const initialState=()=>({f:350,m:4,n:4,virtual:null,follow:true,s:1,geometry:geometryDefaults()});
+export const effectsDefaults=()=>({ring:0,carrier:350,carrierLink:0,crusher:0,bits:8,rate:12000});
+const effectKeys=Object.keys(effectsDefaults());
+function effectValues(model){
+ const e={...effectsDefaults(),...model.effects};
+ if(![e.ring,e.carrierLink,e.crusher].every(v=>v===0||v===1)||!frequency(e.carrier,0)||!frequency(e.rate,0)||!Number.isInteger(e.bits)||e.bits<2||e.bits>16)throw RangeError("有効なFX設定を指定してください");
+ return e;
+}
+export const initialState=()=>({f:350,m:4,n:4,virtual:null,follow:true,s:1,geometry:geometryDefaults(),effects:effectsDefaults()});
 const geometryKeys=Object.keys(geometryDefaults());
 const sameGeometry=(a,b)=>geometryKeys.every(k=>Object.is(a[k],b[k]));
 export const geometryArgs=(g,s)=>[g.low,g.high,g.p,g.a,g.mode,g.anchor,s,g.q,g.u,g.outside,g.reflection,g.decay];
@@ -72,7 +79,8 @@ export function resolve(engine,model){
  let goalState=range.count===0?"empty":"unverified";
  if(range.count===1)goalState=close(raw(range.first*f),goalTarget(goal,range.first))?"exact":"mismatch";
  else if(range.count>1&&isLinear)goalState=close(s,expected.s)&&close(b,expected.b)?"exact":"mismatch";
- return {model,f,v,m,n,s,b,Q,J,move,...g,geometry:g,geometryArgs:geometryArgs(g,s),sample:(frequencies,rate=0)=>evaluateGeometry(engine,geometryArgs(g,s),frequencies,rate),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
+ const effects=effectValues(model),linkedCarrier=effects.carrierLink?engine.fw_v2_invert_reference(g.low,g.high,g.p,g.a,g.mode):NaN;
+ return {model,f,v,m,n,s,b,Q,J,move,...g,...effects,effects,effectiveCarrier:Number.isFinite(linkedCarrier)?linkedCarrier:effects.carrier,linkedCarrier,geometry:g,geometryArgs:geometryArgs(g,s),sample:(frequencies,rate=0)=>evaluateGeometry(engine,geometryArgs(g,s),frequencies,rate),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
 }
 /** Keep endpoints ordered without coupling either to the reference.
  * On a crossing the edited endpoint wins, with only the minimum
@@ -146,7 +154,8 @@ export function command(engine,current,action){
   const {key,value}=action;if(!Number.isFinite(value))throw RangeError("有限の数値を指定してください");
   if(Object.is(value,p[key])&&!(key==="high"&&model.geometry.high===null))return p;
   const g=p.geometry;
-  if(geometryKeys.includes(key)){
+  if(effectKeys.includes(key)){next={...model,effects:{...p.effects,[key]:value}};}
+  else if(geometryKeys.includes(key)){
    const edited=editBand(g,key,value);
    next=setGeometry(model,edited);
    // Once a shape/band is explicitly edited, it uses the displayed
@@ -191,17 +200,17 @@ export function command(engine,current,action){
  }
  return equal(model,next)?p:resolve(engine,next);
 }
-export function equal(a,b){return ["f","m","n","virtual","follow","s"].every(k=>Object.is(a[k],b[k]))&&sameGeometry(a.geometry,b.geometry);}
+export function equal(a,b){return ["f","m","n","virtual","follow","s"].every(k=>Object.is(a[k],b[k]))&&sameGeometry(a.geometry,b.geometry)&&effectKeys.every(k=>Object.is((a.effects??effectsDefaults())[k],(b.effects??effectsDefaults())[k]));}
 export function migrate(raw,engine,rate){
  if(!raw||typeof raw!=="object")throw RangeError("保存値がありません");
  if("geometry" in raw&&"s" in raw){
-  const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
+  const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,effects:effectValues(raw),geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
   return rate?finalizeLegacyBand(model,engine,rate):model;
  }
  const v2="virtual" in raw&&"manual" in raw;
  if(!v2&&typeof raw.linked!=="boolean")throw RangeError("保存形式が不明");
  const manual=v2?raw.manual:raw.linked?null:{s:raw.s,b:raw.b};
- const model={f:raw.f,m:raw.m,n:raw.n,virtual:v2?raw.virtual:raw.v,follow:v2?(raw.follow??manual===null):raw.linked,s:1,geometry:geometryDefaults()};
+ const model={f:raw.f,m:raw.m,n:raw.n,virtual:v2?raw.virtual:raw.v,follow:v2?(raw.follow??manual===null):raw.linked,s:1,geometry:geometryDefaults(),effects:effectsDefaults()};
  if(manual?.geometry){
   model.s=manual.s;model.geometry=Object.fromEntries(geometryKeys.map(k=>[k,manual.geometry[k]]));return model;
  }

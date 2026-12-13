@@ -105,10 +105,20 @@ main{--strip-width:60px;--fader-height:76px;display:grid;grid-template-columns:m
 #general-fields .band-group .mode-row{grid-row:2}
 #general-fields .formula{align-self:flex-start;max-width:130px}
 #general-toggle[aria-expanded=true]{color:#9ee9d8;box-shadow:inset 0 -2px #79d7c4}
-#handles .handle{fill:transparent;stroke:transparent;pointer-events:all}
+#handles .handle{fill:transparent;stroke:transparent;pointer-events:visible}
 #handles .handle:focus-visible{stroke:#9ee9d8;stroke-width:1;stroke-dasharray:2 2;outline:none}
 .handle-mark{fill:none;stroke:#9ee9d8;stroke-width:.85;pointer-events:none}
 .move-mark{stroke:#a6ded6;stroke-width:.8}
 @media(min-width:1051px), (min-width:650px) and (max-height:549px){main{grid-template-columns:minmax(260px,.8fr) minmax(0,1.2fr);grid-template-areas:"visual controls" "harmonics controls"}}
 @media(max-width:650px) and (min-height:550px){html{scroll-padding-top:calc(35dvh + 68px)}}
 @media(max-height:549px){main{--fader-height:72px}}
+
+.mixer-bank>.effects{flex:none;width:max-content;min-width:max-content;border-left:1px solid #52616d;padding-left:3px}
+.fx-row,.fx-strips{display:flex;flex-flow:row nowrap;align-items:flex-start;gap:0}
+.fx-group{min-width:92px;border-right:1px solid #39434c;padding:0 2px}
+.fx-switch{display:flex;align-items:center;gap:2px;font-size:10px;white-space:nowrap;min-height:22px}
+.fx-switch input{margin:0;accent-color:#79d7c4}
+.fx-group summary{font-size:10px;cursor:pointer;color:#a9c3cb;min-height:22px}
+.fx-group output{font-size:10px;display:block;color:#9ddaca}
+#rate-control{grid-template-rows:25px calc(var(--fader-height) + 24px) 72px 20px}
+#rate-control .param-values{height:72px}

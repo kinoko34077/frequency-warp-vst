@@ -9,7 +9,7 @@ import {engineForInbandCurve} from "../engine-policy.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
 import {graphAxisCoordinate,graphAxisInverse} from "../graph.mjs";
 const $=id=>document.getElementById(id);
-const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1]};
+const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],carrier:[0,2000],bits:[2,16],rate:[0,48000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
 const configs={
  f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
@@ -25,7 +25,10 @@ const configs={
  a:["invert","反転量",0,1,["percent"],[[0,1]]],
  q:["shift-curvature","移動曲率",0,1,["percent"],[[0,1]]],
  reflection:["zero-reflect","反射量",0,1,["percent"],[[0,1]]],
- decay:["zero-decay","反射減衰",0,1,["percent"],[[0,1]]]
+ decay:["zero-decay","反射減衰",0,1,["percent"],[[0,1]]],
+ carrier:["carrier","搬送波",0,Number.MAX_VALUE,["note","hz","percent"],[[0,200],[0,2000],[0,20000],[0,200000]]],
+ bits:["crusher-bits","量子化 bit",2,16,["integer"],[[2,16]]],
+ rate:["crusher-hold","打刻速度",0,Number.MAX_VALUE,["note","hz","percent","samples"],[[0,48000]]]
 };
 
 const keys=Object.keys(configs),bindings={},controls={};
@@ -70,6 +73,7 @@ function loadView(raw){
  displayDigits=[1,2,3].includes(raw?.displayDigits)?raw.displayDigits:2;$("decimal-digits").value=String(displayDigits);
  for(const k of keys){const s=raw?.spans?.[k]??(k==="move"?raw?.spans?.b:undefined),c=configs[k];spans[k]=[...(c[4].includes("note")&&validFrequencySpan(s,c[2],c[3])?s:c[5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.descriptor.rail.restoreProjection?.(savedProjection(raw,k));bindings[k]?.selectUnit(savedUnit(raw,k));}
  for(const k of Object.keys(snaps))snaps[k]=typeof raw?.snaps?.[k]==="boolean"?raw.snaps[k]:true;
+ if(contextRate)spans.rate=[0,contextRate];
  const candidate={xlo:0,...raw?.view};view=validView(candidate)?candidate:{...defaultView};
 }
 const begin=owner=>workbench.begin(owner),end=owner=>{workbench.end(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)},cancel=owner=>{workbench.cancel(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)};
@@ -326,6 +330,9 @@ function render(){
  $("equation").textContent=!g.linear?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+compactNumber(g.s,{fixed:true})+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
  discardHiddenDrafts();
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
+ for(const k of ["ring","carrierLink","crusher"])$(k==="carrierLink"?"carrier-link":k+"-enabled").checked=!!g[k];
+ $("carrier-effective").textContent=g.carrierLink?(Number.isFinite(g.linkedCarrier)?"連動 "+fmt(g.effectiveCarrier)+" Hz":"反転基準なし・手動値"):"";
+ $("rate-effective").textContent=contextRate&&g.rate>contextRate?"実効 "+fmt(contextRate)+" Hz":"";
  $("link-label").textContent="連動";
  $("goal-link").checked=g.linked;
  $("spacing-link").setAttribute("aria-pressed",String(g.keep));
@@ -408,8 +415,8 @@ async function boot(){
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:save});
  for(const key of keys){
   const [id,,min,max,units]=configs[key];
-  const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note"),signedPitch:units.includes("signedNote"),projection:savedProjection(restored?raw:null,key)});
-  bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,defaultValue:state()[key]}),{initialUnit:savedUnit(restored?raw:null,key)});
+  const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key)});
+  bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,sampleRate:key==="rate"?()=>contextRate??NaN:null,defaultValue:state()[key]}),{initialUnit:savedUnit(restored?raw:null,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
  const openWheel=(key,trigger)=>{
@@ -425,6 +432,7 @@ async function boot(){
  for(const k of keys){const c=configs[k];
   controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],orientation:"vertical",binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
  }
+ for(const k of ["ring","carrierLink","crusher"]){const el=$(k==="carrierLink"?"carrier-link":k+"-enabled");el.onchange=()=>{propose(k,Number(el.checked));if(k!=="carrierLink"&&el.checked)$(k+"-details").open=true;};}
  $("processing-engine").onchange=e=>{processingEngine=e.target.value==="auto"?"auto":Number(e.target.value)===0?0:1;renderEngineChoice();audition?.update();save();};
  $("harmonic-count").onchange=e=>{tableCount=Number(e.target.value);if($("rows").closest("details").open)renderTable();save();};
  $("decimal-digits").onchange=e=>{displayDigits=Number(e.target.value);for(const c of Object.values(controls))c.refresh();if($("rows").closest("details").open)renderTable();save();};
@@ -455,7 +463,7 @@ async function boot(){
  for(const [id,index] of [["handle-first",0],["handle-second",1],["handle-move",2]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
- audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:selectedEngine,onContextRate:rate=>{contextRate=rate;workbench.adoptLegacyRate(rate);renderEngineChoice();},onStatus:next=>{
+ audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:selectedEngine,onContextRate:rate=>{contextRate=rate;spans.rate=[0,rate];workbench.adoptLegacyRate(rate);render();},onStatus:next=>{
   const visual={rate:next.rate??0,applied:next.applied??null,mode:next.mode??"wet",phase:next.phase,directDry:!!next.directDry};
   if(Object.keys(visual).every(k=>visual[k]===audioVisual[k]))return;
   audioVisual=visual;audioVisualRevision++;renderGraph();
