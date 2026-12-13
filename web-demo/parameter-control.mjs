@@ -124,7 +124,17 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   if(!propose(key,v))message.textContent=errorMessage();else message.textContent="";
   refresh();
  };
- slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;if(!start()){e.preventDefault();return;}pointer=e.pointerId;});
+ // Native vertical ranges differ in touch handling across engines.
+ // Use the same canonical rail command with explicit pointer capture for
+ // vertical strips; horizontal consumers retain their native behavior.
+ const verticalPointer=e=>{
+  const b=slider.getBoundingClientRect(),inset=Math.min(7,b.height/4);
+  slider.value=String(clamp((b.bottom-inset-e.clientY)/Math.max(1,b.height-2*inset),0,1));changeRail(e);
+ };
+ slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;if(!start()){e.preventDefault();return;}pointer=e.pointerId;
+  if(orientation==="vertical"){e.preventDefault();slider.focus({preventScroll:true});slider.setPointerCapture(e.pointerId);verticalPointer(e);}
+ });
+ slider.addEventListener("pointermove",e=>{if(orientation==="vertical"&&pointer===e.pointerId)verticalPointer(e);});
  slider.addEventListener("input",e=>{if(pointer===null&&!keys){if(!start()){refresh();return;}changeRail(e);end();}else changeRail(e);});
  slider.addEventListener("keydown",e=>{
   if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key))return;
@@ -140,8 +150,8 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  slider.addEventListener("keyup",()=>{if(keys){keys=false;end();}});
  slider.addEventListener("blur",()=>{if(keys){keys=false;end();}});
  const finalizePointer=(e,abort=false)=>{if(pointer!==null&&(e===null||e.pointerId===pointer)){pointer=null;abort?cancel():end();}if(stepPointer!==null&&(e===null||e.pointerId===stepPointer)){stepPointer=null;queueMicrotask(()=>abort?cancel():end());}};
- doc.addEventListener("pointerup",e=>finalizePointer(e),true);doc.addEventListener("pointercancel",e=>finalizePointer(e,true),true);
- slider.addEventListener("lostpointercapture",e=>finalizePointer(e,true));
+ doc.addEventListener("pointerup",e=>{if(orientation==="vertical"&&pointer===e.pointerId)verticalPointer(e);finalizePointer(e);},true);doc.addEventListener("pointercancel",e=>finalizePointer(e,true),true);
+ slider.addEventListener("lostpointercapture",e=>finalizePointer(e,orientation!=="vertical"));
  window.addEventListener("blur",()=>{if(keys){keys=false;end();}finalizePointer(null,true);});
  doc.addEventListener("visibilitychange",()=>{if(doc.hidden){if(keys){keys=false;end();}finalizePointer(null,true);}});
  const stepper=mountRangeStepButtons(slider,{onAttempt:()=>{if(stepPointer===null&&!stepPending){if(!start())return;stepPending=true;queueMicrotask(()=>{stepPending=false;end();});}},onStep:direction=>{const next=clamp(step(binding.value,direction),d.min,d.max);return next!==binding.value&&propose(key,next);}});

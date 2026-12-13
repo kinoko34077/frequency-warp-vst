@@ -85,7 +85,10 @@ function draftBasis(key){
  if(key==="move")related.push(...mapping);
  return JSON.stringify([g.linked,...related.map(k=>g[k])]);
 }
-function setGeometryDetails(open){$("general-fields").hidden=!open;$("general-toggle").setAttribute("aria-expanded",String(open));}
+function setGeometryDetails(open){
+ $("general-fields").hidden=!open;const tab=$("general-toggle");
+ tab.setAttribute("aria-expanded",String(open));tab.setAttribute("aria-pressed",String(open));tab.textContent=open?"一般":"詳細";tab.title=open?"一般表示に戻る（詳細表示中）":"詳細表示に切り替える";
+}
 function setFold(key,closed){
  $(""+key+"-content").hidden=closed;$("fold-"+key).setAttribute("aria-expanded",String(!closed));
 }
@@ -244,7 +247,8 @@ function renderGraph(){
   ["handle-first",g.f,g.target(g.f),g.linked&&g.goalExact,"倍音目標"],
   ["handle-second",2*g.f,g.target(2*g.f),!g.linked&&g.bEditable,"傾き"]
  ]){const h=$(id),visible=enabled&&inside(f,hz);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;
-  if(visible){h.setAttribute("cx",x(f));h.setAttribute("cy",y(hz));}
+  const mark=$("mark-"+id.slice(7));mark.setAttribute("visibility",visible?"visible":"hidden");
+  if(visible){for(const el of [h,mark]){el.setAttribute("cx",x(f));el.setAttribute("cy",y(hz));}}
   h.setAttribute("aria-label",label+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");
  }
  const track=$("goal-track"),constrained=g.linked&&g.goalExact&&g.keep&&g.bEditable;
