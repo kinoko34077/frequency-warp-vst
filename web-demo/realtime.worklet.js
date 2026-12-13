@@ -59,6 +59,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       );
       if (!stream) throw Error("Rust streaming DSP initialization failed");
       if(this.v2Affine&&e.warp_stream_set_v2_engine(stream,options.engine??0)!==0){e.warp_stream_free(stream);throw Error("Invalid v2 processing model");}
+      if(this.v2Affine&&this.applyV2Effects(e,stream,options)!==0){e.warp_stream_free(stream);throw Error("Rust v2 FX initialization failed");}
       if(!this.v2Affine){
       if(e.warp_stream_set_transform(stream,options.axisShift,
         options.axisReference,options.ringEnabled?1:0,options.rationalEnabled?1:0)!==0){
@@ -119,6 +120,10 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
   // Apply one complete numeric snapshot in the same Rust-setter order used
   // by the initial stream. Only call this on a params message, never in the
   // 128-frame rendering loop. Snapshot copies happen on parameter messages, never in the render loop.
+  applyV2Effects(e,stream,p){
+    const ring=e.warp_stream_set_v2_ring(stream,p.ringEnabled?1:0,p.carrierHz??0);if(ring!==0)return ring;
+    return e.warp_stream_set_crusher_exact(stream,p.crusherBits??0,Math.min(sampleRate,p.crusherRateHz??sampleRate));
+  }
   applySettings(p) {
     const e=this.exports,stream=this.stream;
     if(this.v2Affine){
@@ -128,7 +133,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       const changed=model!==(this.lastGoodSettings?.engine??0);
       const result=e.warp_stream_set_v2_engine(stream,model);
       if(result===0&&changed){for(const buffer of this.delay)buffer.fill(0);this.position=0;}
-      return result;
+      return result===0?this.applyV2Effects(e,stream,p):result;
     }
     const mode=p.mode==="blend"?1:p.mode==="fold-l"?2:p.mode==="reciprocal"?3:0;
     const code=e.warp_stream_set_ext(stream,p.low,p.high,p.curvature,p.invert,
@@ -176,7 +181,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       const code=this.applySettings(p);
       if(code===0){
         this.lastGoodSettings={...p};
-        this.port.postMessage({type:"parameters-applied",revision:data.revision,...(this.v2Affine?{processingHigh:e.warp_stream_v2_high(this.stream),appliedGeneral:p.general,appliedEngine:p.engine}:{})});
+        this.port.postMessage({type:"parameters-applied",revision:data.revision,...(this.v2Affine?{processingHigh:e.warp_stream_v2_high(this.stream),appliedGeneral:p.general,appliedEngine:p.engine,appliedEffects:{ringEnabled:p.ringEnabled,carrierHz:p.carrierHz,crusherBits:p.crusherBits,crusherRateHz:Math.min(sampleRate,p.crusherRateHz??sampleRate)}}:{})});
         return;
       }
       // A later setter can fail after earlier setters changed the stream.

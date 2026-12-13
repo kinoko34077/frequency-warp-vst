@@ -113,3 +113,15 @@ test("one-time legacy affine bandwidth migration is not a second processing mode
  assert.equal(edited.model.geometry.high,16000);assert.equal(finalizeLegacyBand(edited.model,engine,8192),edited.model);
  assert.equal(initialState().geometry.high,16000);assert.ok(!("manual" in w.current.model));
 });
+
+test("FX values are independent mapping history and migrate with defaults",()=>{
+ const w=createWorkbench(engine);const p=w.current;
+ assert.ok(w.dispatch({type:"edit",key:"crusher",value:1}));
+ assert.ok(w.dispatch({type:"edit",key:"rate",value:0}));
+ assert.ok(w.dispatch({type:"edit",key:"bits",value:3}));
+ assert.equal(w.current.geometry,p.geometry);assert.equal(w.current.rate,0);
+ assert.equal(w.current.bits,3);assert.ok(w.history(true));assert.equal(w.current.bits,8);
+ assert.equal(migrate(w.current.model,engine).effects.rate,0);
+ const old={...p.model};delete old.effects;assert.equal(migrate(old,engine).effects.crusher,0);
+ assert.equal(w.dispatch({type:"edit",key:"bits",value:1}),false);
+});

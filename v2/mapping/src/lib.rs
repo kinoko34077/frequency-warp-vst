@@ -285,3 +285,8 @@ pub extern "C" fn fw_v2_batch_evaluate(count:u32,low:f64,high:f64,p:f64,a:f64,mo
         0
     })
 }
+
+#[no_mangle]
+pub extern "C" fn fw_v2_invert_reference(low:f64,high:f64,p:f64,a:f64,mode:u32)->f64{
+    frequency_warp_core::warp_invert_reference_frequency(low,high,p,a,mode)
+}

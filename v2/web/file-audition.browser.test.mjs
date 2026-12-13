@@ -52,6 +52,15 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   assert.equal(await page.evaluate(()=>navigator.mediaSession?.playbackState),"playing");
   assert.equal(await page.$eval("#processing-engine",e=>e.value),"1");
   await page.click("#audio-wet");await waitTone(512,249.5);
+  const editFx=async(id,value)=>{await page.focus(id);await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type(String(value));await page.keyboard.press("Enter");};
+  await page.click("#ring-enabled");await editFx("#carrier-hz",128);
+  await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
+  await page.waitForFunction(()=>{const a=window.__actualOutput,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);const amp=f=>{let re=0,im=0;for(let i=0;i<x.length;i++){let p=2*Math.PI*f*i/a.context.sampleRate;re+=x[i]*Math.cos(p);im+=x[i]*Math.sin(p)}return 2*Math.hypot(re,im)/x.length};return amp(384)>.08&&amp(640)>.08&&amp(512)<.045},{polling:100,timeout:8000});
+  await page.click("#audio-dry");await waitTone(512,384);await page.click("#audio-wet");await page.click("#ring-enabled");
+  await page.click("#crusher-enabled");await editFx("#bits-integer",3);await editFx("#rate-hz",12000);
+  await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
+  await page.waitForFunction(()=>{const a=window.__actualOutput,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);return x.some(v=>Math.abs(v)>.2)&&x.every(v=>Math.abs(v*4-Math.round(v*4))<.002)&&x.filter((v,i)=>i&&v===x[i-1]).length>x.length*.7},{polling:100,timeout:8000});
+  await page.click("#crusher-enabled");await waitTone(512,249.5);
   // Explicit B maps a tone by exactly two bins at the actual output Fs/1024.
   const shift=await page.evaluate(()=>2*window.__actualOutput.context.sampleRate/1024);
   await page.focus("#move-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type(String(shift));await page.keyboard.press("Enter");

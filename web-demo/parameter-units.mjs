@@ -83,7 +83,7 @@ export function ratioToSemitones(r){
 export function parseView(value,unit,{id,fromRail,sampleRate,reference=440}={}){
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
  if(unit==="signedNote"){const s=String(value).trim().replace(/^−/,"-");if(s==="0")return 0;const negative=s.startsWith("-");return (negative?-1:1)*noteCentsToHz(s.replace(/^[+-]/,""),reference);}
- if(unit==="note")return noteCentsToHz(value,reference);
+ if(unit==="note")return (id==="carrier"||id==="crusher-hold")&&String(value).trim()==="0"?0:noteCentsToHz(value,reference);
  const x=Number(String(value).trim().replace(/(?:Hz|%|c)$/i,""));
  if(!finite(x))throw RangeError("invalid numeric value");
  if(unit==="percent"){
@@ -102,7 +102,7 @@ export function formatView(value,unit,{id,toRail,sampleRate,digits=3,reference=4
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
  if(!finite(value))throw RangeError("invalid canonical number");
  if(unit==="signedNote")return value===0?"0":(value<0?"−":"")+hzToNoteCents(Math.abs(value),digits,reference);
- if(unit==="note")return hzToNoteCents(value,digits,reference);
+ if(unit==="note")return value===0&&(id==="carrier"||id==="crusher-hold")?"0":hzToNoteCents(value,digits,reference);
  if(unit==="percent"){
   if(typeof toRail!=="function")throw RangeError("percent needs slider scale");
   return Number((100*toRail(value)).toFixed(digits));
@@ -129,6 +129,7 @@ export function preciseView(value,unit,options={}){
   return finite(p)&&p>=0&&p<=100?String(p):"範囲外";
  }
  if(unit==="hz"||unit==="integer"||unit==="ratio"||unit==="coordinate")return String(value);
+ if(unit==="samples"&&!(finite(options.sampleRate)&&options.sampleRate>0))return "—";
  return String(formatView(value,unit,{...options,digits:12}));
 }
 
@@ -146,7 +147,8 @@ export function compactNumber(value,{digits=2,fixed=false,limit=1e5}={}){
 }
 export function compactView(value,unit,options={}){
  if(unit==="signedNote")return value===0?"0":(value<0?"−":"")+hzToNoteCents(Math.abs(value),0,options.reference??440).replace(/c$/,"¢");
- if(unit==="note")return hzToNoteCents(value,0,options.reference??440).replace(/c$/,"¢");
+ if(unit==="note")return value===0&&(options.id==="carrier"||options.id==="crusher-hold")?"0":hzToNoteCents(value,0,options.reference??440).replace(/c$/,"¢");
+ if(unit==="samples")return finite(options.sampleRate)&&options.sampleRate>0?compactNumber(value===0?0:options.sampleRate/value,{digits:2}):"—";
  if(unit==="integer")return String(value);
  if(unit==="percent"){
   const p=options.toRail(value)*100;

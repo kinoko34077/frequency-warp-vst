@@ -171,7 +171,13 @@ export function stepParameterValue(d,value,direction,{unit=d.units[0],snapEnable
   if(!d.units.includes(unit)||![-1,1].includes(direction))throw new RangeError("invalid step");
   const sign=unit==="signedNote"?Math.sign(value):1;
   const note=unit==="note"||unit==="signedNote";
-  if(note&&value===0)return unit==="signedNote"?clamp(direction*.001,d.min,d.max):value;
+  if(unit==="samples"){
+    const rate=d.sampleRate?.();if(!finite(rate)||rate<=0)return value;
+    const count=value===0?0:rate/value;
+    const next=direction>0?Math.floor(count)+1:Math.max(0,Math.ceil(count)-1);
+    return next===0?0:clamp(rate/next,d.min,d.max);
+  }
+  if(note&&value===0)return unit==="signedNote"||d.min===0?clamp(direction*.001,d.min,d.max):value;
   const axis=note?"note":unit;
   const c=toSnapCoordinate(note?Math.abs(value):value,axis,d);
   if(!finite(c)||unit==="percent"&&(c<0||c>100))return value;

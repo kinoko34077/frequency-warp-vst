@@ -35,7 +35,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  function viewValue(unit,exact=false){
   const v=binding.value;
   if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
-  const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440,displayDigits:getDisplayDigits()};
+  const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440,sampleRate:d.sampleRate?.(),displayDigits:getDisplayDigits()};
   return exact?preciseView(v,unit,options):compactView(v,unit,options);
  }
  function discard(field){
@@ -48,7 +48,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  function activate(field,unit){
   selectUnit(unit);
   if(drafts.has(field)){field.focus({preventScroll:true});return;}
-  const draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()],projection:rail.getProjection?.(),basis:getDraftBasis(),value:binding.value,reference:d.reference?.()??440,error:""};
+  const draft={field,unit,initial:viewValue(unit,true),span:[...getSpan()],projection:rail.getProjection?.(),basis:getDraftBasis(),value:binding.value,reference:d.reference?.()??440,sampleRate:d.sampleRate?.(),error:""};
   drafts.set(field,draft);
   if(doc.activeElement===field)field.blur();
   field.readOnly=false;field.value=draft.initial==="範囲外"?"":draft.initial;draft.initial=field.value;
@@ -59,6 +59,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   if(!draft)return "";
   if((draft.unit==="note"||draft.unit==="signedNote")&&draft.reference!==(d.reference?.()??440))
    return "基準 A4 が "+draft.reference+" Hz から "+(d.reference?.()??440)+" Hz に変更。取消して再編集してください";
+  if(draft.unit==="samples"&&!Object.is(draft.sampleRate,d.sampleRate?.()))return "音源のサンプルレートが変わりました。取消して再編集してください";
   if(draft.unit==="percent"&&(draft.span.some((n,i)=>n!==getSpan()[i])||draft.projection!==rail.getProjection?.()))return "操作範囲・尺度が変わりました。取消して再編集してください";
   if(!Object.is(draft.basis,getDraftBasis())||!Object.is(draft.value,binding.value))
    return "編集中に関連値が変更されました（開始時 "+draft.initial+"）。取消して再編集してください";
@@ -76,7 +77,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   try{
    if(!raw.trim())throw Error("値を入力してください");
    const conflict=draftConflict(draft);if(conflict)throw Error(conflict);
-   const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition,reference});
+   const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition,reference,sampleRate:draft.sampleRate});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
    if(!propose(key,next))throw Error(errorMessage());
    if(d.units.includes("note")){
@@ -89,7 +90,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  for(const unit of views){
   const field=doc.createElement("input");field.type="text";field.id=(unit==="note"||unit==="signedNote")?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":key+"-"+unit;field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=(unit==="note"||unit==="signedNote")?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",signedNote:"符号付き音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
   field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
-  main.append(field);if(unit!=="note"&&unit!=="signedNote"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":"";main.append(u);}
+  main.append(field);if(unit!=="note"&&unit!=="signedNote"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":unit==="samples"?"smpl":"";main.append(u);}
   fields.push({field,unit});
   field.addEventListener("focus",()=>{selectUnit(unit);showDraftMessage();});
   field.addEventListener("click",()=>selectUnit(unit));

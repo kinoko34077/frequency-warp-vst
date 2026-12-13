@@ -161,8 +161,8 @@ impl Stream {
             None=>self.settings.invert==0.0&&self.axis_shift==0.0&&self.axis_slope==1.0,
         };
         (self.engine==0 || self.engine==1&&self.v2_mapping.is_some()) && neutral && self.outside==1 &&
-        !self.ring_enabled && !self.rational_enabled &&
-        self.a_reverb_amount==0.0 && self.crusher_bits==0
+        !self.rational_enabled && self.a_reverb_amount==0.0 &&
+        (self.v2_mapping.is_some() || !self.ring_enabled && self.crusher_bits==0)
     }
     pub fn latency(&self)->usize{self.n-1} // all engines now use the shared warp stage
     pub fn configure(&mut self,settings:Settings,outside:u32)->Result<(),&'static str>{
@@ -313,7 +313,9 @@ impl Stream {
     /// fractional sample clock on unrelated UI edits.
     pub fn set_crusher_exact(&mut self,bits:u32,hz:f64)->Result<(),&'static str>{
         if bits!=0 && !(2..=16).contains(&bits){return Err("invalid bits");}
+        let restart=self.v2_mapping.is_some()&&bits!=0&&(self.crusher_bits==0||self.crusher_rate_hz!=Some(hz));
         self.set_crusher_rate_hz(hz)?;
+        if restart{self.crusher_counter=0;self.crusher_phase=0.0;}
         self.crusher_bits=bits;
         Ok(())
     }
@@ -323,7 +325,13 @@ impl Stream {
         // sum/difference sidebands; pitch+Hz creates one translated series.
         let levels=(1u32<<self.crusher_bits.saturating_sub(1)) as f32;
         let feedback=[0.48f32,0.55,0.61];
+        let v2=self.v2_mapping.is_some();
+        let start=(self.received as usize).saturating_sub(frames);
         for i in 0..frames{
+            // Do not freeze the initial latency padding instead of the
+            // first actual output frame when rate=0.
+            if v2&&start+i<self.latency(){continue;}
+            let ring=if v2{self.ring_carrier_at(start+i-self.latency()) as f32}else{1.0};
             let crusher_tick=if let Some(hz)=self.crusher_rate_hz{
                 if hz==0.0{self.crusher_counter==0}
                 else if hz>=self.sample_rate{true}
@@ -344,7 +352,7 @@ impl Stream {
             };
              for c in 0..self.channels{
                 let idx=c*frames+i;
-                let mut sample=output[idx];
+                let mut sample=output[idx]*ring;
                 if self.engine==0 && self.a_reverb_amount>0.0{
                     let mut tail=0.0;
                     for j in 0..3{
@@ -435,11 +443,15 @@ impl Stream {
     // separately reconstructed out-of-band Pass signal. Each overlapping
     // analysis window uses the same absolute source-frame phase.
     fn ring_at(&self,frame:usize)->f64{
+        if self.v2_mapping.is_some(){return 1.0;}
+        self.ring_carrier_at(frame)
+    }
+    fn ring_carrier_at(&self,frame:usize)->f64{
         if !self.ring_enabled{return 1.0;}
         let carrier=if self.carrier_hz==-1.0{
             fold_frequency(self.settings).unwrap_or(0.0)
         }else{self.carrier_hz};
-        (TAU*((frame as f64*carrier/self.sample_rate).rem_euclid(1.0))).cos()
+        (TAU*((frame as f64*(carrier.rem_euclid(self.sample_rate)/self.sample_rate)).rem_euclid(1.0))).cos()
     }
     fn process_frame(&mut self,start:usize){
         let half=self.n/2;
@@ -870,6 +882,16 @@ pub unsafe extern "C" fn warp_stream_set_affine_v2(ptr:*mut Stream,slope:f64,off
     let stream=&mut *ptr;
     let Some((geometry,boundary))=affine_audition_configuration(stream.sample_rate,slope,offset)else{return -2;};
     match stream.configure_v2(geometry,boundary){Ok(())=>0,Err(_)=>-2}
+}
+// v2 applies Ring after the complete reconstructed signal (including
+// outside Pass), before the existing bitcrusher. Legacy in-band Ring
+// semantics and ABI remain untouched.
+#[no_mangle]
+pub unsafe extern "C" fn warp_stream_set_v2_ring(ptr:*mut Stream,enabled:u32,carrier:f64)->i32{
+    if ptr.is_null(){return -1;}
+    let stream=&mut *ptr;
+    if stream.v2_mapping.is_none()||enabled>1||!carrier.is_finite()||carrier<0.0{return -2;}
+    stream.ring_enabled=enabled!=0;stream.carrier_hz=carrier;0
 }
 #[no_mangle]
 pub unsafe extern "C" fn warp_stream_set_v2_engine(ptr:*mut Stream,engine:u32)->i32{
@@ -1306,6 +1328,23 @@ mod tests{
         let rejected=v2_audio(8.0,1.0);
         let peak=rejected[0][4096..].iter().fold(0.0f32,|a,b|a.max(b.abs()));
         assert!(peak<0.001,"Nyquist-rejected tone leaks: {peak}");
+    }
+    #[test]
+    fn v2_post_effects_act_on_actual_pcm_and_keep_neutral_input(){
+        let (g,b)=v2_fixture(0.0,1.0);
+        let mut st=Stream::new_v2(1,g,b,0).unwrap();
+        st.ring_enabled=true;st.carrier_hz=128.0;
+        let input:Vec<f32>=(0..2048).map(|i| (0.4*(TAU*512.0*i as f64/V2_RATE).cos()) as f32).collect();
+        let mut all=Vec::new();
+        for _ in 0..4{let mut out=vec![0.0;2048];st.process(&input,&mut out,2048).unwrap();all.extend(out);}
+        for f in [384.0,640.0]{let (a,b)=v2_component(&all,f);assert!((a.hypot(b)-0.2).abs()<0.01);}
+        let (a,b)=v2_component(&all,512.0);assert!(a.hypot(b)<0.01);
+        st.ring_enabled=false;st.set_crusher_exact(2,0.0).unwrap();st.reset();
+        let input=vec![0.37;2048];let mut out=vec![0.0;2048];
+        st.process(&input,&mut out,2048).unwrap();
+        assert!(out[st.latency()..].iter().all(|v|*v==0.5),"hold first actual sample, not delay padding");
+        st.set_crusher_exact(0,V2_RATE).unwrap();st.process(&input,&mut out,2048).unwrap();
+        assert!(out.iter().all(|v|*v==0.37));
     }
     #[test]
     fn v2_neutral_and_invalid_configuration_are_atomic(){
