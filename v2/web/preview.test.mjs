@@ -95,12 +95,12 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   await page.focus("#v-hz");await page.keyboard.press("Enter");
   assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);assert.equal(await page.$eval("#spacing-link",e=>e.getAttribute("aria-pressed")),"true");assert.equal(await val("#move-hz"),0);assert.equal(await grid(),before);assert.equal(await page.$eval("#slope",e=>e.value),"1.00");
   await click("#undo");assert.equal(await val("#v-hz"),87.5);assert.equal(await val("#f-hz"),350);
+  await click("#redo");assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);
   // Both directions through real mouse/touch pointer input with link ON.
   const fRail=await page.$eval("#f-rail",e=>{e.scrollIntoView({block:"center",inline:"center"});const b=e.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height*.25};});
   if(touch)await page.touchscreen.tap(fRail.x,fRail.y);else await page.mouse.click(fRail.x,fRail.y);
-  assert.notEqual(await val("#f-hz"),350,"source rail didn't edit "+width);assert.ok(Math.abs(await val("#f-hz")/4-await val("#v-hz"))<1e-8);
-  await click("#undo");assert.equal(await val("#f-hz"),350);assert.equal(await val("#v-hz"),87.5);
-  await click("#redo");assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);
+  assert.notEqual(await val("#f-hz"),400,"source rail didn't edit "+width);assert.ok(Math.abs(await val("#f-hz")/4-await val("#v-hz"))<1e-8);
+  await click("#undo");assert.equal(await val("#f-hz"),400);assert.equal(await val("#v-hz"),100);
   await page.focus("#v-hz");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("-1");await page.keyboard.press("Enter");
   assert.equal(await val("#v-hz"),100);assert.equal(await page.$eval("#v-hz",e=>e.getAttribute("aria-invalid")),"true");await page.keyboard.press("Escape");
   await page.focus("#f-note");await page.keyboard.press("F2");await page.keyboard.press("Backspace");await page.keyboard.type("A4");await page.keyboard.press("Enter");assert.equal(await val("#f-hz"),440);assert.equal(await val("#v-hz"),110);
