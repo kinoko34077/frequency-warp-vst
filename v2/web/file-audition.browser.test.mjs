@@ -84,6 +84,14 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
   assert.ok(await page.$eval("audio",e=>e.currentTime)>=savedPosition-.1,"recovered source position");
   await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  // Simulate WebKit returning running/resume success while its render clock is stopped.
+  await page.$eval("#audio-seek",e=>{e.value="2";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-2)<.05);
+  await page.evaluate(async()=>{const c=window.__actualOutput.context;await c.suspend();Object.defineProperty(c,"state",{get:()=>"running"});c.resume=()=>Promise.resolve();window.__stuckContext=c;});
+  await page.click("#audio-play");
+  await page.waitForFunction(()=>window.__actualOutput.context!==window.__stuckContext,{polling:100,timeout:8000});
+  await waitTone(640,512);assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
   await page.$eval("#audio-seek",e=>{e.value="4";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
   await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-4)<.05);
   assert.equal(await page.$eval("audio",e=>e.paused),true);
