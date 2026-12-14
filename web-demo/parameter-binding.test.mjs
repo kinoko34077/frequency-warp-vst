@@ -366,3 +366,8 @@ test("unit-sensitive rail preserves percent projection and canonical frequency",
  for(const n of [-440,-.001,0,.001,440])assert.ok(Math.abs(signed.fromPosition(signed.toPosition(n))-n)<1e-9);
  b2.selectUnit("hz");b2.selectUnit("percent");assert.equal(signed.fromPosition(.75),1000);
 });
+
+test("display increments follow selected precision",()=>{
+ const d=pitch();assert.ok(Math.abs(stepParameterValue(d,440,1,{unit:"hz",displayDigits:1})-440.1)<1e-9);
+ assert.ok(Math.abs(stepParameterValue(d,440,1,{unit:"hz",displayDigits:3})-440.001)<1e-9);
+});

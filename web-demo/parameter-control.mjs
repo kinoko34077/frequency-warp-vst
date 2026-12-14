@@ -1,7 +1,7 @@
 // Shared numeric-field extension (#79/#355), based on ATF's accepted direct
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
-import {parseView,preciseView,compactView} from "./parameter-units.mjs";
+import {parseView,editSeedView,compactView} from "./parameter-units.mjs";
 import {snappedValue,snapPolicyForUnit,stepParameterValue,extendFrequencySpan,validFrequencySpan} from "./parameter-binding.mjs";
 import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
 import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
@@ -36,7 +36,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   const v=binding.value;
   if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
   const options={id:d.id,toRail:rail.toPosition,reference:d.reference?.()??440,sampleRate:d.sampleRate?.(),displayDigits:getDisplayDigits()};
-  return exact?preciseView(v,unit,options):compactView(v,unit,options);
+  return exact?editSeedView(v,unit,options):compactView(v,unit,options);
  }
  function discard(field){
   const targets=field?(drafts.has(field)?[field]:[]):[...drafts.keys()];if(!targets.length)return;
@@ -44,7 +44,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   message.textContent="";refresh();
  }
  function selectUnit(unit){if(binding.unit!==unit){binding.selectUnit(unit);refresh();onViewChange();}}
- const step=(value,direction)=>stepParameterValue(d,value,direction,{unit:binding.unit,snapEnabled:getSnap()});
+ const step=(value,direction)=>stepParameterValue(d,value,direction,{unit:binding.unit,snapEnabled:getSnap(),displayDigits:getDisplayDigits()});
  function activate(field,unit){
   selectUnit(unit);
   if(drafts.has(field)){field.focus({preventScroll:true});return;}
@@ -108,7 +108,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   slider.setAttribute("aria-valuetext",viewValue(binding.unit)+ (outside?"（レール範囲外）":""));
   snapButton.disabled=!snapPolicyForUnit(d,binding.unit)?.enabled;
   snapButton.setAttribute("aria-pressed",String(!snapButton.disabled&&getSnap()));
-  slider.title=spanLabel(getSpan())+(outside?"・指定値は範囲外（保持）":"");
+  const projection=rail.getProjection?.();root.dataset.projection=projection??"linear";slider.title=(projection==="pitch"?"音高尺度（対数）":"線形尺度")+" · "+spanLabel(getSpan())+(outside?"・指定値は範囲外（保持）":"");
   for(const {field,unit} of fields){
    field.dataset.canonicalValue=String(binding.value);
    field.dataset.activeUnit=String(unit===binding.unit);
@@ -156,6 +156,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  window.addEventListener("blur",()=>{if(keys){keys=false;end();}finalizePointer(null,true);});
  doc.addEventListener("visibilitychange",()=>{if(doc.hidden){if(keys){keys=false;end();}finalizePointer(null,true);}});
  const stepper=mountRangeStepButtons(slider,{onAttempt:()=>{if(stepPointer===null&&!stepPending){if(!start())return;stepPending=true;queueMicrotask(()=>{stepPending=false;end();});}},onStep:direction=>{const next=clamp(step(binding.value,direction),d.min,d.max);return next!==binding.value&&propose(key,next);}});
+ if(orientation==="vertical"&&snapButton.isConnected)stepper.root.append(snapButton);
  stepper.root.addEventListener("pointerdown",e=>{if(!e.target.closest(".range-step")||e.button!==0)return;if(!start()){e.preventDefault();e.stopImmediatePropagation();return;}stepPointer=e.pointerId;},true);
  // The common context-menu owner implements touch release-click suppression.
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
