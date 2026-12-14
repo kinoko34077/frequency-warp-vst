@@ -39,11 +39,11 @@ export function createUnitAwareRail(getSpan,{positivePitch=false,signedPitch=fal
  const api={
   toPosition(value){
    const [lo,hi]=getSpan();if(value===lo)return 0;if(value===hi)return 1;
-   const a=project(lo),b=project(hi);return (project(value)-a)/(b-a);
+   const a=project(lo),b=project(hi),v=project(value);if(Number.isFinite(b-a))return (v-a)/(b-a);const scale=Math.max(Math.abs(a),Math.abs(b));return (v/scale-a/scale)/(b/scale-a/scale);
   },
   fromPosition(p){
    const [lo,hi]=getSpan();if(p===0)return lo;if(p===1)return hi;
-   const a=project(lo),b=project(hi);return inverse(a+(b-a)*p);
+   const a=project(lo),b=project(hi);return inverse(Number.isFinite(b-a)?a+(b-a)*p:a*(1-p)+b*p);
   }
  };
  if(pitchCapable)Object.assign(api,{
@@ -200,13 +200,13 @@ export function stepParameterValue(d,value,direction,{unit=d.units[0],snapEnable
 /** A positive-frequency rail is a viewport, not a canonical limit.
  * Keep finite ordered endpoints, bounded only by the descriptor's domain. */
 export function validFrequencySpan(span,min,max){
- return Array.isArray(span)&&span.length===2&&span.every(Number.isFinite)&&span[0]>0&&span[0]>=min&&span[1]<=max&&span[0]<span[1]&&Math.log(span[0])<Math.log(span[1]);
+ return Array.isArray(span)&&span.length===2&&span.every(Number.isFinite)&&span[0]>=min&&span[1]<=max&&span[0]<span[1]&&(min<=0||span[0]>0&&Math.log(span[0])<Math.log(span[1]));
 }
 export function extendFrequencySpan(span,value,min,max){
- if(!validFrequencySpan(span,min,max)||!Number.isFinite(value)||value<min||value>max||value<=0)return span;
+ if(!validFrequencySpan(span,min,max)||!Number.isFinite(value)||value<min||value>max)return span;
  const [lo,hi]=span;
- if(value<lo)return [Math.max(min,value/10||value),hi];
- if(value>hi)return [lo,Math.min(max,value*10)];
+ if(value<lo)return [Math.max(min,value<0?value*10:value/10||value),hi];
+ if(value>hi)return [lo,Math.min(max,value>0?value*10:value/10)];
  return span;
 }
 export function snappedValue(descriptor, value, {origin="slider", railPixels, unit=null}={}) {

@@ -1,7 +1,7 @@
 // Shared numeric-field extension (#79/#355), based on ATF's accepted direct
 // activation/draft contract. One owner for pointer recognition, not native
 // dblclick plus touch listeners. Consumer supplies validated atomic commands.
-import {parseView,editSeedView,compactView} from "./parameter-units.mjs";
+import {parseView,editSeedView,compactView,compactNumber} from "./parameter-units.mjs";
 import {snappedValue,snapPolicyForUnit,stepParameterValue,extendFrequencySpan,validFrequencySpan} from "./parameter-binding.mjs";
 import {attachParameterContextMenu,parameterSnapBypassed} from "./parameter-context-menu.mjs";
 import {mountRangeStepButtons} from "./shared-control/range-stepper.mjs";
@@ -58,7 +58,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  function draftConflict(draft){
   if(!draft)return "";
   if((draft.unit==="note"||draft.unit==="signedNote")&&draft.reference!==(d.reference?.()??440))
-   return "基準 A4 が "+draft.reference+" Hz から "+(d.reference?.()??440)+" Hz に変更。取消して再編集してください";
+   return "基準 A4 が "+compactNumber(draft.reference)+" Hz から "+compactNumber(d.reference?.()??440)+" Hz に変更。取消して再編集してください";
   if(draft.unit==="samples"&&!Object.is(draft.sampleRate,d.sampleRate?.()))return "音源のサンプルレートが変わりました。取消して再編集してください";
   if(draft.unit==="percent"&&(draft.span.some((n,i)=>n!==getSpan()[i])||draft.projection!==rail.getProjection?.()))return "操作範囲・尺度が変わりました。取消して再編集してください";
   if(!Object.is(draft.basis,getDraftBasis())||!Object.is(draft.value,binding.value))
@@ -80,7 +80,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
    const next=parseView(raw,unit,{id:d.id,fromRail:rail.fromPosition,reference,sampleRate:draft.sampleRate});
    if(d.units.includes("integer")&&!Number.isInteger(next))throw Error("整数を指定してください");
    if(!propose(key,next))throw Error(errorMessage());
-   if(d.units.includes("note")){
+   if(d.units.some(u=>u==="note"||u==="signedNote")){
     const span=getSpan(),extended=extendFrequencySpan(span,binding.value,d.min,d.max);
     if(extended!==span){setSpan(extended);onViewChange();}
    }
@@ -112,7 +112,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   for(const {field,unit} of fields){
    field.dataset.canonicalValue=String(binding.value);
    field.dataset.activeUnit=String(unit===binding.unit);
-   field.style.textDecoration=unit===binding.unit&&views.length>1?"underline":"";
+   field.style.textDecoration=unit===binding.unit&&views.length>1?"underline":"";if(unit==="percent")field.title="レール位置（"+(projection==="pitch"?"音高尺度":"線形尺度")+"）。ダブルタップで編集";
    if(field.readOnly)field.value=viewValue(unit);
   }
   if(drafts.size)showDraftMessage();
@@ -161,11 +161,11 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  // The common context-menu owner implements touch release-click suppression.
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
-  if(node.matches("input")&&!node.readOnly)return [];
+  if(slider.disabled||node.matches("input")&&!node.readOnly)return [];
   if(node.dataset.view)selectUnit(node.dataset.view);
   const chooseSpan=span=>{setSpan(span);refresh();onViewChange();};
   const [lo,hi]=getSpan();
-  const extensions=d.units.includes("note")?[[Math.max(d.min,lo/10||lo),hi],[lo,Math.min(d.max,hi*10)]].map((span,i)=>({span,label:i===0?"低い方へ10倍拡張":"高い方へ10倍拡張"})).filter(({span})=>validFrequencySpan(span,d.min,d.max)&&(span[0]!==lo||span[1]!==hi)):[];
+  const extensions=d.units.some(u=>u==="note"||u==="signedNote")?[[Math.max(d.min,lo<0?lo*10:lo/10||lo),hi],[lo,Math.min(d.max,hi>0?hi*10:hi/10)]].map((span,i)=>({span,label:i===0?"低い方へ10倍拡張":"高い方へ10倍拡張"})).filter(({span})=>validFrequencySpan(span,d.min,d.max)&&(span[0]!==lo||span[1]!==hi)):[];
   return [...(spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:lo===span[0]&&hi===span[1],onSelect:()=>chooseSpan(span)})),
    ...extensions.map(({span,label})=>({label,onSelect:()=>chooseSpan(span)})),
    ...(snapPolicyForUnit(d,binding.unit)?.enabled?[{label:"選択単位の吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
@@ -174,5 +174,5 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  }});
  for(const {field} of fields)field.addEventListener("keydown",e=>{if(field.readOnly&&e.altKey&&e.key==="ArrowDown"){e.preventDefault();openWheel(key,field);}});
  refresh();
- return {refresh,discard,editUnit(unit){const target=fields.find(x=>x.unit===unit);if(target)activate(target.field,unit);}};
+ return {refresh,discard,setLocked(locked){if(locked&&drafts.size)discard();slider.disabled=locked;for(const {field} of fields)field.disabled=locked;snapButton.disabled=locked||!snapPolicyForUnit(d,binding.unit)?.enabled;name.setAttribute("aria-disabled",String(locked));},editUnit(unit){const target=fields.find(x=>x.unit===unit);if(target)activate(target.field,unit);}};
 }

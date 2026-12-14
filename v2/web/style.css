@@ -76,8 +76,8 @@ main{--strip-width:60px;--fader-height:76px;display:grid;grid-template-columns:m
 .mixer-bank{grid-area:controls;display:flex;flex-flow:row nowrap;align-items:flex-start;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-padding-inline:4px;padding:0 0 3px;gap:4px}
 .mixer-bank>.goal,.mixer-bank>.mapping{flex:none;min-width:max-content;width:max-content}
 .mixer-bank>.goal{border-right:1px solid #52616d;padding-right:4px}
-.mixer-bank .section-heading{min-height:26px;justify-content:flex-start}
-.mixer-bank #goal-status{max-width:100px;white-space:normal;line-height:1.05}
+.mixer-bank .section-heading{height:28px;min-height:28px;justify-content:flex-start}
+.mixer-bank #goal-status{max-width:100px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.05}
 .mixer-bank #goal-content,.mixer-bank #mapping-content,.mixer-bank .mapping-groups,#general-fields:not([hidden]){display:flex;flex-flow:row nowrap;gap:0;align-items:flex-start;width:max-content}
 .mixer-bank .mapping-groups>.parameter-group,#general-fields>.parameter-group{display:grid;grid-template-columns:repeat(2,var(--strip-width));gap:0;align-items:start;width:max-content;min-width:0;padding:0;border:0;border-left:1px solid #53616a}
 .mixer-bank .goal #goal-content>.pair,.mixer-bank .goal .frequency-link-row{display:grid;grid-template-columns:repeat(2,var(--strip-width));gap:0;align-items:start;width:max-content;flex:none;position:relative}
@@ -121,6 +121,6 @@ main{--strip-width:60px;--fader-height:76px;display:grid;grid-template-columns:m
 .fx-switch input,.fx-link input{margin:0;accent-color:var(--fw-ui-range-accent)}
 .fx-link{position:absolute;top:0;right:0;display:flex;align-items:center;height:24px;cursor:pointer}
 .ring-group .param-label{padding-right:15px}
-#carrier-effective,#rate-effective{position:absolute;bottom:1px;left:2px;font-size:9px;color:#9ddaca;pointer-events:none}
+#carrier-effective,#rate-effective{position:absolute;bottom:1px;left:2px;max-width:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px;color:#9ddaca;pointer-events:none}
 #carrier-effective:empty,#rate-effective:empty{display:none}
 .vertical-parameter input[data-active-unit=true]{font-weight:600}

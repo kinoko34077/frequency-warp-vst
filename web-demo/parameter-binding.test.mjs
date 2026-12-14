@@ -371,3 +371,10 @@ test("display increments follow selected precision",()=>{
  const d=pitch();assert.ok(Math.abs(stepParameterValue(d,440,1,{unit:"hz",displayDigits:1})-440.1)<1e-9);
  assert.ok(Math.abs(stepParameterValue(d,440,1,{unit:"hz",displayDigits:3})-440.001)<1e-9);
 });
+
+test("zero and signed frequency span extensions are not physical limits",()=>{
+ assert.deepEqual(extendFrequencySpan([0,2000],5000,0,Number.MAX_VALUE),[0,50000]);
+ assert.deepEqual(extendFrequencySpan([-2000,2000],-5000,-Number.MAX_VALUE,Number.MAX_VALUE),[-50000,2000]);
+ const r=createUnitAwareRail(()=>[-Number.MAX_VALUE,Number.MAX_VALUE],{signedPitch:true});
+ assert.equal(r.fromPosition(.5),0);assert.equal(r.toPosition(0),.5);
+});
