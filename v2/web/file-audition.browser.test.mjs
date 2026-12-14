@@ -37,6 +37,7 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   });
   await page.waitForFunction(()=>document.querySelector("#audio-name").textContent==="actual.wav"&&!document.querySelector("#audio-play").disabled,{timeout:20000});
   assert.equal(await page.$eval("audio",e=>e.paused),true);
+  await page.waitForFunction(()=>document.querySelector("#audio-wet").getAttribute("aria-pressed")==="true",{timeout:15000});
   assert.equal(await page.$eval("#audio-wet",e=>e.getAttribute("aria-pressed")),"true");
   assert.equal(await page.$eval("#audio-dry",e=>e.getAttribute("aria-pressed")),"false");
   const spectral=async(target)=>page.evaluate(f=>{
@@ -153,7 +154,7 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
     const worklet=getter.get.call(this);
     if(!seen.has(worklet)){
      seen.add(worklet);const original=worklet.addModule.bind(worklet);
-     worklet.addModule=(...args)=>window.__rejectDSP!==false?Promise.reject(Error("simulated DSP fetch failure")):original(...args);
+     worklet.addModule=(...args)=>window.__rejectDSP===false?original(...args):new Promise((resolve,reject)=>{window.__releaseDSP=()=>reject(Error("simulated stalled DSP fetch"));});
     }
     return worklet;
    }});
@@ -163,10 +164,10 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await degraded.goto(url);await degraded.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
   const [chooser]=await Promise.all([degraded.waitForFileChooser(),degraded.click("#audio-open")]);
   await chooser.accept([fileURLToPath(new URL("./fixtures/512hz-stereo.mp3",import.meta.url))]);
-  await degraded.waitForFunction(()=>document.querySelector("#audio-name").textContent==="512hz-stereo.mp3"&&!document.querySelector("#audio-play").disabled,{timeout:20000});
+  await degraded.waitForFunction(()=>document.querySelector("#audio-name").textContent==="512hz-stereo.mp3"&&!document.querySelector("#audio-play").disabled,{timeout:5000});
   assert.equal(await degraded.$eval("#audio-dry",e=>e.getAttribute("aria-pressed")),"true");
-  await degraded.evaluate(()=>window.__rejectDSP=false);
-  await degraded.click("#audio-play");await degraded.waitForFunction(()=>!document.querySelector("audio").paused&&document.querySelector("audio").currentTime>0.1,{timeout:10000});
+  await degraded.click("#audio-play");await degraded.waitForFunction(()=>!document.querySelector("audio").paused&&document.querySelector("audio").currentTime>0.1,{timeout:5000});
+  await degraded.waitForFunction(()=>typeof window.__releaseDSP==="function");await degraded.evaluate(()=>{window.__rejectDSP=false;window.__releaseDSP()});
   await degraded.waitForFunction(()=>document.querySelector("#audio-wet").getAttribute("aria-pressed")==="true",{timeout:15000});
   // Keep two real players active, then retire one document. The surviving
   // player must preserve its source clock and actual PCM output.
