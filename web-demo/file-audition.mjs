@@ -17,9 +17,9 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
  timeout=setTimeout(()=>done(reject,Error("音源の読込が時間切れです")),10000);
  if(signal.aborted)abort();else if(media.error)fail();else ready();
 });
-export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{},onContextRate=()=>{}}){
+export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{},onContextRate=()=>{},dspBytes=null}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
- let ctx=null,core=null,workletSource=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
+ let ctx=null,core=dspBytes?Promise.resolve(dspBytes):null,workletSource=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
  const modules=new WeakMap();let recoveryTimer=0;
  const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),general:g.geometryArgs,ringEnabled:!!g.ring,carrierHz:g.effectiveCarrier??0,crusherBits:g.crusher?g.bits:0,crusherRateHz:g.rate??ctx?.sampleRate??48000}};
  const view=()=>{
@@ -47,11 +47,15 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   if(!ctx||ctx.state==="closed"){const c=new (window.AudioContext||window.webkitAudioContext)();ctx=c;onContextRate(c.sampleRate);c.addEventListener("statechange",()=>{if(ctx!==c)return;if(active?.playIntent&&!active.disposed){if(c.state==="running"){if(!active.directDry)notice="";}else notice="OSによる音声中断 · 再生意図を保持";}refresh()})}
   return ctx;
  }
+ function readResource(url,read){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+  return fetch(url,{signal:controller.signal}).then(r=>{if(!r.ok)throw Error("変換資源読込失敗");return read(r)}).finally(()=>clearTimeout(timer));
+ }
  function prepare(c){
   const url=new URL("./realtime.worklet.js",import.meta.url);
   // Keep the standalone processor source and matching WASM in memory
   // once used, so a resumed old page need not fetch a retired revision.
-  if(!workletSource)workletSource=fetch(url).then(r=>{if(!r.ok)throw Error("Worklet読込失敗");return r.text()}).catch(e=>{workletSource=null;throw e});
+  if(!workletSource)workletSource=readResource(url,r=>r.text()).catch(e=>{workletSource=null;throw e});
   workletSource.catch(()=>{});
   if(!modules.has(c)){
    const module=Promise.resolve().then(()=>c.audioWorklet.addModule(url)).catch(async error=>{
@@ -62,7 +66,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    }).catch(e=>{modules.delete(c);throw e});
    modules.set(c,module);
   }
-  if(!core)core=fetch(new URL("./dsp_core.wasm",import.meta.url)).then(r=>{if(!r.ok)throw Error("DSP読込失敗");return r.arrayBuffer()}).catch(e=>{core=null;throw e});
+  if(!core)core=readResource(new URL("./dsp_core.wasm",import.meta.url),r=>r.arrayBuffer()).catch(e=>{core=null;throw e});
   return Promise.all([modules.get(c),core]).then(([,bytes])=>bytes);
  }
  function dispose(p){
@@ -183,8 +187,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    }finally{clearTimeout(timer);signal.removeEventListener("abort",cancelProbe);}
    if(signal.aborted||media.error)throw Error("音源の読込が中断されました");
    buildGraph(p);
-   if(p.context.state==="running")await attachDSP(p,signal);
-   else p.dspError="再生時に変換を準備";
+   p.dspError=p.context.state==="running"?"変換準備中":"再生時に変換を準備";
    return p;
   }catch(e){dispose(p);throw e}
  }
@@ -195,7 +198,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   try{
    context();void ctx.resume().catch(()=>{});p=await stage(blob,controller.signal);
    if(closed||pending!==controller||controller.signal.aborted){dispose(p);return}
-   const old=active;active=p;pending=null;dispose(old);p.mode=mode;gains(p);apply(p);notice=p.directDry?"音源読込済 · "+p.dspError:"";mediaState();refresh();
+   const old=active;active=p;pending=null;dispose(old);p.mode=mode;gains(p);apply(p);notice=p.directDry?"音源読込済 · "+p.dspError:"";mediaState();refresh();if(p.context.state==="running")void attachDSP(p);
   }catch(e){
    if(p)dispose(p);
    if(pending===controller){pending=null;notice="読込失敗: "+e.message;refresh()}
