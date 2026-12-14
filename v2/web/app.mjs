@@ -1,5 +1,5 @@
 import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../parameter-units.mjs";
-import {defineParameter,createParameterBinding,validFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
+import {defineParameter,createParameterBinding,validFrequencySpan,extendFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
 import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag,evaluateGeometry,POINT_KIND} from "./workbench-model.mjs";
@@ -9,7 +9,7 @@ import {engineForInbandCurve} from "../engine-policy.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
 import {graphAxisCoordinate,graphAxisInverse} from "../graph.mjs";
 const $=id=>document.getElementById(id);
-const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[.001,20000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],carrier:[0,2000],bits:[2,16],rate:[0,48000]};
+const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[20,2000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],carrier:[0,2000],bits:[2,16],rate:[0,48000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
 const configs={
  f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
@@ -37,7 +37,7 @@ const defaultView=Object.freeze({xlo:0,x:2400,lo:-600,hi:2400});
 let audition=null,engine,workbench,view={...defaultView},wheel=null,graphGesture=null;
 let tuning=440,processingEngine=1,tableCount=9,displayDigits=2,graphLog=0,harmonicFirst=1,stripGesture=null,contextRate=null;
 let audioVisual={rate:0,applied:null,mode:"wet",phase:"idle",directDry:false},audioVisualRevision=0;
-const fmt=x=>compactNumber(x),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const fmt=x=>compactNumber(x,{digits:displayDigits}),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
  let autoEngineMemo=null;
  function selectedEngine(){
@@ -57,13 +57,13 @@ const storage=createWorkspaceStorage({onStatus:status=>{
  $("save-status").hidden=status==="saved";
 }});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
-function savedUnit(raw,k){const units=configs[k][4],unit=raw?.units?.[k]??(k==="move"?raw?.units?.b:undefined);return units.includes(unit)?unit:units[0];}
-function savedProjection(raw,k){const p=raw?.railProjections?.[k]??(k==="move"?raw?.railProjections?.b:undefined);return p==="pitch"||p==="linear"?p:configs[k][4].includes("note")?"pitch":"linear";}
+function savedUnit(raw,k){const units=configs[k][4],unit=raw?.units?.[k]??(k==="move"?raw?.units?.b:undefined);return units.includes(unit)?unit:k!=="f"&&k!=="v"&&units.includes("hz")?"hz":units[0];}
+function savedProjection(raw,k){const p=raw?.railProjections?.[k]??(k==="move"?raw?.railProjections?.b:undefined);return p==="pitch"||p==="linear"?p:savedUnit(raw,k)==="note"||savedUnit(raw,k)==="signedNote"?"pitch":"linear";}
 function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),railProjections:Object.fromEntries(keys.filter(k=>bindings[k]?.descriptor.rail.getProjection).map(k=>[k,bindings[k].descriptor.rail.getProjection()])),tuning,processingEngine,tableCount,displayDigits,graphLog,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden},geometryDetails:!$("general-fields").hidden};}
 function save(){if(workbench.owner!==null)return;storage.save({state:state().model,...viewSnapshot()});}
 function loadView(raw){
  tuning=Number.isFinite(raw?.tuning)&&raw.tuning>0?raw.tuning:440;
- $("tuning").value=String(tuning);
+ $("tuning").value=compactNumber(tuning,{digits:3});
  graphLog=Number.isFinite(raw?.graphLog)?clamp(raw.graphLog,0,1):0;$("graph-log").value=String(graphLog*100);
  harmonicFirst=Number.isFinite(raw?.harmonicFirst)?clamp(raw.harmonicFirst,1,Number.MAX_SAFE_INTEGER-16):1;
  for(const key of ["mapping","goal"])setFold(key,!!raw?.folded?.[key]);
@@ -71,9 +71,9 @@ function loadView(raw){
  processingEngine=raw?.processingEngine==="auto"?"auto":raw?.processingEngine===0?0:1; $("processing-engine").value=String(processingEngine);
  tableCount=[3,5,7,9,12,16,24,32].includes(raw?.tableCount)?raw.tableCount:9;$("harmonic-count").value=String(tableCount);
  displayDigits=[1,2,3].includes(raw?.displayDigits)?raw.displayDigits:2;$("decimal-digits").value=String(displayDigits);
- for(const k of keys){const s=raw?.spans?.[k]??(k==="move"?raw?.spans?.b:undefined),c=configs[k];spans[k]=[...(c[4].includes("note")&&validFrequencySpan(s,c[2],c[3])?s:c[5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.descriptor.rail.restoreProjection?.(savedProjection(raw,k));bindings[k]?.selectUnit(savedUnit(raw,k));}
+ for(const k of keys){const s=raw?.spans?.[k]??(k==="move"?raw?.spans?.b:undefined),c=configs[k];spans[k]=[...(c[4].some(u=>u==="note"||u==="signedNote")&&validFrequencySpan(s,c[2],c[3])?s:c[5].find(a=>a[0]===s?.[0]&&a[1]===s?.[1])??defaultsSpans[k])];bindings[k]?.descriptor.rail.restoreProjection?.(savedProjection(raw,k));bindings[k]?.selectUnit(savedUnit(raw,k));}
  for(const k of Object.keys(snaps))snaps[k]=typeof raw?.snaps?.[k]==="boolean"?raw.snaps[k]:true;
- if(contextRate)spans.rate=[0,contextRate];
+ if(contextRate&&!raw?.spans?.rate)spans.rate=[0,contextRate];
  const candidate={xlo:0,...raw?.view};view=validView(candidate)?candidate:{...defaultView};
 }
 const begin=owner=>workbench.begin(owner),end=owner=>{workbench.end(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)},cancel=owner=>{workbench.cancel(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)};
@@ -327,12 +327,12 @@ function renderTable(){
 }
 function render(){
  const g=state();for(const k of keys){bindings[k].setCanonical(g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
- $("equation").textContent=!g.linear?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+compactNumber(g.s,{fixed:true})+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
+ if($("equation").closest("details").open)$("equation").textContent=!g.linear?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+compactNumber(g.s,{fixed:true})+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
  discardHiddenDrafts();
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
  for(const k of ["ring","carrierLink","crusher"])$(k==="carrierLink"?"carrier-link":k+"-enabled").checked=!!g[k];
- $("carrier-effective").textContent=g.carrierLink?(Number.isFinite(g.linkedCarrier)?"連動 "+fmt(g.effectiveCarrier)+" Hz":"反転基準なし・手動値"):"";
- $("rate-effective").textContent=contextRate&&g.rate>contextRate?"実効 "+fmt(contextRate)+" Hz":"";
+ const carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;if(carrierLocked){bindings.carrier.setCanonical(g.effectiveCarrier,{notify:false,overflow:"reject"});controls.carrier.refresh();}controls.carrier.setLocked(carrierLocked);$("carrier-effective").textContent=g.carrierLink?(carrierLocked?"連動":"基準なし"):"";
+ $("rate-effective").textContent=contextRate&&g.rate>contextRate?"実効 "+compactNumber(contextRate/1000)+"kHz":"";
  $("link-label").textContent="連動";
  $("goal-link").checked=g.linked;
  $("spacing-link").setAttribute("aria-pressed",String(g.keep));
@@ -401,7 +401,7 @@ function graphAbort(){if(graphGesture?.kind==="edit")cancel("graph");else if(gra
 function graphKeys(e,index){
  if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
  e.preventDefault();const g=state(),vertical=e.key==="ArrowUp"||e.key==="ArrowDown",dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
- const step=(k,direction)=>{const b=bindings[k],next=stepParameterValue(b.descriptor,b.value,direction,{unit:b.unit,snapEnabled:!!snaps[k]});if(next!==b.value)propose(k,next);};
+ const step=(k,direction)=>{const b=bindings[k],next=stepParameterValue(b.descriptor,b.value,direction,{unit:b.unit,snapEnabled:!!snaps[k],displayDigits});if(next!==b.value)propose(k,next);};
  if(index===2){if(vertical)step("move",dir);}
  else if(g.linked&&g.goalExact){
   if(vertical&&g.n===0)return;
@@ -412,7 +412,7 @@ async function boot(){
  const r=await fetch(new URL("./dsp_core.wasm",import.meta.url));if(!r.ok)throw Error("WASM "+r.status);engine=(await WebAssembly.instantiate(await r.arrayBuffer(),{})).instance.exports;
  const raw=storage.load();let initial=initialState(),restored=false;try{if(raw?.state){initial=migrate(raw.state,engine);resolve(engine,initial);restored=true}}catch{initial=initialState();}
  loadView(restored?raw:null);
- workbench=createWorkbench(engine,{initial,onRender:render,onCommit:save});
+ workbench=createWorkbench(engine,{initial,onRender:render,onCommit:()=>{for(const k of keys){const c=configs[k];if(!c[4].some(u=>u==="note"||u==="signedNote"))continue;const before=spans[k],next=extendFrequencySpan(before,state()[k],c[2],c[3]);if(next!==before){spans[k]=next;controls[k]?.refresh();}}save();}});
  for(const key of keys){
   const [id,,min,max,units]=configs[key];
   const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key)});
@@ -432,11 +432,12 @@ async function boot(){
  for(const k of keys){const c=configs[k];
   controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],orientation:"vertical",binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
  }
- for(const k of ["ring","carrierLink","crusher"]){const el=$(k==="carrierLink"?"carrier-link":k+"-enabled");el.onchange=()=>{propose(k,Number(el.checked));if(k!=="carrierLink"&&el.checked)$(k+"-details").open=true;};}
+ for(const k of ["ring","carrierLink","crusher"]){const el=$(k==="carrierLink"?"carrier-link":k+"-enabled");el.onchange=()=>{if(!propose(k,Number(el.checked)))render();};}
  $("processing-engine").onchange=e=>{processingEngine=e.target.value==="auto"?"auto":Number(e.target.value)===0?0:1;renderEngineChoice();audition?.update();save();};
  $("harmonic-count").onchange=e=>{tableCount=Number(e.target.value);if($("rows").closest("details").open)renderTable();save();};
- $("decimal-digits").onchange=e=>{displayDigits=Number(e.target.value);for(const c of Object.values(controls))c.refresh();if($("rows").closest("details").open)renderTable();save();};
- $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=String(tuning);return;}tuning=value;render();save();});
+ $("decimal-digits").onchange=e=>{displayDigits=Number(e.target.value);for(const c of Object.values(controls))c.refresh();gridKey="";lastStrip=null;renderGraph();if($("rows").closest("details").open)renderTable();save();};
+ $("equation").closest("details").addEventListener("toggle",()=>{if($("equation").closest("details").open)render();else $("equation").textContent="";});
+ $("tuning").addEventListener("change",e=>{const value=Number(e.target.value);if(!(value>0&&Number.isFinite(value))){e.target.value=compactNumber(tuning,{digits:3});return;}if(e.target.value===compactNumber(tuning,{digits:3}))return;tuning=value;e.target.value=compactNumber(tuning,{digits:3});render();save();});
  $("general-toggle").onclick=()=>{setGeometryDetails($("general-fields").hidden);discardHiddenDrafts();save();};
  for(const [id,key] of [["inversion-mode","mode"],["outside-mode","outside"]])$(id).onchange=e=>{if(!propose(key,Number(e.target.value)))render();};
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
@@ -463,7 +464,7 @@ async function boot(){
  for(const [id,index] of [["handle-first",0],["handle-second",1],["handle-move",2]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
- audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:selectedEngine,onContextRate:rate=>{contextRate=rate;spans.rate=[0,rate];workbench.adoptLegacyRate(rate);render();},onStatus:next=>{
+ audition=mountFileAudition({root:$("audition"),getMapping:state,getEngine:selectedEngine,onContextRate:rate=>{if(spans.rate[0]===0&&(spans.rate[1]===defaultsSpans.rate[1]||spans.rate[1]===contextRate))spans.rate=[0,rate];contextRate=rate;workbench.adoptLegacyRate(rate);render();},onStatus:next=>{
   const visual={rate:next.rate??0,applied:next.applied??null,mode:next.mode??"wet",phase:next.phase,directDry:!!next.directDry};
   if(Object.keys(visual).every(k=>visual[k]===audioVisual[k]))return;
   audioVisual=visual;audioVisualRevision++;renderGraph();

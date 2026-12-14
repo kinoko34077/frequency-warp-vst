@@ -139,8 +139,8 @@ export function compactNumber(value,{digits=2,fixed=false,limit=1e5}={}){
  if(!finite(value))return "—";
  if(value===0)return fixed?(0).toFixed(digits):"0";
  const abs=Math.abs(value),rounded=Number(value.toFixed(digits));
- if(abs>=limit||rounded===0){
-   if(abs>=.001&&abs<.01&&digits===2)return String(Number(value.toPrecision(3)));
+ if(abs>=limit||abs<.01||rounded===0){
+   if(abs>=.001&&abs<.01)return String(Number(value.toPrecision(3)));
    return value.toExponential(2).replace("e+","e");
  }
  return fixed?value.toFixed(digits):String(rounded);
@@ -158,6 +158,18 @@ export function compactView(value,unit,options={}){
   return p.toFixed(1);
  }
  return compactNumber(value,{digits:[1,2,3].includes(options.displayDigits)?options.displayDigits:2,fixed:unit==="ratio"||unit==="coordinate"});
+}
+/** Bounded parseable UI edit seed; canonical value remains separate. */
+export function editSeedView(value,unit,options={}){
+ if(unit==="note"||unit==="signedNote")return String(formatView(value,unit,{...options,digits:3}));
+ if(unit==="percent"){const p=100*options.toRail(value);return finite(p)&&p>=0&&p<=100?compactNumber(p,{digits:3}):"範囲外";}
+ if(unit==="integer")return String(value);
+ if(unit==="samples"){
+  if(!finite(options.sampleRate)||options.sampleRate<=0)return "—";
+  const n=value===0?0:Math.max(1,Math.round(options.sampleRate/value));return Number.isSafeInteger(n)?String(n):"—";
+ }
+ if(unit==="hz"||unit==="ratio"||unit==="coordinate")return compactNumber(value,{digits:3});
+ return compactNumber(Number(formatView(value,unit,{...options,digits:3})),{digits:3});
 }
 /** Ordinary Hz grid, independent from canonical mapping and view extent. */
 export function niceHzTicks(low,high,pixels,minSpacing){

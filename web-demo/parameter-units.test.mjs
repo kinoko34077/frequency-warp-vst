@@ -43,7 +43,7 @@ test("Crusher sample periods share one canonical frequency and never fake an exa
  assert.throws(()=>parseView("109","samples",{id:"low",sampleRate:48000}),RangeError);
 });
 
-import {compactNumber,compactView,niceHzTicks} from "./parameter-units.mjs";
+import {compactNumber,compactView,editSeedView,niceHzTicks} from "./parameter-units.mjs";
 test("compact normal values do not expose arbitrary canonical precision",()=>{
  assert.equal(compactNumber(0.909090909,{fixed:true}),"0.91");
  assert.equal(compactNumber(-.948051948,{fixed:true}),"-0.95");
@@ -69,3 +69,11 @@ test("explicit precision is round-trip numeric text and parseable tiny cent text
 });
 
 test("display precision is optional and preserves signed nonzero and percent conventions",()=>{assert.equal(compactView(400.12345,"hz",{displayDigits:3}),"400.123");assert.equal(compactView(400.12345,"hz",{displayDigits:1}),"400.1");assert.equal(compactView(0.123456,"ratio",{displayDigits:3}),"0.123");assert.equal(compactView(1,"percent",{toRail:()=>0.123456,displayDigits:3}),"12.3");assert.notEqual(compactView(0.00001,"hz",{displayDigits:1}),"0");});
+
+test("bounded UI seed and small-value display",()=>{
+ assert.equal(editSeedView(999.1234567890123,"hz"),"999.123");
+ assert.equal(editSeedView(.000123456789012345,"hz"),"1.23e-4");
+ assert.equal(compactNumber(.005012345678),"0.00501");
+ assert.equal(compactNumber(-.00999),"-0.00999");
+ assert.equal(editSeedView(440.00000001,"note"),"A4");
+});
