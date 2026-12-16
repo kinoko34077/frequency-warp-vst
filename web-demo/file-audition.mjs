@@ -58,16 +58,17 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   if(!workletSource)workletSource=readResource(url,r=>r.text()).catch(e=>{workletSource=null;throw e});
   workletSource.catch(()=>{});
   if(!modules.has(c)){
-   const module=Promise.resolve().then(()=>c.audioWorklet.addModule(url)).catch(async error=>{
+   const entry={state:"pending",promise:null};
+   entry.promise=Promise.resolve().then(()=>c.audioWorklet.addModule(url)).catch(async error=>{
     if(!workletSource)throw error;
     const source=await workletSource;
     const cached=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));
     try{await c.audioWorklet.addModule(cached)}finally{URL.revokeObjectURL(cached)}
-   }).catch(e=>{modules.delete(c);throw e});
-   modules.set(c,module);
+   }).then(()=>{entry.state="ready"},e=>{entry.state="failed";if(modules.get(c)===entry)modules.delete(c);throw e});
+   modules.set(c,entry);
   }
   if(!core)core=readResource(new URL("./dsp_core.wasm",import.meta.url),r=>r.arrayBuffer()).catch(e=>{core=null;throw e});
-  return Promise.all([modules.get(c),core]).then(([,bytes])=>bytes);
+  return Promise.all([modules.get(c).promise,core]).then(([,bytes])=>bytes);
  }
  function dispose(p){
   if(!p)return;
@@ -101,14 +102,15 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   retireDSP(p);p.directDry=true;p.applied=null;p.dspError=message;p.feedback.fail(undefined,message);notice="変換停止 · 原音を継続: "+message;
   gains(p);refresh();
  }
+ const stalledRegistration=p=>p.moduleTimedOut&&modules.get(p.context)?.state==="pending";
  async function attachDSP(p,signal=p.dspAbort.signal){
-  if(p.disposed||signal.aborted||p.node||p.preparing)return;
-  p.preparing=true;
+  if(p.disposed||signal.aborted||p.node||p.preparing||stalledRegistration(p))return;
+  p.preparing=true;p.moduleTimedOut=false;let resourceTimedOut=false;
   try{
    // Bound this attempt without invalidating a shared in-flight resource.
    // A late successful fetch can still serve a later explicit retry.
    let timer;
-   const bytes=await Promise.race([prepare(p.context),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("変換資源の準備が時間切れです")),10000)})]).finally(()=>clearTimeout(timer));
+   const bytes=await Promise.race([prepare(p.context),new Promise((_,reject)=>{timer=setTimeout(()=>{resourceTimedOut=true;reject(Error("変換資源の準備が時間切れです"))},10000)})]).finally(()=>clearTimeout(timer));
    if(p.disposed||signal.aborted)throw Error("読込取消");
    const channels=p.channels;
    p.node=new AudioWorkletNode(p.context,"frequency-warp-rust",{numberOfInputs:1,numberOfOutputs:2,outputChannelCount:[channels,channels],channelCount:channels,channelCountMode:"explicit"});
@@ -142,7 +144,8 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    if(p===active){notice="";gains(p);apply(p);refresh();}
   }catch(e){
    retireDSP(p);
-   p.directDry=true;p.applied=null;p.dspError=e?.message||String(e);
+   p.moduleTimedOut=resourceTimedOut&&modules.get(p.context)?.state==="pending";
+   p.directDry=true;p.applied=null;p.dspError=(e?.message||String(e))+(p.moduleTimedOut?" · 変換ボタンで音声環境を再準備":"");
    if(p===active&&!p.disposed){notice="変換停止 · 原音を継続: "+p.dspError;gains(p);refresh();}
   }finally{p.preparing=false;}
  }
@@ -259,12 +262,21 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  file.onchange=()=>{const blob=file.files?.[0];file.value="";void load(blob)};
  play.onclick=()=>{if(active){if(active.playIntent&&!active.tail&&(active.context.state!=="running"||active.media.paused)&&!active.media.ended){restoreRoute(true);return;}if(active.playIntent||active.tail)stop(active);else{active.recovered=false;start(active)}}};
  dry.onclick=()=>{mode="dry";if(active){active.mode=mode;gains(active);refresh()}};
- wet.onclick=()=>{mode="wet";if(active){active.mode=mode;gains(active);if(active.directDry&&!active.node){const p=active;if(p.context.state!=="closed")void p.context.resume().then(()=>attachDSP(p)).catch(()=>{});}refresh()}};
+ wet.onclick=()=>{
+  mode="wet";const p=active;if(!p)return;p.mode=mode;
+  // addModule cannot be aborted. Reissuing registration into the same
+  // context risks a duplicate processor if the first eventually resolves.
+  // Only an explicit retry replaces that context; original playback is
+  // otherwise retained. Never start a paused source as a side effect.
+  if(p.context.state==="closed"||p.directDry&&stalledRegistration(p)){rebuild(p,p.playIntent&&!p.media.ended,true);return;}
+  gains(p);if(p.directDry&&!p.node)void p.context.resume().then(()=>attachDSP(p)).catch(()=>{});
+  refresh();
+ };
  seek.oninput=()=>{dragging=true;view()};
  seek.onchange=()=>{dragging=false;jump(Number(seek.value))};
  seek.onpointercancel=()=>{dragging=false;view()};
  function drop(e){if(!e.dataTransfer?.types.includes("Files"))return;e.preventDefault();if(e.type==="drop")void load(e.dataTransfer.files[0])}
- function rebuild(p,playing){
+ function rebuild(p,playing,preparePaused=false){
   if(p!==active||p.disposed||pending)return;
   const old=p.context,position=Number.isFinite(p.media.currentTime)?p.media.currentTime:p.start;
   const media=document.createElement("audio"),url=URL.createObjectURL(p.blob);
@@ -282,14 +294,15 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    ctx=old;active=p;stop(p);notice="音声復旧失敗 · 再生操作で再試行: "+e.message;refresh();return;
   }
   active=next;dispose(p);if(old!==next.context&&old.state!=="closed")void old.close().catch(()=>{});
-  notice=next.dspError;if(playing)start(next);else refresh();
+  notice=next.dspError;if(playing)start(next);else{if(preparePaused)void next.context.resume().then(()=>attachDSP(next)).catch(()=>{});refresh();}
  }
  function checkProgress(p,op){
   clearTimeout(recoveryTimer);
   if(document.hidden||p!==active||p.disposed||!p.playIntent)return;
   const clock=p.context.currentTime,position=p.media.currentTime,started=performance.now(),deadline=Math.max(1800,160*128/p.context.sampleRate*2500);
   recoveryTimer=setTimeout(()=>{
-   if(document.hidden||p!==active||p.disposed||!p.playIntent||p.op!==op||p.media.ended||p.media.seeking)return;
+   if(document.hidden||p!==active||p.disposed||!p.playIntent||p.op!==op||p.media.ended)return;
+   if(p.media.seeking){checkProgress(p,op);return;}
    const contextStuck=p.context.state!=="running"||p.context.currentTime<=clock+.02;
    const sourceStuck=p.media.paused||p.media.currentTime<=position+.02;
    if(contextStuck||sourceStuck){
@@ -300,6 +313,9 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    // Worklet already reports completed blocks. Do not infer failure from
    // zero RMS: intentional silence and removal mappings are valid.
    if(p.node&&!p.directDry&&p.lastStats<started&&performance.now()-p.lastStats>deadline){fallback(p,"変換処理が応答しません");void attachDSP(p);}
+   // One successful window ends the previous recovery incident. Keep
+   // monitoring only this active, visible, explicitly playing source.
+   p.recovered=false;checkProgress(p,op);
   },deadline);
  }
  function restoreRoute(resumeAfterInterruption=false){
