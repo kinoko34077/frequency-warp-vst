@@ -2,7 +2,7 @@ import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../para
 import {defineParameter,createParameterBinding,validFrequencySpan,extendFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,MIN_FIRST,MAX_FIRST,linkedGraphDrag,evaluateGeometry,POINT_KIND} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,POINT_KIND} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
@@ -11,25 +11,26 @@ import {graphAxisCoordinate,graphAxisInverse} from "../graph.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[20,2000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],carrier:[0,2000],bits:[2,16],rate:[0,48000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
-const configs={
- f:["virtual-root-f","元基音 F",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
- v:["virtual-root-h","仮想基音 V",MIN_V_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
- m:["denominator","倍音番号間隔",1,MAX_HARMONIC,["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
- n:["harmonic-index","開始倍音番号",MIN_FIRST,MAX_FIRST,["integer"],[[-16,16],[-64,64],[-256,256],[-1024,1024]]],
- s:["axis-slope","傾き s",-Number.MAX_VALUE,Number.MAX_VALUE,["ratio","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
- move:["affine-offset","移動",-Number.MAX_VALUE,Number.MAX_VALUE,["signedNote","hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]],
- low:["low","下限 L",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
- high:["high","上限 H",MIN_F_HZ,Number.MAX_VALUE,["note","hz","percent"],[[20,20000],[200,20000],[.001,20000]]],
- anchor:["axis-pivot","基準 A",MIN_V_HZ,Number.MAX_VALUE,["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
- p:["curvature","反転曲率",0,1,["percent"],[[0,1]]],
- a:["invert","反転量",0,1,["percent"],[[0,1]]],
- q:["shift-curvature","移動曲率",0,1,["percent"],[[0,1]]],
- reflection:["zero-reflect","反射量",0,1,["percent"],[[0,1]]],
- decay:["zero-decay","反射減衰",0,1,["percent"],[[0,1]]],
- carrier:["carrier","搬送波",0,Number.MAX_VALUE,["note","hz","percent"],[[0,200],[0,2000],[0,20000],[0,200000]]],
- bits:["crusher-bits","量子化 bit",2,16,["integer"],[[2,16]]],
- rate:["crusher-hold","打刻速度",0,Number.MAX_VALUE,["note","hz","percent","samples"],[[0,48000]]]
+const controlMetadata={
+ f:["virtual-root-f","元基音 F",["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
+ v:["virtual-root-h","仮想基音 V",["note","hz","percent"],[[.001,20],[1,200],[20,2000],[200,20000],[.001,20000]]],
+ m:["denominator","倍音番号間隔",["integer"],[[1,16],[1,64],[1,256],[1,1024]]],
+ n:["harmonic-index","開始倍音番号",["integer"],[[-16,16],[-64,64],[-256,256],[-1024,1024]]],
+ s:["axis-slope","傾き s",["ratio","percent"],[[-1,1],[-4,4],[-16,16],[-64,64]]],
+ move:["affine-offset","移動",["signedNote","hz","percent"],[[-100,100],[-2000,2000],[-20000,20000],[-100000,100000]]],
+ low:["low","下限 L",["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
+ high:["high","上限 H",["note","hz","percent"],[[20,20000],[200,20000],[.001,20000]]],
+ anchor:["axis-pivot","基準 A",["note","hz","percent"],[[.001,20],[20,2000],[.001,20000]]],
+ p:["curvature","反転曲率",["percent"],[[0,1]]],
+ a:["invert","反転量",["percent"],[[0,1]]],
+ q:["shift-curvature","移動曲率",["percent"],[[0,1]]],
+ reflection:["zero-reflect","反射量",["percent"],[[0,1]]],
+ decay:["zero-decay","反射減衰",["percent"],[[0,1]]],
+ carrier:["carrier","搬送波",["note","hz","percent"],[[0,200],[0,2000],[0,20000],[0,200000]]],
+ bits:["crusher-bits","量子化 bit",["integer"],[[2,16]]],
+ rate:["crusher-hold","打刻速度",["note","hz","percent","samples"],[[0,48000]]]
 };
+const configs=Object.fromEntries(Object.entries(controlMetadata).map(([key,[id,label,units,ranges]])=>[key,[id,label,...PARAMETER_DOMAINS[key],units,ranges]]));
 
 const keys=Object.keys(configs),bindings={},controls={};
 const snaps=Object.fromEntries(keys.filter(k=>configs[k][4].includes("percent")).map(k=>[k,true]));
@@ -43,13 +44,13 @@ const state=()=>workbench.current;
  function selectedEngine(){
   if(processingEngine!=="auto")return processingEngine;
   const g=state(),rate=contextRate??0;
-  if(autoEngineMemo?.model===g.model&&autoEngineMemo.rate===rate)return autoEngineMemo.value;
+  const key=JSON.stringify([g.geometryArgs,rate]);if(autoEngineMemo?.key===key)return autoEngineMemo.value;
   const high=rate>0?Math.min(g.high,rate/2):g.high;
   const value=engineForInbandCurve({low:g.low,high},null,fs=>g.sample(fs,rate).map(row=>{
    if(rate>0)return row.kind===POINT_KIND.mapped?row.output:NaN;
    return Number.isFinite(row.raw)&&row.gain>0?Math.abs(row.raw):NaN;
   }));
-  autoEngineMemo={model:g.model,rate,value};return value;
+  autoEngineMemo={key,value};return value;
  }
  function renderEngineChoice(){$("engine-auto-result").hidden=processingEngine!=="auto";$("engine-auto-result").textContent=processingEngine==="auto"?"自動選択："+(selectedEngine()===0?"A · 部分音再合成":"B · STFT変換"):"";}
 const storage=createWorkspaceStorage({onStatus:status=>{
@@ -156,10 +157,13 @@ function sampleHarmonics(g){
  const rows=g.sample(indices.map(k=>k*g.f)).map((p,i)=>({...p,k:indices[i]}));
  return {rows,stride};
 }
-let gridKey="";
+let gridKey="",sceneKey="";
+const graphModelKey=g=>JSON.stringify([g.geometryArgs,g.f,g.v,g.m,g.n,g.linked,g.keep,g.goalState]);
 function renderGraph(){
  if(!graphGesture)fitGraphBox();
  const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLog,H]);
+ const nextScene=JSON.stringify([key,graphModelKey(g),audioVisualRevision,harmonicFirst,displayDigits,$("graph").clientWidth]);
+ if(sceneKey===nextScene)return;
  if(key!==gridKey){gridKey=key;const grid=$("grid");grid.replaceChildren();
   for(const {value:f,label} of projectionTicks(view.xlo,view.x,W*Math.abs(scale),56,f=>x(f)*Math.abs(scale))){
    const xx=x(f);grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("text",{x:xx,y:Y+H+12,"text-anchor":"middle"},label));
@@ -261,12 +265,12 @@ function renderGraph(){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
   track.setAttribute("d",segment(left,right,f=>f*g.n/g.m,graphLog?96:2));
  }
- renderHarmonics(g);
+ renderHarmonics(g);sceneKey=nextScene;
 }
 const STRIP_INTERVALS=8;
 let stripSamples=[],lastStrip=null;
 function renderHarmonics(g){
- const stamp=[g.model,harmonicFirst,tuning,audioVisualRevision];if(lastStrip&&stamp.every((v,i)=>v===lastStrip[i]))return;lastStrip=stamp;
+ const stamp=[graphModelKey(g),harmonicFirst,tuning,audioVisualRevision,displayDigits];if(lastStrip&&stamp.every((v,i)=>v===lastStrip[i]))return;lastStrip=stamp;
  const strip=$("harmonic-lines"),maxFirst=Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/g.f)-STRIP_INTERVALS)),first=clamp(harmonicFirst,1,maxFirst),last=first+STRIP_INTERVALS,rows=[];
  // A continuous independent window in harmonic-index space. Both rows
  // use the same frequency projection, not the main graph's zoom/log.
@@ -326,12 +330,13 @@ function renderTable(){
  }));
 }
 function render(){
- const g=state();for(const k of keys){bindings[k].setCanonical(g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
+ const g=state(),carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;
+ for(const k of keys){bindings[k].setCanonical(k==="carrier"&&carrierLocked?g.effectiveCarrier:g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
  if($("equation").closest("details").open)$("equation").textContent=!g.linear?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+compactNumber(g.s,{fixed:true})+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
  discardHiddenDrafts();
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
  for(const k of ["ring","carrierLink","crusher"])$(k==="carrierLink"?"carrier-link":k+"-enabled").checked=!!g[k];
- const carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;if(carrierLocked){bindings.carrier.setCanonical(g.effectiveCarrier,{notify:false,overflow:"reject"});controls.carrier.refresh();}controls.carrier.setLocked(carrierLocked);$("carrier-effective").textContent=g.carrierLink?(carrierLocked?"連動":"基準なし"):"";
+ controls.carrier.setLocked(carrierLocked);$("carrier-effective").textContent=g.carrierLink?(carrierLocked?"連動":"基準なし"):"";
  $("rate-effective").textContent=contextRate&&g.rate>contextRate?"実効 "+compactNumber(contextRate/1000)+"kHz":"";
  $("link-label").textContent="連動";
  $("goal-link").checked=g.linked;

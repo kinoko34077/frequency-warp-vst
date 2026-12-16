@@ -219,6 +219,9 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.equal(await page.$eval("#tuning",e=>e.value),"440");assert.equal(await page.$eval("#v-note",e=>e.dataset.activeUnit),"true");assert.equal(await val("#v-hz"),87.5);
  assert.equal(await page.$eval("#status",e=>e.textContent),"設定を復元 · 音源を選択");
  const recoveredGrid=await grid(),curve0=await page.$eval("#curve",e=>e.getAttribute("d")),undoBeforeDetails=await page.$eval("#undo",e=>e.disabled);assert.equal(await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open),false);await page.click("#general-toggle");assert.equal(await page.$eval("#general-fields",e=>e.hidden),false);assert.equal(await grid(),recoveredGrid);assert.equal(await page.$eval("#curve",e=>e.getAttribute("d")),curve0);assert.equal(await page.$eval("#undo",e=>e.disabled),undoBeforeDetails);
+ // An independent FX edit must not regenerate a geometrically identical scene.
+ await page.evaluate(()=>{window.__guideBefore=document.querySelector("#guides").firstChild;window.__stripBefore=document.querySelector("#harmonic-lines").firstChild;});
+ await page.click("#ring-enabled");assert.ok(await page.evaluate(()=>window.__guideBefore===document.querySelector("#guides").firstChild&&window.__stripBefore===document.querySelector("#harmonic-lines").firstChild));await page.click("#undo");
  await type("#high-hz","100000");assert.equal(await val("#high-hz"),100000);
  assert.ok(await page.$eval("#high-rail",e=>Number(e.value)<1&&e.dataset.outside==="false"));
  await type("#anchor-hz","200000");assert.equal(await val("#anchor-hz"),200000);
