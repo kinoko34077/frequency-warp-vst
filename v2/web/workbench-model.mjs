@@ -1,7 +1,7 @@
 /** One persisted geometry, independent goal intent, view and audio clock.
  * A null high is only the unresolved legacy-affine migration boundary.
  * b and Q are derived, never a second stored mapping. */
-import {reconcileFrequencyBounds} from "../frequency-bounds.mjs";
+import {reconcileFrequencyBounds} from "../../web-demo/frequency-bounds.mjs";
 export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295,MIN_V_HZ=Number.MIN_VALUE;
 export const MIN_FIRST=-MAX_HARMONIC,MAX_FIRST=MAX_HARMONIC;
 // Semantic domain, independent of viewport and physical sample rate.

@@ -112,19 +112,24 @@ export async function stageRevisionGraph(outputDir,entry="v2/index.html"){
 /** Joint entry graph: stage the v2 parent imports from their canonical root
  * source rather than copying common modules into v2 or maintaining a list. */
 export async function stageWorkbenchSite({sourceDir=here,v2SourceDir=resolve(here,"../v2/web"),outputDir=resolve("_site"),legacyWasmPath,mappingWasmPath}={}){
- const v2=await collectAssets({sourceDir:v2SourceDir,wasmPath:mappingWasmPath}),rootEntries=new Set();
+ const v2=await collectAssets({sourceDir:v2SourceDir,wasmPath:mappingWasmPath}),rootEntries=new Set(),rewrites=new Map();
  const parents=/["']((?:\.\.\/)+[A-Za-z0-9_./-]+\.(?:mjs|js|css|json|svg))["']/g;
  for(const name of v2){
   if(name.endsWith(".wasm"))continue;
   const data=await readFile(join(v2SourceDir,name),"utf8");
   for(const m of data.matchAll(parents)){
-   const target=posix.normalize(posix.join("v2",posix.dirname(name),m[1]));
+   const actual=resolve(v2SourceDir,posix.dirname(name),m[1]);
+   const rel=relative(resolve(sourceDir),actual).split(sep).join("/");
+   const sourceRelative=rel&&!isAbsolute(rel)&&rel!==".."&&!rel.startsWith("../");
+   const target=sourceRelative?rel:posix.normalize(posix.join("v2",posix.dirname(name),m[1]));
    if(target.startsWith("../")||target.startsWith("/")||target.startsWith("v2/"))throw Error("Unexpected shared asset reference: "+m[1]);
    rootEntries.add(safePath(target));
+   if(sourceRelative){const deployed=posix.relative(posix.join("v2",posix.dirname(name)),target);if(!rewrites.has(name))rewrites.set(name,new Map());rewrites.get(name).set(m[1],deployed);}
   }
  }
  const root=await stageSite({sourceDir,outputDir,wasmPath:legacyWasmPath,extraEntries:[...rootEntries]});
  await stageSite({sourceDir:v2SourceDir,outputDir:join(outputDir,"v2"),wasmPath:mappingWasmPath});
+ for(const [name,refs] of rewrites){const target=join(outputDir,"v2",name);const source=await readFile(target,"utf8");await writeFile(target,source.replace(parents,(match,ref)=>refs.has(ref)?match[0]+refs.get(ref)+match.at(-1):match));}
  const release=await stageRevisionGraph(outputDir);
  return {root,v2,release};
 }
