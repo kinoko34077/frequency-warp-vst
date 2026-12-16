@@ -164,7 +164,8 @@ function renderGraph(){
  const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLog,H]);
  const nextScene=JSON.stringify([key,graphModelKey(g),audioVisualRevision,harmonicFirst,displayDigits,$("graph").clientWidth]);
  if(sceneKey===nextScene)return;
- if(key!==gridKey){gridKey=key;const grid=$("grid");grid.replaceChildren();
+ sceneKey=""; // a partial render must never masquerade as a cached success
+ if(key!==gridKey){gridKey="";const grid=$("grid");grid.replaceChildren();
   for(const {value:f,label} of projectionTicks(view.xlo,view.x,W*Math.abs(scale),56,f=>x(f)*Math.abs(scale))){
    const xx=x(f);grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("text",{x:xx,y:Y+H+12,"text-anchor":"middle"},label));
    if(f>0)grid.append(svg("text",{x:xx,y:Y+H+22,"text-anchor":"middle"},pitch(f)));
@@ -177,6 +178,7 @@ function renderGraph(){
   $("zero-line").setAttribute("visibility",view.lo<=0&&view.hi>=0?"visible":"hidden");
   for(const [k,v] of Object.entries({x1:X,x2:X+W,y1:zero,y2:zero}))$("zero-line").setAttribute(k,v);
   $("identity").setAttribute("d","M"+x(view.xlo)+" "+y(view.xlo)+"L"+x(view.x)+" "+y(view.x));
+  gridKey=key;
  }
  const safe=a=>Number.isFinite(a)?clamp(a,-100000,100000):Math.sign(a)*100000;
  const segment=(start,end,fn,count=2)=>{
@@ -270,7 +272,7 @@ function renderGraph(){
 const STRIP_INTERVALS=8;
 let stripSamples=[],lastStrip=null;
 function renderHarmonics(g){
- const stamp=[graphModelKey(g),harmonicFirst,tuning,audioVisualRevision,displayDigits];if(lastStrip&&stamp.every((v,i)=>v===lastStrip[i]))return;lastStrip=stamp;
+ const stamp=[graphModelKey(g),harmonicFirst,tuning,audioVisualRevision,displayDigits];if(lastStrip&&stamp.every((v,i)=>v===lastStrip[i]))return;lastStrip=null;
  const strip=$("harmonic-lines"),maxFirst=Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/g.f)-STRIP_INTERVALS)),first=clamp(harmonicFirst,1,maxFirst),last=first+STRIP_INTERVALS,rows=[];
  // A continuous independent window in harmonic-index space. Both rows
  // use the same frequency projection, not the main graph's zoom/log.
@@ -313,6 +315,7 @@ function renderHarmonics(g){
  }
  strip.replaceChildren(...children);
  if($("rows").closest("details").open)renderTable();
+ lastStrip=stamp;
 }
 function renderTable(){
  const g=state();$("target-col").hidden=!g.linked;

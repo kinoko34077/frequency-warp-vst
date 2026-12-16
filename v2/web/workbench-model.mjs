@@ -239,12 +239,16 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
  const render=()=>onRender(current);
  // One rollback boundary for model/history transitions. Validate the
  // candidate beforehand; never persist it before a successful render.
- const transition=(next,mutate=()=>{},persist=true,rollback=current)=>{
-  const oldUndo=[...undo],oldRedo=[...redo];
-  try{mutate();current=next;render();if(persist)onCommit(current.model);return true;}
+ const transition=(next,mutate=null,persist=true,rollback=current,{applyView,rollbackView}={})=>{
+  // A drag preview changes neither history list; do not copy it per event.
+  const oldUndo=mutate?[...undo]:null,oldRedo=mutate?[...redo]:null;
+  lastError="";
+  try{applyView?.();mutate?.();current=next;render();if(persist)onCommit(current.model);return true;}
   catch(e){
-   current=rollback;undo.splice(0,undo.length,...oldUndo);redo.splice(0,redo.length,...oldRedo);
+   current=rollback;
+   if(mutate){undo.splice(0,undo.length,...oldUndo);redo.splice(0,redo.length,...oldRedo);}
    lastError=e?.message||"変更を適用できません";
+   try{rollbackView?.()}catch{}
    try{render()}catch{}
    return false;
   }
@@ -279,19 +283,8 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
    let next;try{next=resolve(engine,model)}catch(e){lastError=e.message;return false;}
    const changed=!equal(next.model,current.model);
    if(!changed&&!applyView)return true;
-   const prior=current,oldUndo=[...undo],oldRedo=[...redo];
-   try{
-    applyView?.();
-    if(changed){push(undo,prior);redo.length=0;current=next;}
-    render();onCommit(current.model);
-    return true;
-   }catch(e){
-    current=prior;undo.splice(0,undo.length,...oldUndo);redo.splice(0,redo.length,...oldRedo);
-    lastError=e.message||"復元できない記録";
-    try{rollbackView?.()}catch{}
-    try{render()}catch{}
-    return false;
-   }
+   const prior=current;
+   return transition(changed?next:prior,changed?()=>{push(undo,prior);redo.length=0;}:null,true,prior,{applyView,rollbackView});
   }
  };
 }
