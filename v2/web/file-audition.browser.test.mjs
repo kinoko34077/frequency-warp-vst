@@ -93,6 +93,15 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.waitForFunction(()=>window.__actualOutput.context!==window.__stuckContext,{polling:100,timeout:8000});
   await waitTone(640,512);assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
   await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
+  // A healthy initial window is not lifetime proof of playback health.
+  await page.$eval("#audio-seek",e=>{e.value="0";e.dispatchEvent(new Event("change",{bubbles:true}))});
+  await page.waitForFunction(()=>document.querySelector("audio").currentTime<.05);
+  await page.click("#audio-play");await waitTone(640,512);
+  await page.waitForFunction(()=>document.querySelector("audio").currentTime>2.3,{timeout:5000});
+  await page.evaluate(async()=>{const c=window.__actualOutput.context;await c.suspend();Object.defineProperty(c,"state",{get:()=>"running"});c.resume=()=>Promise.resolve();window.__lateStallContext=c;});
+  await page.waitForFunction(()=>window.__actualOutput.context!==window.__lateStallContext,{polling:100,timeout:8000});
+  await waitTone(640,512);assert.equal(await page.$eval("#audio-name",e=>e.textContent),"actual.wav");
+  await page.click("#audio-play");assert.equal(await page.$eval("audio",e=>e.paused),true);
   await page.$eval("#audio-seek",e=>{e.value="4";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))});
   await page.waitForFunction(()=>Math.abs(document.querySelector("audio").currentTime-4)<.05);
   assert.equal(await page.$eval("audio",e=>e.paused),true);
@@ -169,6 +178,31 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await degraded.click("#audio-play");await degraded.waitForFunction(()=>!document.querySelector("audio").paused&&document.querySelector("audio").currentTime>0.1,{timeout:5000});
   await degraded.waitForFunction(()=>typeof window.__releaseDSP==="function");await degraded.evaluate(()=>{window.__rejectDSP=false;window.__releaseDSP()});
   await degraded.waitForFunction(()=>document.querySelector("#audio-wet").getAttribute("aria-pressed")==="true",{timeout:15000});
+  // A registration that never settles cannot be recovered by awaiting
+  // the very same promise. Explicit Wet retry must retain a paused file.
+  const stalled=await browser.newPage();
+  await stalled.evaluateOnNewDocument(()=>{
+   const getter=Object.getOwnPropertyDescriptor(BaseAudioContext.prototype,"audioWorklet"),seen=new WeakSet();
+   window.__moduleContexts=0;
+   Object.defineProperty(BaseAudioContext.prototype,"audioWorklet",{...getter,get(){
+    const worklet=getter.get.call(this);
+    if(!seen.has(worklet)){seen.add(worklet);const n=++window.__moduleContexts,original=worklet.addModule.bind(worklet);
+     worklet.addModule=(...args)=>n===1?new Promise(()=>{}):original(...args);}
+    return worklet;
+   }});
+  });
+  await stalled.goto(url);await stalled.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+  const [stalledChooser]=await Promise.all([stalled.waitForFileChooser(),stalled.click("#audio-open")]);
+  await stalledChooser.accept([fileURLToPath(new URL("./fixtures/512hz-stereo.mp3",import.meta.url))]);
+  await stalled.waitForFunction(()=>document.querySelector("#audio-name").textContent==="512hz-stereo.mp3",{timeout:5000});
+  await stalled.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("時間切れ"),{timeout:16000});
+  assert.equal(await stalled.$eval("audio",e=>e.paused),true);
+  await stalled.click("#audio-wet");
+  await stalled.waitForFunction(()=>window.__moduleContexts===2&&document.querySelector("#audio-wet").getAttribute("aria-pressed")==="true",{timeout:15000});
+  assert.equal(await stalled.$eval("#audio-name",e=>e.textContent),"512hz-stereo.mp3");
+  assert.equal(await stalled.$eval("audio",e=>e.paused),true,"DSP recovery must not auto-start paused source");
+  await stalled.click("#audio-play");await stalled.waitForFunction(()=>document.querySelector("audio").currentTime>.1&&!document.querySelector("audio").paused);
+  await stalled.close();
   // Keep two real players active, then retire one document. The surviving
   // player must preserve its source clock and actual PCM output.
   // Puppeteer pointer helpers depend on a foreground painting frame.
