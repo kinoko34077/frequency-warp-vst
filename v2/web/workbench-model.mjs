@@ -69,7 +69,9 @@ function targetRange(g,f){
  return {first,last,count:last<first?0:last===first&&Number.isSafeInteger(first)?1:2};
 }
 function affineOffset(engine,g,s){return engine.fw_v2_affine_offset(g.anchor,s,g.u);}
-function goalTarget({m,n,v},k){return (n+(k-1)*m)*v;}
+/** Exact harmonic ordinal; convert only at the floating-point Hz boundary. */
+export function harmonicTargetIndex({m,n},k){return BigInt(n)+(BigInt(k)-1n)*BigInt(m);}
+function goalTarget(goal,k){return Number(harmonicTargetIndex(goal,k))*goal.v;}
 function goalCoefficients(engine,{f,v,m,n}){
  return {s:engine.fw_v2_goal_slope(f,v,m,n),b:engine.fw_v2_goal_offset(f,v,m,n)};
 }
