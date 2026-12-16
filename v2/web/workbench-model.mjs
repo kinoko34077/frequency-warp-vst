@@ -1,17 +1,29 @@
 /** One persisted geometry, independent goal intent, view and audio clock.
  * A null high is only the unresolved legacy-affine migration boundary.
  * b and Q are derived, never a second stored mapping. */
+import {reconcileFrequencyBounds} from "../../web-demo/frequency-bounds.mjs";
 export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295,MIN_V_HZ=Number.MIN_VALUE;
 export const MIN_FIRST=-MAX_HARMONIC,MAX_FIRST=MAX_HARMONIC;
-const frequency=(x,min)=>Number.isFinite(x)&&x>=min;
-const count=x=>Number.isInteger(x)&&x>=1&&x<=MAX_HARMONIC;
-const first=x=>Number.isInteger(x)&&x>=MIN_FIRST&&x<=MAX_FIRST;
+// Semantic domain, independent of viewport and physical sample rate.
+const MAX=Number.MAX_VALUE;
+export const PARAMETER_DOMAINS=Object.freeze(Object.fromEntries(Object.entries({
+ f:[MIN_F_HZ,MAX],v:[MIN_V_HZ,MAX],m:[1,MAX_HARMONIC],n:[MIN_FIRST,MAX_FIRST],
+ s:[-MAX,MAX],move:[-MAX,MAX],low:[MIN_F_HZ,MAX],high:[MIN_F_HZ,MAX],anchor:[MIN_V_HZ,MAX],
+ p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],u:[-MAX,MAX],mode:[0,3],outside:[0,1],
+ ring:[0,1],carrierLink:[0,1],crusher:[0,1],carrier:[0,MAX],bits:[2,16],rate:[0,MAX]
+}).map(([key,range])=>[key,Object.freeze(range)])));
+const integers=new Set(["m","n","mode","outside","ring","carrierLink","crusher","bits"]);
+export function validParameter(key,value){
+ const range=PARAMETER_DOMAINS[key];
+ return !!range&&Number.isFinite(value)&&value>=range[0]&&value<=range[1]&&(!integers.has(key)||Number.isInteger(value));
+}
+const first=x=>validParameter("n",x);
 export const geometryDefaults=()=>({low:MIN_F_HZ,high:16000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
 export const effectsDefaults=()=>({ring:0,carrier:350,carrierLink:0,crusher:0,bits:8,rate:12000});
 const effectKeys=Object.keys(effectsDefaults());
 function effectValues(model){
  const e={...effectsDefaults(),...model.effects};
- if(![e.ring,e.carrierLink,e.crusher].every(v=>v===0||v===1)||!frequency(e.carrier,0)||!frequency(e.rate,0)||!Number.isInteger(e.bits)||e.bits<2||e.bits>16)throw RangeError("有効なFX設定を指定してください");
+ if(!effectKeys.every(k=>validParameter(k,e[k])))throw RangeError("有効なFX設定を指定してください");
  return e;
 }
 export const initialState=()=>({f:350,m:4,n:4,virtual:null,follow:true,s:1,geometry:geometryDefaults(),effects:effectsDefaults()});
@@ -37,17 +49,16 @@ const linear=g=>g.a===0&&(g.q===1||g.u===0);
 const bEditable=g=>g.a===0&&g.q===1;
 const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=16*Number.EPSILON*Math.max(Number.MIN_VALUE,Math.abs(a),Math.abs(b));
 function validateGeometry(engine,g,s){
- if(!Number.isFinite(s)||!geometryKeys.every(k=>Number.isFinite(g[k]))||g.low<MIN_F_HZ||g.high<=g.low||g.anchor<=0||
- ![g.p,g.a,g.q,g.reflection,g.decay].every(x=>x>=0&&x<=1)||![0,1,2,3].includes(g.mode)||![0,1].includes(g.outside))
+ if(!validParameter("s",s)||!geometryKeys.every(k=>validParameter(k,g[k]))||g.high<=g.low)
   throw RangeError("有限の正の周波数・順序のある帯域・有効な変換係数を指定してください");
  if(![g.low,g.anchor,g.high].every(f=>Number.isFinite(geometryRaw(engine,g,s,f))))throw RangeError("有限な写像を構成できません");
 }
 function goalValues(model){
  const {f,m,n,virtual}=model;
- if(!frequency(f,MIN_F_HZ))throw RangeError("元基音は0.001 Hz以上");
- if(!count(m)||!first(n))throw RangeError("番号間隔は正整数、開始番号は符号付き整数");
+ if(!validParameter("f",f))throw RangeError("元基音は0.001 Hz以上");
+ if(!validParameter("m",m)||!first(n))throw RangeError("番号間隔は正整数、開始番号は符号付き整数");
  const v=virtual===null?f/m:virtual;
- if(!frequency(v,MIN_V_HZ))throw RangeError("仮想基音が正の表現可能範囲外");
+ if(!validParameter("v",v))throw RangeError("仮想基音が正の表現可能範囲外");
  return {f,m,n,v};
 }
 function effectiveGeometry(model){return model.geometry.high===null?{...model.geometry,high:geometryDefaults().high}:model.geometry;}
@@ -68,6 +79,7 @@ function setAffineOffset(engine,g,s,b){
  return {...g,u};
 }
 export function resolve(engine,model){
+ if(typeof model.follow!=="boolean")throw RangeError("連動状態が不正です");
  const {f,m,n,v}=goalValues(model),g=effectiveGeometry(model),s=model.s;
  validateGeometry(engine,g,s);
  const Q=geometryRaw(engine,g,s,g.anchor),J=geometryRaw(engine,{...g,u:0},s,g.anchor),move=g.q===1?g.anchor*g.u:Q-J,raw=x=>geometryRaw(engine,g,s,x);
@@ -86,14 +98,10 @@ export function resolve(engine,model){
  * On a crossing the edited endpoint wins, with only the minimum
  * floating-point separation needed by the inversion coordinate. */
 export function editBand(g,key,value){
- if((key==="low"||key==="high")&&(!Number.isFinite(value)||value<MIN_F_HZ))throw RangeError("帯域は0.001 Hz以上の有限値を指定してください");
- const gap=Math.max(Number.MIN_VALUE,Math.abs(value)*Number.EPSILON*2);
- if(key==="low"&&value>=g.high)return {...g,low:value,high:value+gap};
- if(key==="high"&&value<=g.low){
-  const low=Math.max(MIN_F_HZ,value-gap);
-  return {...g,low,high:value>low?value:low+gap};
- }
- return {...g,[key]:value};
+ if(key!=="low"&&key!=="high")return {...g,[key]:value};
+ if(!validParameter(key,value))throw RangeError("帯域は0.001 Hz以上の有限値を指定してください");
+ // Reuse the existing ordered-pair owner, with the theoretical domain.
+ return {...g,...reconcileFrequencyBounds({low:key==="low"?value:g.low,high:key==="high"?value:g.high,cap:PARAMETER_DOMAINS.high[1],min:MIN_F_HZ,changed:key})};
 }
 
 function setGeometry(model,g,s=model.s){
@@ -152,6 +160,7 @@ export function command(engine,current,action){
  case "spacing":if(action.value===p.keep)return p;next={...model,virtual:action.value?null:p.v};goalEdit=action.value;break;
  case "edit":{
   const {key,value}=action;if(!Number.isFinite(value))throw RangeError("有限の数値を指定してください");
+  if(Object.hasOwn(PARAMETER_DOMAINS,key)&&!validParameter(key,value))throw RangeError("指定値が有効な範囲外です");
   if(Object.is(value,p[key])&&!(key==="high"&&model.geometry.high===null))return p;
   const g=p.geometry;
   if(effectKeys.includes(key)){next={...model,effects:{...p.effects,[key]:value}};}
@@ -228,8 +237,22 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
  let current=resolve(engine,initial),transaction=null,lastError="";const undo=[],redo=[];
  const push=(list,value)=>{list.push(value);if(list.length>limit)list.shift();};
  const render=()=>onRender(current);
- const commit=()=>{onCommit(current.model);render();};
- const set=p=>{current=p;render();};
+ // One rollback boundary for model/history transitions. Validate the
+ // candidate beforehand; never persist it before a successful render.
+ const transition=(next,mutate=null,persist=true,rollback=current,{applyView,rollbackView}={})=>{
+  // A drag preview changes neither history list; do not copy it per event.
+  const oldUndo=mutate?[...undo]:null,oldRedo=mutate?[...redo]:null;
+  lastError="";
+  try{applyView?.();mutate?.();current=next;render();if(persist)onCommit(current.model);return true;}
+  catch(e){
+   current=rollback;
+   if(mutate){undo.splice(0,undo.length,...oldUndo);redo.splice(0,redo.length,...oldRedo);}
+   lastError=e?.message||"変更を適用できません";
+   try{rollbackView?.()}catch{}
+   try{render()}catch{}
+   return false;
+  }
+ };
  return {
   get current(){return current},get lastError(){return lastError},get owner(){return transaction?.owner??null},get canUndo(){return undo.length>0},get canRedo(){return redo.length>0},
   begin(owner){if(transaction)return false;transaction={owner,initial:current};return true},
@@ -237,21 +260,21 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
    lastError="";
    if(transaction&&transaction.owner!==owner){lastError="別の操作を編集中";return false;}
    try{const next=command(engine,origin,action);if(equal(current.model,next.model))return true;
-    const prior=current;if(transaction){set(next);}else{push(undo,prior);redo.length=0;current=next;commit();}return true;
+    const prior=current;return transaction?transition(next,undefined,false):transition(next,()=>{push(undo,prior);redo.length=0;});
    }catch(error){lastError=error?.message||"変換可能範囲外";return false;}
   },
-  end(owner){if(!transaction||transaction.owner!==owner)return;const prior=transaction.initial;transaction=null;if(!equal(prior.model,current.model)){push(undo,prior);redo.length=0;commit();}else render();},
-  cancel(owner){if(!transaction||transaction.owner!==owner)return;const prior=transaction.initial;transaction=null;set(prior);},
+  end(owner){if(!transaction||transaction.owner!==owner)return false;const prior=transaction.initial;transaction=null;return !equal(prior.model,current.model)?transition(current,()=>{push(undo,prior);redo.length=0;},true,prior):transition(current,undefined,false);},
+  cancel(owner){if(!transaction||transaction.owner!==owner)return false;const prior=transaction.initial;transaction=null;return transition(prior,undefined,false,prior);},
   adoptLegacyRate(rate){
    if(transaction)return false;
    try{
     const convert=p=>p.model.geometry.high===null?resolve(engine,finalizeLegacyBand(p.model,engine,rate)):p;
     const next=convert(current),u=undo.map(convert),r=redo.map(convert);
     if(next===current&&u.every((p,i)=>p===undo[i])&&r.every((p,i)=>p===redo[i]))return true;
-    current=next;undo.splice(0,undo.length,...u);redo.splice(0,redo.length,...r);commit();return true;
+    return transition(next,()=>{undo.splice(0,undo.length,...u);redo.splice(0,redo.length,...r);});
    }catch(e){lastError=e.message;return false;}
   },
-  history(back){if(transaction)return false;const from=back?undo:redo,to=back?redo:undo;if(!from.length)return false;push(to,current);current=from.pop();commit();return true;},
+  history(back){if(transaction)return false;const from=back?undo:redo,to=back?redo:undo;if(!from.length)return false;const prior=current,next=from.at(-1);return transition(next,()=>{push(to,prior);from.pop();});},
   // Restore a settings snapshot and optional view in one transaction.
   // Validate before touching view/history; persist only after successful render.
   restore(model,{applyView,rollbackView}={}){
@@ -260,19 +283,8 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
    let next;try{next=resolve(engine,model)}catch(e){lastError=e.message;return false;}
    const changed=!equal(next.model,current.model);
    if(!changed&&!applyView)return true;
-   const prior=current,oldUndo=[...undo],oldRedo=[...redo];
-   try{
-    applyView?.();
-    if(changed){push(undo,prior);redo.length=0;current=next;}
-    render();onCommit(current.model);
-    return true;
-   }catch(e){
-    current=prior;undo.splice(0,undo.length,...oldUndo);redo.splice(0,redo.length,...oldRedo);
-    lastError=e.message||"復元できない記録";
-    try{rollbackView?.()}catch{}
-    try{render()}catch{}
-    return false;
-   }
+   const prior=current;
+   return transition(changed?next:prior,changed?()=>{push(undo,prior);redo.length=0;}:null,true,prior,{applyView,rollbackView});
   }
  };
 }

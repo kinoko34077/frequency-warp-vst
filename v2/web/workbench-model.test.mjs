@@ -1,5 +1,5 @@
 import {test} from "node:test";import assert from "node:assert/strict";
-import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,editBand,finalizeLegacyBand,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,command,migrate,linkedGraphDrag,editBand,finalizeLegacyBand,MIN_F_HZ,MIN_V_HZ,MAX_HARMONIC,PARAMETER_DOMAINS,validParameter} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 // Moderate affine fake for state/transaction tests. Real nonlinear and
 // signed geometry/ABI parity is tested by the actual WASM suite below.
@@ -124,4 +124,25 @@ test("FX values are independent mapping history and migrate with defaults",()=>{
  assert.equal(migrate(w.current.model,engine).effects.rate,0);
  const old={...p.model};delete old.effects;assert.equal(migrate(old,engine).effects.crusher,0);
  assert.equal(w.dispatch({type:"edit",key:"bits",value:1}),false);
+});
+
+test("semantic limits have one authority; theoretical band crosses without audio caps",()=>{
+ for(const [k,[lo,hi]] of Object.entries(PARAMETER_DOMAINS)){assert.ok(validParameter(k,lo),k+" low");assert.ok(validParameter(k,hi),k+" high");assert.equal(validParameter(k,NaN),false);}
+ assert.equal(validParameter("m",1.5),false);assert.equal(validParameter("mode",2.5),false);
+ assert.equal(validParameter("v",Number.MIN_VALUE),true);assert.equal(validParameter("f",Number.MIN_VALUE),false);
+ const g=editBand({low:100,high:1000,anchor:350},"low",Number.MAX_VALUE);
+ assert.equal(g.high,Number.MAX_VALUE);assert.ok(g.low<g.high);assert.equal(g.anchor,350);
+ const h=editBand(g,"high",MIN_F_HZ);assert.equal(h.low,MIN_F_HZ);assert.ok(h.high>h.low);
+ const w=createWorkbench(engine);const p=w.current;assert.equal(w.restore({...p.model,follow:"false"}),false);assert.equal(w.current,p);
+ assert.equal(w.dispatch({type:"edit",key:"m",value:1.5}),false);assert.equal(w.current,p);
+});
+test("render rejection never commits a partial edit or corrupts history",()=>{
+ let fail=false,saves=0;
+ const w=createWorkbench(engine,{onRender:()=>{if(fail){fail=false;throw Error("render failed")}},onCommit:()=>saves++});
+ const initial=w.current;fail=true;assert.equal(w.dispatch({type:"edit",key:"v",value:100}),false);assert.equal(w.current,initial);assert.equal(saves,0);assert.equal(w.canUndo,false);
+ assert.ok(w.dispatch({type:"edit",key:"v",value:100}));const committed=w.current;
+ fail=true;assert.equal(w.history(true),false);assert.equal(w.current,committed);assert.ok(w.canUndo);assert.equal(w.canRedo,false);assert.equal(saves,1);
+ assert.ok(w.begin("v"));fail=true;assert.equal(w.dispatch({type:"edit",key:"v",value:120},"v"),false);assert.equal(w.current,committed);assert.equal(w.owner,"v");
+ assert.ok(w.dispatch({type:"edit",key:"v",value:120},"v"));fail=true;assert.equal(w.end("v"),false);assert.equal(w.current,committed);assert.equal(w.owner,null);assert.equal(saves,1);
+ assert.ok(w.history(true));assert.equal(w.current,initial);assert.ok(w.canRedo);
 });

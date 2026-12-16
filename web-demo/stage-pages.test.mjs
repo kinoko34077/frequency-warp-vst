@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {mkdtemp,mkdir,writeFile,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {collectAssets,stageSite,stageRevisionGraph} from "./stage-pages.mjs";
+import {collectAssets,stageSite,stageRevisionGraph ,stageWorkbenchSite} from "./stage-pages.mjs";
 
 test("L settings keep a short user caveat and collapse the detailed low-frequency PCM evidence",async()=>{
   const html=await readFile(new URL("./index.html",import.meta.url),"utf8");
@@ -73,5 +73,21 @@ test("v2 entry graph has one content-addressed namespace across shared module an
   await put("v2/index.html",html);assert.equal((await stageRevisionGraph(root)).revision,first.revision);
   await put("v2/index.html",html);await put("shared.css","body{color:black}");
   assert.notEqual((await stageRevisionGraph(root)).revision,first.revision);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test("source-relative shared import is staged without a shadow module",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"warp-source-relative-"));
+ try{
+  const put=async(name,value)=>{const path=join(root,name);await mkdir(join(path,".."),{recursive:true});await writeFile(path,value);};
+  const wasm=join(root,"engine.wasm");await writeFile(wasm,Buffer.from([0,97,115,109,1,0,0,0]));
+  await put("web-demo/index.html",'<script type="module" src="./app.mjs"></script>');
+  await put("web-demo/app.mjs",'fetch("./dsp_core.wasm");');
+  await put("web-demo/common.mjs","export const n=1;");
+  await put("v2/web/index.html",'<script type="module" src="./app.mjs"></script>');
+  await put("v2/web/app.mjs",'import "../../web-demo/common.mjs"; fetch("./dsp_core.wasm");');
+  const out=join(root,"out"),result=await stageWorkbenchSite({sourceDir:join(root,"web-demo"),v2SourceDir:join(root,"v2/web"),outputDir:out,legacyWasmPath:wasm,mappingWasmPath:wasm});
+  assert.match(await readFile(join(out,"v2/app.mjs"),"utf8"),/import "\.\.\/common\.mjs"/);
+  assert.equal(await readFile(join(out,"_assets",result.release.revision,"common.mjs"),"utf8"),"export const n=1;");
  }finally{await rm(root,{recursive:true,force:true});}
 });
