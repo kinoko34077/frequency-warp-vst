@@ -235,6 +235,14 @@ pub extern "C" fn fw_v2_level_boundaries(level:f64,start:f64,end:f64,low:f64,hig
     })
 }
 #[no_mangle]
+pub extern "C" fn fw_v2_slope_reference(low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
+    prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).and_then(Geometry::slope_reference).map(|(f,_)|f).unwrap_or(f64::NAN)
+}
+#[no_mangle]
+pub extern "C" fn fw_v2_slope_for_target(f:f64,target:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
+    prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).and_then(|g|g.slope_for_target(f,target).ok()).unwrap_or(f64::NAN)
+}
+#[no_mangle]
 pub extern "C" fn fw_v2_signed_shift(y:f64,r:f64,q:f64,u:f64)->f64{
     frequency_warp_core::mapping_v2::signed_shift(y,r,q,u).unwrap_or(f64::NAN)
 }

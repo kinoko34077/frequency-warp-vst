@@ -186,8 +186,31 @@ impl Geometry{
         Ok(result)
     }
     pub fn is_identity(self)->bool{self.spec.invert==0.0&&self.spec.slope==1.0&&self.spec.shift==0.0}
+    fn inverted_hz(self,f:f64)->Result<f64,Error>{
+        if f==self.spec.anchor{Ok(self.anchor_mapped)}
+        else{finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)}
+    }
+    /// The largest actual inversion displacement from J, among the
+    /// specified band endpoints and Fold hinge. No invented denominator.
+    pub fn slope_reference(self)->Option<(f64,f64)>{
+        let mut best=None;
+        let hinge=if matches!(self.spec.mode,Progression::FoldHigh|Progression::FoldLow){self.critical_frequency()}else{None};
+        for f in [Some(self.spec.low),Some(self.spec.high),hinge].into_iter().flatten(){
+            let delta=self.inverted_hz(f).ok()?-self.anchor_mapped;
+            if delta.is_finite()&&delta!=0.0&&best.map_or(true,|(_,d): (f64,f64)|delta.abs()>d.abs()){best=Some((f,delta))}
+        }
+        best
+    }
+    pub fn slope_for_target(self,f:f64,target:f64)->Result<f64,Error>{
+        if !target.is_finite(){return Err(Error::Domain)}
+        let delta=self.inverted_hz(f)?-self.anchor_mapped;
+        if delta==0.0||!delta.is_finite(){return Err(Error::Domain)}
+        if target==self.raw_hz(f)?{return Ok(self.spec.slope)}
+        let y=signed_shift(target,self.spec.anchor,self.spec.shift_curvature,-self.spec.shift)?;
+        finite((y-self.anchor_mapped)/delta)
+    }
     pub fn raw_hz(self,f:f64)->Result<f64,Error>{
-        let mapped=if f==self.spec.anchor{self.anchor_mapped}else{finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)?};
+        let mapped=self.inverted_hz(f)?;
         // In the affine specialization, combine the constant terms before
         // evaluating f. Otherwise tiny slopes can be rounded to zero by
         // cancellation around the anchor, even for a zero affine offset.
@@ -279,6 +302,23 @@ mod tests{
      w[1].to_bits()-w[0].to_bits()==1&&side(curved.raw_hz(w[0]).unwrap())!=side(curved.raw_hz(w[1]).unwrap())), "{expected} {inclusive} {roots:?}");
    }
   }
+ }
+ #[test]fn slope_handle_uses_inversion_reference_and_inverse_shift(){
+  for mode in [Progression::FoldHigh,Progression::Blend,Progression::FoldLow,Progression::Reciprocal]{
+   for q in [0.,0.5,1.]{
+    let s=Spec{low:100.,high:1000.,anchor:1200.,curvature:0.5,invert:0.4,mode,slope:0.5,shift_curvature:q,shift:0.125};
+    let g=Geometry::new(s).unwrap();
+    let (f,d)=g.slope_reference().unwrap();
+    let h=Geometry::new(Spec{slope:0.75,..s}).unwrap();
+    assert!(d.abs()>0.);
+    approx(g.slope_for_target(f,h.raw_hz(f).unwrap()).unwrap(),0.75);
+    assert_eq!(g.slope_for_target(f,g.raw_hz(f).unwrap()).unwrap(),s.slope);
+   }
+  }
+  let s=Spec{low:100.,high:1000.,anchor:550.,curvature:1.,invert:0.5,mode:Progression::Blend,slope:1.,shift_curvature:1.,shift:0.};
+  let g=Geometry::new(s).unwrap();
+  assert!(g.slope_reference().is_none());
+  assert!(g.slope_for_target(100.,200.).is_err());
  }
  #[test]fn signed_shift_independent_coordinate_oracle(){
   for y in [-1000.0_f64,-25.,-0.001,0.,0.001,25.,1000.]{
