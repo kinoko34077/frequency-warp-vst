@@ -157,22 +157,29 @@ function solveGoal(engine,model){
 function moveGeometry(engine,p,value){
  const g=p.geometry;
  if(Object.is(value,p.move))return p.model;
- const candidate=move=>{
-  const target=p.J+move;
-  if(!Number.isFinite(target))return null;
-  // A logarithmic shift cannot cross zero. Use the nearest positive
-  // representable target; the actual value is always read from resolve.
-  const endpoint=g.q===0&&target<=0?Number.MIN_VALUE:target;
-  const u=g.q===1?move/g.anchor:engine.fw_v2_shift_for_target(p.J,endpoint,g.anchor,g.q);
-  if(!Number.isFinite(u))return null;
+ const direction=Math.sign(value-p.move);
+ const target=p.J+value;
+ // A log shift cannot cross zero. Its smallest positive target is
+ // independent of the precision of the displayed displacement J→Q.
+ const endpoint=g.q===0&&target<=0?Number.MIN_VALUE:target;
+ const inverse=g.q===1?value/g.anchor:engine.fw_v2_shift_for_target(p.J,endpoint,g.anchor,g.q);
+ const bounded=Number.isFinite(inverse),limit=bounded?inverse:direction*MAX;
+ const candidate=u=>{
   const next=setGeometry(p.model,{...g,u});
-  try{resolve(engine,next);return next}catch{return null}
+  try{
+   const result=resolve(engine,next);
+   // If the inverse itself overflowed, a finite candidate must not
+   // overshoot the requested displacement. The normal inverse endpoint
+   // already bounds the search in the canonical coordinate.
+   if(!bounded&&direction*(result.move-value)>0&&!close(result.move,value))return null;
+   return next;
+  }catch{return null}
  };
- const exact=candidate(value);
+ const exact=candidate(limit);
  if(exact)return exact;
- // Search in requested Hz, not fractions of a possibly infinite u.
- // This also reaches a valid tiny move when the requested value is huge.
- return lastAcceptedFloat(p.move,Math.max(-MAX,Math.min(MAX,value)),p.model,candidate);
+ // Search the actual stored coordinate, including the many valid u
+ // values that can share one rounded Hz displacement near Q=0.
+ return lastAcceptedFloat(g.u,limit,p.model,candidate);
 }
 export function command(engine,current,action){
  const p=current,model=p.model;
