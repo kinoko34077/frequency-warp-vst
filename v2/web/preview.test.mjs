@@ -1,8 +1,18 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
+import {harmonicTargetIndex} from "./workbench-model.mjs";
 import puppeteer from "puppeteer-core";
 const live=process.env.WARP_ENTRY_URL?.trim();
+test("exact target ordinal keeps integer precision, sign and zero",()=>{
+ const m=4294967295,k=9007199;
+ const exact=1n+(BigInt(k)-1n)*BigInt(m);
+ assert.ok(exact>BigInt(Number.MAX_SAFE_INTEGER));
+ assert.notEqual(BigInt(Number(exact)),exact);
+ assert.equal(harmonicTargetIndex({m,n:1},k),exact);
+ assert.equal(harmonicTargetIndex({m,n:-m},1),-BigInt(m));
+ assert.equal(harmonicTargetIndex({m,n:-m},2),0n);
+});
 test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport",async()=>{
  const server=live?null:spawn("python3",["-m","http.server","8767","--bind","127.0.0.1"],{cwd:"_site",stdio:"ignore"});
  let browser;
@@ -310,6 +320,20 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#a-percent","100");assert.match(await page.$eval("#engine-auto-result",e=>e.textContent),/A ·/);
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{polling:100});
  assert.equal(await page.$eval("#processing-engine",e=>e.value),"auto");assert.equal(await page.$eval("#harmonic-count",e=>e.value),"24");assert.equal(await page.$eval("#decimal-digits",e=>e.value),"3");assert.equal(await val("#f-hz"),400.12345);
+ // Restore a large ordinal window through the real saved-work entry.
+ await page.evaluate(()=>{
+  const m=4294967295;localStorage.clear();sessionStorage.clear();
+  localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({harmonicFirst:9007199,state:{f:350,m,n:1,virtual:null,follow:true,s:1,geometry:{low:.001,high:1e11,anchor:350,p:1,a:0,mode:3,q:1,u:(350/m-350)/350,reflection:1,decay:0,outside:1}}}));
+ });
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ assert.equal(await val("#interval"),4294967295);
+ if(!await page.$eval(".harmonics",e=>e.open))await page.click(".harmonics summary");
+ await page.waitForFunction(()=>document.querySelector("#rows tr")?.cells[2]?.title);
+ const expected=String(harmonicTargetIndex({m:4294967295,n:1},9007199));
+ const target=await page.$eval("#rows tr td:nth-child(3)",e=>({short:e.textContent,exact:e.title}));
+ assert.equal(target.exact,expected);assert.match(target.short,/^≈/);assert.ok(target.short.length<expected.length);
+ const strip=await page.evaluate(()=>({first:document.querySelector("#harmonic-plot").dataset.first,goal:document.querySelector("#goal-status").textContent,unit:document.querySelector("#harmonic-plot").dataset.outputUnit,table:document.querySelector("#rows tr").textContent,labels:Array.from(document.querySelectorAll("#harmonic-lines .mapped-number"),e=>({short:e.textContent,exact:e.getAttribute("aria-label")})),html:document.querySelector("#harmonic-lines").innerHTML}));
+ assert.ok(strip.labels.some(e=>e.exact===expected&&e.short===target.short),"same unreduced target ordinal in strip and table: "+JSON.stringify(strip));
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });

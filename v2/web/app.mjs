@@ -2,7 +2,7 @@ import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../para
 import {defineParameter,createParameterBinding,validFrequencySpan,extendFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,POINT_KIND} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,POINT_KIND,harmonicTargetIndex} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
@@ -274,6 +274,19 @@ function renderGraph(){
  }
  renderHarmonics(g);sceneKey=nextScene;
 }
+// One compact display adapter for exact integer ordinals in the strip and table.
+// Keep the exact decimal available even when the common numeric formatter abbreviates it.
+function ordinalView(value){
+ const exact=String(value),short=compactNumber(Number(value));
+ return {exact,short:short===exact?exact:"≈"+short};
+}
+function harmonicText(x,y,value,className){
+ const ordinal=typeof value==="bigint"?ordinalView(value):null;
+ const text=svg("text",{x,y,"text-anchor":"middle",class:className},ordinal?ordinal.short:value);
+ if(!ordinal||ordinal.short===ordinal.exact)return text;
+ text.setAttribute("aria-label",ordinal.exact);
+ const group=svg("g",{});group.append(svg("title",{},ordinal.exact),text);return group;
+}
 const STRIP_INTERVALS=8;
 let stripSamples=[],lastStrip=null;
 function renderHarmonics(g){
@@ -300,12 +313,12 @@ function renderHarmonics(g){
  $("harmonic-plot").dataset.first=String(first);
  // One common multiplier for the whole output row, never a per-bar denominator.
  const gcd=(a,b)=>{while(b){const t=a%b;a=b;b=t}return a<0n?-a:a};
- const exact=g.linked&&g.goalExact&&rows.filter(r=>Number.isFinite(r.y)).every(({k,y})=>{const expected=(g.n+(k-1)*g.m)*g.v;return Number.isFinite(expected)&&Math.abs(y-expected)<=64*Number.EPSILON*Math.max(1,Math.abs(y),Math.abs(expected));});
+ const exact=g.linked&&g.goalExact&&rows.filter(r=>Number.isFinite(r.y)).every(({k,y})=>{const expected=Number(harmonicTargetIndex(g,k))*g.v;return Number.isFinite(expected)&&Math.abs(y-expected)<=64*Number.EPSILON*Math.max(1,Math.abs(y),Math.abs(expected));});
  const divisor=exact?gcd(BigInt(g.n),BigInt(g.m))||1n:1n;
  const unit=exact?Number(divisor)*g.v:g.f,common=exact&&g.keep,sourceUnit=common?unit:g.f;
- const sourceLabel=k=>common?String(BigInt(k)*BigInt(g.m)/divisor):String(k);
+ const sourceLabel=k=>common?BigInt(k)*BigInt(g.m)/divisor:BigInt(k);
  const ratioLabel=(k,hz)=>{
-  if(exact)return String((BigInt(g.n)+(BigInt(k)-1n)*BigInt(g.m))/divisor);
+  if(exact)return harmonicTargetIndex(g,k)/divisor;
   const v=hz/unit;if(!Number.isFinite(v))return "—";
   const label=fmt(v);return Number(label)===v?label:"≈"+label;
  };
@@ -313,7 +326,7 @@ function renderHarmonics(g){
  $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値。点は適用写像の出力。左右ドラッグまたは矢印キーで移動");
  $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent=common?"共通単位 "+fmt(unit)+" Hz":"元：F　先："+fmt(unit)+" Hz/1";
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
- for(const {k,f,y:hz,physical} of stripSamples){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),svg("text",{x:a,y:9,"text-anchor":"middle",class:"harmonic-number"},sourceLabel(k)));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:physical&&![POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)?"stroke:#a3a3a3;stroke-width:1;stroke-dasharray:2 2":"stroke:#79d7c4;stroke-width:2"}),svg("text",{x:b,y:64,"text-anchor":"middle",class:"harmonic-number mapped-number"},ratioLabel(k,hz)));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}
+ for(const {k,f,y:hz,physical} of stripSamples){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),harmonicText(a,9,sourceLabel(k),"harmonic-number"));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:physical&&![POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)?"stroke:#a3a3a3;stroke-width:1;stroke-dasharray:2 2":"stroke:#79d7c4;stroke-width:2"}),harmonicText(b,64,ratioLabel(k,hz),"harmonic-number mapped-number"));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}
   if(physical&&[POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)&&Number.isFinite(physical.output)&&physical.output!==hz){
    const c=pos(physical.output);if(c>=X&&c<=X+W){const mark=svg("circle",{cx:c,cy:47,r:2.8,class:"applied-harmonic"});mark.append(svg("title",{},"適用写像 "+fmt(physical.output)+" Hz"));children.push(mark);}
   }
@@ -331,8 +344,8 @@ function renderTable(){
  for(let i=0;i<rows.length;i++)Object.assign(rows[i],theory[i],{physical:physical[i]});
  const tableFmt=x=>compactNumber(x,{digits:displayDigits});
  $("rows").replaceChildren(...rows.map(({k,f,y,physical})=>{
-  const tr=document.createElement("tr"),vals=[k,tableFmt(f),...(g.linked?[g.n+(k-1)*g.m]:[]),Number.isFinite(y)?tableFmt(y):"除去",y>0?pitch(y):"—"];
-  for(const v of vals){const td=document.createElement("td");td.textContent=v;tr.append(td)}
+  const tr=document.createElement("tr"),vals=[BigInt(k),tableFmt(f),...(g.linked?[harmonicTargetIndex(g,k)]:[]),Number.isFinite(y)?tableFmt(y):"除去",y>0?pitch(y):"—"];
+  for(const v of vals){const td=document.createElement("td");if(typeof v==="bigint"){const label=ordinalView(v);td.textContent=label.short;if(label.short!==label.exact){td.title=label.exact;td.setAttribute("aria-label",label.exact);}}else td.textContent=v;tr.append(td)}
   if(physical){const info=document.createElement("small");info.className="physical-cell";info.textContent=classification[physical.kind]+([POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)?" "+tableFmt(physical.output)+" Hz":"");tr.cells[vals.length-2].append(info);}
   return tr;
  }));
