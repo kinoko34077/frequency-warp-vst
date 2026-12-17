@@ -4,7 +4,11 @@ import {createWorkspaceStorage} from "./workspace-storage.mjs";
 // Moderate affine fake for state/transaction tests. Real nonlinear and
 // signed geometry/ABI parity is tested by the actual WASM suite below.
 const engine={fw_v2_goal_slope:(f,v,m)=>m*v/f,fw_v2_goal_offset:(f,v,m,n)=>(n-m)*v,
- fw_v2_general_raw:(f,l,h,p,a,mode,A,s,q,u)=>a===0&&q===1?s*f+((1-s)+u)*A:NaN,
+ fw_v2_general_raw:(f,l,h,p,a,mode,A,s,q,u)=>{
+  const raw=x=>s*x+((1-s)+u)*A;
+  return a===0&&q===1&&[l,h].every(x=>Number.isFinite(raw(x)))?raw(f):NaN;
+ },
+ fw_v2_anchor_before_shift:(l,h,p,a,mode,A,s,q,u)=>A,
  fw_v2_shift_for_target:(y,t,A,q)=>q===1?(t-y)/A:NaN,
  fw_v2_affine_shift:(A,s,b)=>(b-(1-s)*A)/A,fw_v2_affine_offset:(A,s,u)=>((1-s)+u)*A,
  fw_v2_legacy_high:r=>Math.min(16000,r/2-Number.EPSILON*r/2)};
@@ -145,4 +149,25 @@ test("render rejection never commits a partial edit or corrupts history",()=>{
  assert.ok(w.begin("v"));fail=true;assert.equal(w.dispatch({type:"edit",key:"v",value:120},"v"),false);assert.equal(w.current,committed);assert.equal(w.owner,"v");
  assert.ok(w.dispatch({type:"edit",key:"v",value:120},"v"));fail=true;assert.equal(w.end("v"),false);assert.equal(w.current,committed);assert.equal(w.owner,null);assert.equal(saves,1);
  assert.ok(w.history(true));assert.equal(w.current,initial);assert.ok(w.canRedo);
+});
+
+test("resolve reads one actual geometry, not endpoint duplicates or a zero-shift variant",()=>{
+ const calls=[];
+ const e={...engine,fw_v2_general_raw:(...args)=>{calls.push(["raw",args[0],args.at(-1)]);return engine.fw_v2_general_raw(...args)},fw_v2_anchor_before_shift:(...args)=>{calls.push(["J",args.at(-1)]);return engine.fw_v2_anchor_before_shift(...args)}};
+ const model={...initialState(),geometry:{...initialState().geometry,u:.125}};
+ const p=resolve(e,model);
+ assert.deepEqual(calls,[["raw",350,.125],["J",.125]]);
+ assert.equal(p.J,350);assert.equal(p.move,43.75);assert.equal(p.Q,393.75);
+ assert.throws(()=>resolve(e,{...model,s:Number.MAX_VALUE}),RangeError);
+});
+test("FX-only edit does not revalidate geometry or recompute unchanged goal/linked reference",()=>{
+ let calls=0;
+ const e=Object.fromEntries(Object.entries({...engine,fw_v2_invert_reference:()=>440}).map(([key,fn])=>[key,(...args)=>{calls++;return fn(...args)}]));
+ const w=createWorkbench(e);const initial=w.current;calls=0;
+ assert.ok(w.dispatch({type:"edit",key:"bits",value:3}));assert.equal(calls,0);
+ assert.equal(w.current.raw,initial.raw);assert.equal(w.current.sample,initial.sample);assert.equal(w.current.geometryArgs,initial.geometryArgs);
+ assert.ok(w.dispatch({type:"edit",key:"carrierLink",value:1}));assert.equal(calls,1);assert.equal(w.current.effectiveCarrier,440);
+ calls=0;assert.ok(w.dispatch({type:"edit",key:"carrier",value:880}));assert.equal(calls,0);assert.equal(w.current.effectiveCarrier,440);assert.equal(w.current.carrier,880);
+ assert.ok(w.dispatch({type:"edit",key:"carrierLink",value:0}));assert.equal(calls,0);assert.equal(w.current.effectiveCarrier,880);
+ assert.ok(w.history(true));assert.equal(w.current.effectiveCarrier,440);
 });
