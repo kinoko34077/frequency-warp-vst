@@ -78,7 +78,7 @@ export function createUnitAwareRail(getSpan,{positivePitch=false,signedPitch=fal
  if(pitchCapable||sampleCapable)Object.assign(api,{
   getProjection:()=>mode,
   restoreProjection:next=>{mode=validMode(next);},
-  selectUnit:unit=>{if(unit==="hz")mode="linear";else if(unit==="note"||unit==="signedNote")mode=validMode("pitch");else if(unit==="samples")mode=validMode("samples");}
+  selectUnit:unit=>{if(unit==="hz")mode="linear";else if(unit==="note"||unit==="signedNote")mode=validMode("pitch");else if(unit==="samples"&&sampleCapable)mode="samples";}
  });
  return Object.freeze(api);
 }
@@ -225,7 +225,9 @@ export function stepParameterValue(d,value,direction,{unit=d.units[0],snapEnable
     const x=fromSnapCoordinate(unit==="percent"?clamp(target,0,100):target,axis,d)*(note?sign:1);
     if(!finite(x))return value;
     const next=clamp(x,d.min,d.max);
-    if((next-value)*direction>0&&(show(next)!==show(value)||next===d.min||next===d.max))return next;
+    // Percent is physical rail travel, which may run opposite to Hz.
+    const delta=unit==="percent"?toSnapCoordinate(next,unit,d)-c:next-value;
+    if(delta*direction>0&&(show(next)!==show(value)||next===d.min||next===d.max))return next;
   }
   return value;
 }
