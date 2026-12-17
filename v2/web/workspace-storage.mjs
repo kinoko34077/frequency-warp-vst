@@ -5,7 +5,7 @@
  * commit or merge another document's dependent musical parameters. */
 export function createWorkspaceStorage({local=()=>localStorage,session=()=>sessionStorage,id=()=>crypto.randomUUID(),now=()=>Date.now(),onStatus=()=>{}}={}){
  const prefix="fw-v2-workspace:2:",pointer=prefix+"latest",tab=prefix+"tab",legacy="frequency-warp-v2-workbench:1";
- let writer=null,revision=0,last=null,lastId=null,anchored=false,loaded=false,initial=null;
+ let writer=null,revision=0,last=null,lastId=null,anchored=false,loaded=false,initial=null,rejection=null;
  const read=(s,k)=>{try{return JSON.parse(s().getItem(k)||"null")}catch{return null}};
  const valid=r=>r&&typeof r.id==="string"&&r.id.length>0;
  const rev=r=>Number.isSafeInteger(r?.rev)&&r.rev>=0?r.rev:0;
@@ -48,8 +48,28 @@ export function createWorkspaceStorage({local=()=>localStorage,session=()=>sessi
   }
   onStatus(temporary?"session":"failed");return false;
  }
- function records(){
-  try{const storage=local(),items=[];for(let i=0;i<storage.length;i++){const k=storage.key(i);if(!k?.startsWith(prefix)||k===pointer)continue;const r=read(local,k);if(r?.data&&r.id!==lastId)items.push(r)}return items.sort((a,b)=>b.time-a.time)}catch{return []}
+ // The consumer validates the model, not storage. A rejected source is
+ // not the current work; do not exclude it from the existing recovery list.
+ function rejectLoaded(){
+  if(!loaded||initial===null)return false;
+  if(rejection)return rejection.durable;
+  lastId=null;
+  const serialized=JSON.stringify(initial);
+  let record=records().find(r=>JSON.stringify(r.data)===serialized);
+  let durable=!!record;
+  // Session-only or legacy data may have no durable record. Preserve it
+  // using the same record format, without changing the latest pointer.
+  if(!record){record={id:id(),rev:0,time:now(),data:initial};durable=put(local,prefix+record.id,record);}
+  rejection={record,durable};
+  return durable;
  }
- return {load,save,records};
+ function records(){
+  const items=[];
+  try{const storage=local();for(let i=0;i<storage.length;i++){const k=storage.key(i);if(!k?.startsWith(prefix)||k===pointer)continue;const r=read(local,k);if(valid(r)&&r.data!=null&&r.id!==lastId)items.push(r)}}catch{}
+  // The rejected snapshot remains inspectable in this tab even if local
+  // storage is unavailable or its source writer subsequently changes.
+  if(rejection&&!items.some(r=>r.id===rejection.record.id&&JSON.stringify(r.data)===JSON.stringify(rejection.record.data)))items.push(rejection.record);
+  return items.sort((a,b)=>b.time-a.time);
+ }
+ return {load,save,records,rejectLoaded};
 }
