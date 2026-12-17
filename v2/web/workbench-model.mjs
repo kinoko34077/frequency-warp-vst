@@ -296,7 +296,7 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
    }catch(error){lastError=error?.message||"変換可能範囲外";return false;}
   },
   end(owner){if(!transaction||transaction.owner!==owner)return false;const prior=transaction.initial;transaction=null;return !equal(prior.model,current.model)?transition(current,()=>{push(undo,prior);redo.length=0;},true,prior):transition(current,undefined,false);},
-  cancel(owner){if(!transaction||transaction.owner!==owner)return false;const prior=transaction.initial;transaction=null;return transition(prior,undefined,false,prior);},
+  cancel(owner){if(!transaction||transaction.owner!==owner)return false;const prior=transaction.initial;transaction=null;lastMoveOutcome=null;return transition(prior,undefined,false,prior);},
   adoptLegacyRate(rate){
    if(transaction)return false;
    try{
@@ -306,12 +306,12 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
     return transition(next,()=>{undo.splice(0,undo.length,...u);redo.splice(0,redo.length,...r);});
    }catch(e){lastError=e.message;return false;}
   },
-  history(back){if(transaction)return false;const from=back?undo:redo,to=back?redo:undo;if(!from.length)return false;const prior=current,next=from.at(-1);return transition(next,()=>{push(to,prior);from.pop();});},
+  history(back){if(transaction)return false;const from=back?undo:redo,to=back?redo:undo;if(!from.length)return false;lastMoveOutcome=null;const prior=current,next=from.at(-1);return transition(next,()=>{push(to,prior);from.pop();});},
   // Restore a settings snapshot and optional view in one transaction.
   // Validate before touching view/history; persist only after successful render.
   restore(model,{applyView,rollbackView}={}){
    if(transaction)return false;
-   lastError="";
+   lastError="";lastMoveOutcome=null;
    let next;try{next=resolve(engine,model)}catch(e){lastError=e.message;return false;}
    const changed=!equal(next.model,current.model);
    if(!changed&&!applyView)return true;
