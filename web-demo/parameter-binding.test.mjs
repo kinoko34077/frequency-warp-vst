@@ -378,3 +378,14 @@ test("zero and signed frequency span extensions are not physical limits",()=>{
  const r=createUnitAwareRail(()=>[-Number.MAX_VALUE,Number.MAX_VALUE],{signedPitch:true});
  assert.equal(r.fromPosition(.5),0);assert.equal(r.toPosition(0),.5);
 });
+
+test("integer sample steps skip reciprocal floating-point noise, not valid counts",()=>{
+ const rate=48000,d=defineParameter({id:"crusher-hold",min:0,max:Number.MAX_VALUE,defaultValue:440,units:["hz","samples"],sampleRate:()=>rate,rail:lineRail(0,rate)});
+ const step=(f,dir)=>stepParameterValue(d,f,dir,{unit:"samples"});
+ assert.equal(step(rate/31,1),rate/32);assert.equal(step(rate/31,-1),rate/30);
+ assert.equal(step(rate/57,1),rate/58);assert.equal(step(rate/57,-1),rate/56);
+ assert.equal(step(440,1),rate/110);assert.equal(step(440,-1),rate/109);
+ assert.equal(step(0,1),rate);assert.equal(step(rate,-1),0);assert.equal(step(0,-1),0);
+ assert.equal(step(rate/Number.MAX_SAFE_INTEGER,1),rate/Number.MAX_SAFE_INTEGER);
+ assert.equal(step(Number.MIN_VALUE,1),Number.MIN_VALUE);
+});
