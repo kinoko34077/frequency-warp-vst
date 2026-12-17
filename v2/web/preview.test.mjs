@@ -382,7 +382,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.equal(target.exact,expected);assert.match(target.short,/^≈/);assert.ok(target.short.length<expected.length);
  const strip=await page.evaluate(()=>({first:document.querySelector("#harmonic-plot").dataset.first,goal:document.querySelector("#goal-status").textContent,unit:document.querySelector("#harmonic-plot").dataset.outputUnit,table:document.querySelector("#rows tr").textContent,labels:Array.from(document.querySelectorAll("#harmonic-lines .mapped-number"),e=>({short:e.textContent,exact:e.getAttribute("aria-label")})),html:document.querySelector("#harmonic-lines").innerHTML}));
  assert.ok(strip.labels.some(e=>e.exact===expected&&e.short===target.short),"same unreduced target ordinal in strip and table: "+JSON.stringify(strip));
- assert.ok(await page.$eval("#harmonic-lines .harmonic-target-mark title",(nodes,exact)=>nodes.some(n=>n.textContent.includes(exact)),expected),"marker retains exact number even if its text is omitted");
+ assert.ok(await page.evaluate(exact=>Array.from(document.querySelectorAll("#harmonic-lines .harmonic-target-mark title")).some(n=>n.textContent.includes(exact)),expected),"marker retains exact number even if its text is omitted");
  // Collapse the mapped frequencies to one location. The markers must
  // remain present; only overlapping labels may be omitted.
  await page.click("#goal-link");await type("#slope","0");
