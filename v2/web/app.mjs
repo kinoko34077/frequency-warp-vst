@@ -121,6 +121,10 @@ function positionAxisButtons(){
   el.style.top=axis==="x"?"calc(100% - 13px)":"clamp(13px, "+((v.y-rect.top)/Math.max(1,rect.height)*100)+"%, calc(100% - 13px))";
  };
  pos("zoom-y-in",X,Y,"y");pos("zoom-y-out",X,Y+H,"y");pos("zoom-out",X,Y+H,"x");pos("zoom-in",X+W,Y+H,"x");
+ pos("graph-scale-x",X+W/2,Y+H,"x");pos("graph-scale-y",X,Y+H/2,"y");
+ // Reuse the existing axis margins. Leave room for both endpoint buttons.
+ $("graph-scale-x").style.width=Math.max(24,Math.min(108,Math.abs(W*m.a)-35))+"px";
+ $("graph-scale-y").style.width=Math.max(24,Math.min(108,Math.abs(H*m.d)-35))+"px";
 }
 const axisAmount=axis=>axis==="x"?graphLogX:graphLogY;
 const coord=(f,axis)=>graphPitchAxisCoordinate(f,axisAmount(axis)),hz=(z,axis)=>graphPitchAxisInverse(z,axisAmount(axis));
@@ -387,7 +391,7 @@ function graphStart(e){
 function changeView(next){if(validView(next)){view=next;renderGraph();}}
 function panFrom(q,p){
  const dx=(p.x-q.start.x)/W*(coord(q.view.x,"x")-coord(q.view.xlo,"x")),dy=(p.y-q.start.y)/H*(coord(q.view.hi,"y")-coord(q.view.lo,"y")),left=Math.max(0,coord(q.view.xlo,"x")-dx);
- changeView({xlo:hz(left,"x"),x:hz(left+coord(q.view.x,"x")-coord(q.view.xlo,"x"),"x"),lo:hz(coord(q.view.lo,"y")+dy,"y"),hi:hz(coord(q.view.hi,"y")+dy,"y")});
+ changeView({xlo:dx===0?q.view.xlo:hz(left,"x"),x:dx===0?q.view.x:hz(left+coord(q.view.x,"x")-coord(q.view.xlo,"x"),"x"),lo:dy===0?q.view.lo:hz(coord(q.view.lo,"y")+dy,"y"),hi:dy===0?q.view.hi:hz(coord(q.view.hi,"y")+dy,"y")});
 }
 function pinchFrom(q){
  const [a,b]=[...graphPointers.values()];if(!a||!b||q!==graphGesture)return;
@@ -396,7 +400,8 @@ function pinchFrom(q){
  const xw=(coord(q.view.x,"x")-coord(q.view.xlo,"x"))*p.sx,yw=(coord(q.view.hi,"y")-coord(q.view.lo,"y"))*p.sy;
  const anchorX=blend(coord(q.view.xlo,"x"),coord(q.view.x,"x"),(q.mid.x-X)/W),anchorY=blend(coord(q.view.hi,"y"),coord(q.view.lo,"y"),(q.mid.y-Y)/H);
  const xlo=Math.max(0,anchorX-(mid.x-X)/W*xw),hi=anchorY+(mid.y-Y)/H*yw;
- changeView({xlo:hz(xlo,"x"),x:hz(xlo+xw,"x"),lo:hz(hi-yw,"y"),hi:hz(hi,"y")});
+ const keepX=p.sx===1&&mid.x===q.mid.x,keepY=p.sy===1&&mid.y===q.mid.y;
+ changeView({xlo:keepX?q.view.xlo:hz(xlo,"x"),x:keepX?q.view.x:hz(xlo+xw,"x"),lo:keepY?q.view.lo:hz(hi-yw,"y"),hi:keepY?q.view.hi:hz(hi,"y")});
 }
 function graphMove(e){
  if(!graphPointers.has(e.pointerId)||!graphGesture)return;
