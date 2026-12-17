@@ -136,21 +136,57 @@ impl Stream {
     }
     /// Restore explicit v2 A/B choice without a second processor or new FFT size.
     pub fn set_v2_engine(&mut self, engine:u32)->Result<(),&'static str>{
-        if self.v2_mapping.is_none()||engine>1{return Err("invalid v2 engine")}
-        if self.engine!=engine{self.engine=engine;self.reset();}
+        self.validate_v2_engine(engine)?;
+        self.apply_v2_engine(engine);
         Ok(())
+    }
+    fn validate_v2_engine(&self,engine:u32)->Result<(),&'static str>{
+        if self.v2_mapping.is_none()||engine>1{return Err("invalid v2 engine")}
+        Ok(())
+    }
+    fn apply_v2_engine(&mut self,engine:u32){
+        if self.engine!=engine{self.engine=engine;self.reset();}
     }
     /// Validate first, then atomically change the geometry and analysis band.
     /// A rejected update leaves the existing mapping and audio history intact.
     pub fn configure_v2(&mut self,geometry:Geometry,boundary:Boundary)->Result<(),&'static str>{
+        self.validate_v2_geometry(geometry,boundary)?;
+        self.apply_v2_geometry(geometry,boundary);
+        Ok(())
+    }
+    fn validate_v2_geometry(&self,geometry:Geometry,boundary:Boundary)->Result<(),&'static str>{
         if self.v2_mapping.is_none()||boundary.sample_rate!=self.sample_rate{
             return Err("v2 stream/rate mismatch");
         }
-        let spec=geometry.spec();
         geometry.resolve(0.0,boundary).map_err(|_|"invalid v2 boundary")?;
+        Ok(())
+    }
+    fn apply_v2_geometry(&mut self,geometry:Geometry,boundary:Boundary){
+        let spec=geometry.spec();
         self.settings=Settings{low:spec.low,high:spec.high,curvature:spec.curvature,invert:spec.invert,mode:spec.mode,quality:self.settings.quality};
         self.outside=if boundary.outside==Outside::Pass{1}else{0};
         self.v2_mapping=Some((geometry,boundary));
+    }
+    fn validate_v2_ring(&self,enabled:u32,carrier:f64)->Result<(),&'static str>{
+        if self.v2_mapping.is_none()||enabled>1||!carrier.is_finite()||carrier<0.0{return Err("invalid v2 ring")}
+        Ok(())
+    }
+    fn apply_v2_ring(&mut self,enabled:u32,carrier:f64){
+        self.ring_enabled=enabled!=0;self.carrier_hz=carrier;
+    }
+    /// One live settings transaction. All checks precede every mutation,
+    /// including an engine change that would clear the audio history.
+    pub fn configure_v2_snapshot(&mut self,geometry:Geometry,boundary:Boundary,
+        engine:u32,ring:u32,carrier:f64,bits:u32,hz:f64)->Result<(),&'static str>{
+        self.validate_v2_geometry(geometry,boundary)?;
+        self.validate_v2_engine(engine)?;
+        self.validate_v2_ring(ring,carrier)?;
+        self.validate_crusher_exact(bits,hz)?;
+        // Same successful update order as the individual setters.
+        self.apply_v2_geometry(geometry,boundary);
+        self.apply_v2_engine(engine);
+        self.apply_v2_ring(ring,carrier);
+        self.apply_crusher_exact(bits,hz);
         Ok(())
     }
     /// No bypass of creative FX, B/C/D, or outside Kill. A zero mapping
@@ -292,9 +328,17 @@ impl Stream {
     /// Exact requested sample-update Hz. 0Hz means freeze the first sample.
     /// Legacy integer-sample hold remains available via set_crusher.
     pub fn set_crusher_rate_hz(&mut self,hz:f64)->Result<(),&'static str>{
+        self.validate_crusher_rate(hz)?;
+        self.apply_crusher_rate(hz);
+        Ok(())
+    }
+    fn validate_crusher_rate(&self,hz:f64)->Result<(),&'static str>{
         if !hz.is_finite()||hz<0.0||hz>self.sample_rate{
             return Err("invalid Crusher frequency");
         }
+        Ok(())
+    }
+    fn apply_crusher_rate(&mut self,hz:f64){
         if self.crusher_rate_hz!=Some(hz){self.crusher_phase=0.0;}
         // Detect only genuinely exact Fs/N ratios. A merely nearby requested
         // Hz must retain the fractional clock, not be rounded to N samples.
@@ -307,17 +351,23 @@ impl Stream {
             }else{None}
         }else{None};
         self.crusher_rate_hz=Some(hz);
-        Ok(())
     }
     /// Live updater changes bit depth without reinitializing an unchanged
     /// fractional sample clock on unrelated UI edits.
     pub fn set_crusher_exact(&mut self,bits:u32,hz:f64)->Result<(),&'static str>{
+        self.validate_crusher_exact(bits,hz)?;
+        self.apply_crusher_exact(bits,hz);
+        Ok(())
+    }
+    fn validate_crusher_exact(&self,bits:u32,hz:f64)->Result<(),&'static str>{
         if bits!=0 && !(2..=16).contains(&bits){return Err("invalid bits");}
+        self.validate_crusher_rate(hz)
+    }
+    fn apply_crusher_exact(&mut self,bits:u32,hz:f64){
         let restart=self.v2_mapping.is_some()&&bits!=0&&(self.crusher_bits==0||self.crusher_rate_hz!=Some(hz));
-        self.set_crusher_rate_hz(hz)?;
+        self.apply_crusher_rate(hz);
         if restart{self.crusher_counter=0;self.crusher_phase=0.0;}
         self.crusher_bits=bits;
-        Ok(())
     }
     fn post_process(&mut self,output:&mut[f32],frames:usize){
         // All engines share source L/H, Invert and Curvature mapping first.
@@ -858,6 +908,18 @@ pub unsafe extern "C" fn warp_stream_set_v2(ptr:*mut Stream,low:f64,high:f64,
     match stream.configure_v2(geometry,boundary){Ok(())=>0,Err(_)=>-2}
 }
 
+/// One complete v2 snapshot. A nonzero status guarantees no mutation.
+#[no_mangle]
+pub unsafe extern "C" fn warp_stream_set_v2_snapshot(ptr:*mut Stream,low:f64,high:f64,
+    p:f64,amount:f64,mode:u32,anchor:f64,slope:f64,q:f64,shift:f64,
+    outside:u32,reflection:f64,decay:f64,engine:u32,ring:u32,carrier:f64,bits:u32,hz:f64)->i32{
+    if ptr.is_null(){return -1;}
+    let stream=&mut *ptr;
+    let Some((geometry,boundary))=v2_configuration(stream.sample_rate,low,high,p,
+        amount,mode,anchor,slope,q,shift,outside,reflection,decay)else{return -2;};
+    match stream.configure_v2_snapshot(geometry,boundary,engine,ring,carrier,bits,hz){Ok(())=>0,Err(_)=>-2}
+}
+
 // Affine audition adapter: reuse the canonical geometry constructor; the
 // graph owns coefficients, the host does not compute a second shift model.
 fn affine_audition_configuration(rate:f64,slope:f64,offset:f64)->Option<(Geometry,Boundary)>{
@@ -883,6 +945,14 @@ pub unsafe extern "C" fn warp_stream_set_affine_v2(ptr:*mut Stream,slope:f64,off
     let Some((geometry,boundary))=affine_audition_configuration(stream.sample_rate,slope,offset)else{return -2;};
     match stream.configure_v2(geometry,boundary){Ok(())=>0,Err(_)=>-2}
 }
+#[no_mangle]
+pub unsafe extern "C" fn warp_stream_set_affine_v2_snapshot(ptr:*mut Stream,slope:f64,offset:f64,
+    engine:u32,ring:u32,carrier:f64,bits:u32,hz:f64)->i32{
+    if ptr.is_null(){return -1;}
+    let stream=&mut *ptr;
+    let Some((geometry,boundary))=affine_audition_configuration(stream.sample_rate,slope,offset)else{return -2;};
+    match stream.configure_v2_snapshot(geometry,boundary,engine,ring,carrier,bits,hz){Ok(())=>0,Err(_)=>-2}
+}
 // v2 applies Ring after the complete reconstructed signal (including
 // outside Pass), before the existing bitcrusher. Legacy in-band Ring
 // semantics and ABI remain untouched.
@@ -890,8 +960,8 @@ pub unsafe extern "C" fn warp_stream_set_affine_v2(ptr:*mut Stream,slope:f64,off
 pub unsafe extern "C" fn warp_stream_set_v2_ring(ptr:*mut Stream,enabled:u32,carrier:f64)->i32{
     if ptr.is_null(){return -1;}
     let stream=&mut *ptr;
-    if stream.v2_mapping.is_none()||enabled>1||!carrier.is_finite()||carrier<0.0{return -2;}
-    stream.ring_enabled=enabled!=0;stream.carrier_hz=carrier;0
+    if stream.validate_v2_ring(enabled,carrier).is_err(){return -2;}
+    stream.apply_v2_ring(enabled,carrier);0
 }
 #[no_mangle]
 pub unsafe extern "C" fn warp_stream_set_v2_engine(ptr:*mut Stream,engine:u32)->i32{
@@ -1359,6 +1429,34 @@ mod tests{
         let mut output=vec![0.0;2048];
         stream.process(&input,&mut output,2048).unwrap();
         assert_eq!(&output[stream.latency()..],&input[..2048-stream.latency()]);
+    }
+    #[test]
+    fn rejected_complete_snapshot_preserves_pcm_history_and_all_settings(){
+        let (g,b)=v2_fixture(0.25,1.0);
+        let mut changed=Stream::new_v2(1,g,b,0).unwrap();
+        let mut control=Stream::new_v2(1,g,b,0).unwrap();
+        for st in [&mut changed,&mut control]{st.configure_v2_snapshot(g,b,0,1,128.,8,3333.).unwrap();}
+        let (other,_)=v2_fixture(-0.25,1.0);
+        for block in 0..48{
+            if block==24{
+                assert!(changed.configure_v2_snapshot(other,b,1,0,350.,1,4000.).is_err());
+                assert!(changed.configure_v2_snapshot(other,b,1,0,350.,8,f64::NAN).is_err());
+                assert!(changed.configure_v2_snapshot(other,b,1,1,-1.,8,4000.).is_err());
+                assert!(changed.configure_v2_snapshot(other,b,2,1,350.,8,4000.).is_err());
+                assert_eq!(changed.engine,0);assert_eq!(changed.carrier_hz,128.);
+                assert!(changed.ring_enabled);assert_eq!(changed.crusher_bits,8);
+                assert_eq!(changed.crusher_rate_hz,Some(3333.));
+                assert_eq!(changed.received,control.received);
+            }
+            let input:Vec<f32>=(0..128).map(|i|(0.4*(TAU*512.0*(block*128+i) as f64/V2_RATE).cos()) as f32).collect();
+            let (mut a,mut b)=(vec![0.0;128],vec![0.0;128]);
+            changed.process(&input,&mut a,128).unwrap();control.process(&input,&mut b,128).unwrap();
+            assert_eq!(a,b,"PCM changed at block {block}");
+        }
+        changed.configure_v2_snapshot(other,b,1,0,350.,8,4000.).unwrap();
+        assert_eq!(changed.engine,1);assert_eq!(changed.received,0);
+        assert_eq!(changed.crusher_rate_hz,Some(4000.));
+        assert!(!changed.ring_enabled);
     }
     fn settings()->Settings{
         Settings{low:20.0,high:3000.0,curvature:1.0,invert:1.0,

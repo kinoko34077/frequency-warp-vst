@@ -143,3 +143,18 @@ test("repeated 128-frame Rust process failure emits ONE fatal and quarantines th
   assert.equal(f.processor.stream,0);
   assert.equal(f.processor.streamFailed,false);
 });
+
+test("v2 rejected snapshot is neither reapplied nor allowed to reset the dry delay",async()=>{
+ const f=await fixture(),p=f.processor;
+ p.v2Affine=true;p.position=123;p.delay=[new Float32Array(256).fill(.25)];
+ const base={qualityIndex:0,engine:0,general:[20,16000,1,0,3,350,1,1,0,1,1,0],ringEnabled:false,carrierHz:350,crusherBits:0,crusherRateHz:48000};
+ p.lastGoodSettings={...base};const calls=[];
+ p.exports.warp_stream_set_v2_snapshot=(...args)=>{calls.push(args);return args.at(-2)===1?-2:0};
+ p.exports.warp_stream_v2_high=()=>16000;
+ p.command({type:"params",settings:{...base,engine:1,crusherBits:1},activeQualityIndex:0,revision:12});
+ assert.equal(calls.length,1);assert.equal(p.position,123);assert.ok(p.delay[0].every(x=>x===.25));
+ assert.equal(f.messages.at(-1).recovered,true);assert.equal(p.lastGoodSettings.engine,0);
+ p.command({type:"params",settings:{...base,engine:1,crusherBits:8},activeQualityIndex:0,revision:13});
+ assert.equal(calls.length,2);assert.equal(p.position,0);assert.ok(p.delay[0].every(x=>x===0));
+ assert.equal(f.messages.at(-1).type,"parameters-applied");assert.equal(p.lastGoodSettings.engine,1);
+});
