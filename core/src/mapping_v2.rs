@@ -151,6 +151,8 @@ impl Geometry{
     /// I(A), before the signed shift. Stretch leaves this reference fixed.
     /// Read the already prepared value; no hypothetical zero-shift geometry.
     pub fn anchor_before_shift(self)->f64{self.anchor_mapped}
+    /// Prepared monotonic-interval boundary; no second inversion formula.
+    pub fn critical_frequency(self)->Option<f64>{self.critical.map(|(f,_)|f)}
     pub fn is_identity(self)->bool{self.spec.invert==0.0&&self.spec.slope==1.0&&self.spec.shift==0.0}
     pub fn raw_hz(self,f:f64)->Result<f64,Error>{
         let mapped=if f==self.spec.anchor{self.anchor_mapped}else{finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)?};
