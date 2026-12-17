@@ -43,7 +43,7 @@ test("Crusher sample periods share one canonical frequency and never fake an exa
  assert.throws(()=>parseView("109","samples",{id:"low",sampleRate:48000}),RangeError);
 });
 
-import {compactNumber,compactView,editSeedView,niceHzTicks} from "./parameter-units.mjs";
+import {compactNumber,compactView,editSeedView,niceHzTicks,sampleInterval} from "./parameter-units.mjs";
 test("compact normal values do not expose arbitrary canonical precision",()=>{
  assert.equal(compactNumber(0.909090909,{fixed:true}),"0.91");
  assert.equal(compactNumber(-.948051948,{fixed:true}),"-0.95");
@@ -76,4 +76,21 @@ test("bounded UI seed and small-value display",()=>{
  assert.equal(compactNumber(.005012345678),"0.00501");
  assert.equal(compactNumber(-.00999),"-0.00999");
  assert.equal(editSeedView(440.00000001,"note"),"A4");
+});
+
+test("sample interval display distinguishes requested arbitrary Hz and exact integer edits",()=>{
+ const sampleRate=48000,options={id:"crusher-hold",sampleRate};
+ assert.deepEqual(sampleInterval(sampleRate/31,sampleRate),{count:31,exact:true});
+ assert.deepEqual(sampleInterval(0,sampleRate),{count:0,exact:true});
+ assert.equal(compactView(sampleRate/31,"samples",options),"31");
+ assert.equal(compactView(440,"samples",options),"≈109.09");
+ assert.equal(compactView(sampleRate*2,"samples",options),"≈0.5");
+ assert.equal(compactView(0,"samples",options),"0");
+ assert.equal(compactView(440,"samples",{...options,sampleRate:NaN}),"—");
+ assert.equal(editSeedView(440,"samples",options),"109");
+ assert.equal(editSeedView(sampleRate*2,"samples",options),"1");
+ assert.throws(()=>parseView("109.09","samples",options),RangeError);
+ assert.throws(()=>parseView("≈109.09","samples",options),RangeError);
+ assert.equal(parseView("109","samples",options),sampleRate/109);
+ assert.equal(compactView(Number.MIN_VALUE,"samples",options),"—");
 });
