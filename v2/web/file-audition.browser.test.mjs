@@ -60,7 +60,23 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
   await page.waitForFunction(()=>{const a=window.__actualOutput,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);const amp=f=>{let re=0,im=0;for(let i=0;i<x.length;i++){let p=2*Math.PI*f*i/a.context.sampleRate;re+=x[i]*Math.cos(p);im+=x[i]*Math.sin(p)}return 2*Math.hypot(re,im)/x.length};return amp(384)>.08&&amp(640)>.08&&amp(512)<.045},{polling:100,timeout:8000});
   await page.click("#audio-dry");await waitTone(512,384);await page.click("#audio-wet");await page.click("#ring-enabled");
-  await page.click("#crusher-enabled");await editFx("#bits-integer",3);await editFx("#rate-hz",12000);
+  await page.click("#crusher-enabled");await editFx("#bits-integer",3);
+  // Actual output Fs, not a guessed nominal rate. No-change edit must not
+  // silently round a requested fractional sample period to an integer.
+  const fs=await page.evaluate(()=>window.__actualOutput.context.sampleRate),requested=fs/4.36;
+  const rateValue=()=>page.$eval("#rate-hz",e=>Number(e.dataset.canonicalValue));
+  await editFx("#rate-hz",requested);
+  assert.equal(await rateValue(),requested);
+  assert.match(await page.$eval("#rate-samples",e=>e.value),/^≈4\.36$/);
+  await page.focus("#rate-samples");await page.keyboard.press("F2");
+  assert.equal(await page.$eval("#rate-samples",e=>e.value),"4");
+  await page.keyboard.press("Enter");assert.equal(await rateValue(),requested);
+  await page.focus("#rate-samples");await page.focus("#rate-rail");await page.keyboard.press("ArrowUp");
+  assert.equal(await rateValue(),fs/5);
+  await page.keyboard.press("ArrowDown");assert.equal(await rateValue(),fs/4);
+  await editFx("#rate-samples",31);assert.equal(await rateValue(),fs/31);
+  await page.focus("#rate-rail");await page.keyboard.press("ArrowUp");assert.equal(await rateValue(),fs/32);
+  await editFx("#rate-hz",12000);
   await page.waitForFunction(()=>document.querySelector("#audio-status").textContent.includes("最新設定を受理"));
   await page.waitForFunction(()=>{const a=window.__actualOutput,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);return x.some(v=>Math.abs(v)>.2)&&x.every(v=>Math.abs(v*4-Math.round(v*4))<.002)&&x.filter((v,i)=>i&&v===x[i-1]).length>x.length*.7},{polling:100,timeout:8000});
   await page.click("#crusher-enabled");await waitTone(512,249.5);
