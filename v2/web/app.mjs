@@ -174,7 +174,7 @@ function sampleHarmonics(g){
  const rows=g.sample(indices.map(k=>k*g.f)).map((p,i)=>({...p,k:indices[i]}));
  return {rows,stride};
 }
-let gridKey="",sceneKey="";
+let gridKey="",sceneKey="",gridIncomplete=false;
 const graphModelKey=g=>JSON.stringify([g.geometryArgs,g.f,g.v,g.m,g.n,g.linked,g.keep,g.goalState]);
 function renderGraph(){
  if(!graphGesture)fitGraphBox();
@@ -183,12 +183,26 @@ function renderGraph(){
  if(sceneKey===nextScene)return;
  sceneKey=""; // a partial render must never masquerade as a cached success
  const safe=a=>Number.isFinite(a)?clamp(a,-100000,100000):Math.sign(a)*100000;
- const segment=(start,end,fn,count=graphLogX===graphLogY?2:96)=>{
-  if(end<start)return "";
-  const pts=Array.from({length:count},(_,i)=>{const f=i===0?start:i===count-1?end:fromX(blend(x(start),x(end),i/(count-1)));return [x(f),y(fn(f))]});
-  return pts.every(p=>p.every(Number.isFinite))?pts.map(([a,b],i)=>(i?"L":"M")+safe(a)+" "+safe(b)).join(" "):"";
+ const cssScale=Math.max(Number.EPSILON,Math.abs(scale));
+ let guideIncomplete=gridIncomplete,guideEvaluations=0;
+ const segment=(start,end,factor=1)=>{
+  if(!(end>start))return "";
+  const point=f=>({f,y:f*factor}),path=([a,b])=>"M"+safe(x(a.f))+" "+safe(y(a.y))+"L"+safe(x(b.f))+" "+safe(y(b.y));
+  // Identity on equal projections and affine on two Hz axes are exact.
+  // Constant output is also a straight horizontal line in every scale.
+  const straight=factor===0||graphLogX===0&&graphLogY===0||factor===1&&graphLogX===graphLogY;
+  if(straight){
+   const ends=[point(start),point(end)];guideEvaluations+=2;
+   if(ends.every(p=>Number.isFinite(x(p.f))&&Number.isFinite(y(p.y))))return path(ends);
+   guideIncomplete=true;return "";
+  }
+  const result=adaptiveCurveSegments({start,end,breaks:[graphLogX>0?.001:NaN,graphLogY>0?.001/Math.abs(factor):NaN],
+   sample:fs=>fs.map(point),projectX:f=>x(f)*cssScale,unprojectX:v=>fromX(v/cssScale),
+   describe:p=>({ys:[Number.isFinite(p.y)?safe(y(p.y))*cssScale:NaN],category:0})});
+  guideEvaluations+=result.evaluations;guideIncomplete||=result.incomplete;
+  return result.segments.map(path).join(" ");
  };
- if(key!==gridKey){gridKey="";const grid=$("grid");grid.replaceChildren();
+ if(key!==gridKey){gridKey="";guideIncomplete=false;const grid=$("grid");grid.replaceChildren();
   for(const {value:f,label} of projectionTicks(view.xlo,view.x,W*Math.abs(scale),56,f=>x(f)*Math.abs(scale),"x")){
    const xx=x(f);grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("text",{x:xx,y:Y+H+12,"text-anchor":"middle"},label));
    if(f>0)grid.append(svg("text",{x:xx,y:Y+H+22,"text-anchor":"middle"},pitch(f)));
@@ -200,8 +214,8 @@ function renderGraph(){
   const zero=clamp(y(0),Y,Y+H);$("negative-zone").setAttribute("y",zero);$("negative-zone").setAttribute("height",Y+H-zero);
   $("zero-line").setAttribute("visibility",view.lo<=0&&view.hi>=0?"visible":"hidden");
   for(const [k,v] of Object.entries({x1:X,x2:X+W,y1:zero,y2:zero}))$("zero-line").setAttribute(k,v);
-  $("identity").setAttribute("d",segment(view.xlo,view.x,f=>f));
-  gridKey=key;
+  $("identity").setAttribute("d",segment(view.xlo,view.x));
+  gridIncomplete=guideIncomplete;gridKey=key;
  }
  const l=Math.max(Number.MIN_VALUE,view.xlo||view.x*1e-9),r=view.x;
  const start=Math.max(l,g.low),end=Math.min(r,g.high);
@@ -213,7 +227,6 @@ function renderGraph(){
  }
  const reflected=$("reflection-curve"),reflectionPaths=new Map();let main="",signed="";
  const rate=audioVisual.rate,applied=audioVisual.directDry?null:audioVisual.applied,same=applied&&applied.every((v,i)=>Object.is(v,g.geometryArgs[i]));
- const cssScale=Math.max(Number.EPSILON,Math.abs(scale));
  let evaluations=0,incomplete=false,boundaryGaps=0;
  const adaptive=(a,b,args,fs,sample)=>{
   if(!(b>a))return [];
@@ -255,7 +268,7 @@ function renderGraph(){
  }
  reflected.replaceChildren(...[...reflectionPaths].map(([opacity,d])=>svg("path",{d,class:"reflected-curve",opacity})));
  $("curve").setAttribute("d",main);$("signed-curve").setAttribute("d",signed);
- $("outside-curve").setAttribute("d",g.outside?segment(l,Math.min(r,g.low),f=>f)+segment(Math.max(l,g.high),r,f=>f):"");
+ $("outside-curve").setAttribute("d",g.outside?segment(l,Math.min(r,g.low))+segment(Math.max(l,g.high),r):"");
  // An ACKed mapping is a prediction of the applied DSP settings, not
  // measured audio. Physical input/output limits come from Geometry.resolve.
  let physical="",outsidePhysical="";
@@ -275,7 +288,7 @@ function renderGraph(){
   }
   if(applied[9]===1){
    const right=Math.min(r,rate/2);
-   outsidePhysical=segment(l,Math.min(right,applied[0]),f=>f)+segment(Math.max(l,applied[1]),right,f=>f);
+   outsidePhysical=segment(l,Math.min(right,applied[0]))+segment(Math.max(l,applied[1]),right);
   }
  }
  $("physical-curve").setAttribute("d",physical);$("physical-outside").setAttribute("d",outsidePhysical);
@@ -283,9 +296,7 @@ function renderGraph(){
  $("graph").classList.toggle("has-applied-mapping",!!applied&&rate>0);
  const status=$("physical-status");
  status.textContent=audioVisual.directDry?"原音へ退避・変換未適用":!applied?"":audioVisual.mode==="dry"?"原音試聴中・適用設定":audioVisual.phase==="pending"||audioVisual.phase==="failed"?"直前の適用写像":"適用写像";
- if(incomplete)status.textContent+=(status.textContent?" · ":"")+"曲線の未評価区間を省略";
  const plot=$("graph");plot.dataset.curveEvaluations=String(evaluations);plot.dataset.curveIncomplete=String(incomplete);plot.dataset.curveBoundaryGaps=String(boundaryGaps);
- status.hidden=!status.textContent;
  if(rate>0){const N=rate/2;
   if(N>=view.xlo&&N<=view.x){const xx=x(N);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"nyquist-guide"}),svg("text",{x:xx+2,y:Y+18,class:"graph-guide-label"},"N"));}
   if(N>=view.lo&&N<=view.hi){const yy=y(N);guides.append(svg("line",{x1:X,x2:X+W,y1:yy,y2:yy,class:"nyquist-guide"}),svg("text",{x:X+3,y:yy-2,class:"graph-guide-label"},"N"));}
@@ -308,8 +319,11 @@ function renderGraph(){
  track.setAttribute("visibility",constrained?"visible":"hidden");
  if(constrained){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
-  track.setAttribute("d",segment(left,right,f=>f*g.n/g.m,graphLogX||graphLogY?96:2));
+  track.setAttribute("d",segment(left,right,g.n/g.m));
  }
+ if(incomplete||guideIncomplete)status.textContent+=(status.textContent?" · ":"")+"曲線の未評価区間を省略";
+ plot.dataset.guideEvaluations=String(guideEvaluations);plot.dataset.guideIncomplete=String(guideIncomplete);
+ status.hidden=!status.textContent;
  renderHarmonics(g);sceneKey=nextScene;
 }
 // One compact display adapter for exact integer ordinals in the strip and table.
