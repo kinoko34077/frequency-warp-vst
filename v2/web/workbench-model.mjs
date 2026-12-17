@@ -48,10 +48,15 @@ export function evaluateGeometry(engine,args,frequencies,rate=0){
 const linear=g=>g.a===0&&(g.q===1||g.u===0);
 const bEditable=g=>g.a===0&&g.q===1;
 const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=16*Number.EPSILON*Math.max(Number.MIN_VALUE,Math.abs(a),Math.abs(b));
-function validateGeometry(engine,g,s){
+function validateGeometryDomain(g,s){
  if(!validParameter("s",s)||!geometryKeys.every(k=>validParameter(k,g[k]))||g.high<=g.low)
   throw RangeError("有限の正の周波数・順序のある帯域・有効な変換係数を指定してください");
- if(![g.low,g.anchor,g.high].every(f=>Number.isFinite(geometryRaw(engine,g,s,f))))throw RangeError("有限な写像を構成できません");
+}
+// FX fields do not change a prepared geometry, harmonic goal or its closures.
+function effectProjection(engine,model,g,prior){
+ const effects=effectValues(model);
+ const linkedCarrier=effects.carrierLink?(prior?.carrierLink===effects.carrierLink?prior.linkedCarrier:engine.fw_v2_invert_reference(g.low,g.high,g.p,g.a,g.mode)):NaN;
+ return {...effects,effects,effectiveCarrier:Number.isFinite(linkedCarrier)?linkedCarrier:effects.carrier,linkedCarrier};
 }
 function goalValues(model){
  const {f,m,n,virtual}=model;
@@ -83,18 +88,22 @@ function setAffineOffset(engine,g,s,b){
 export function resolve(engine,model){
  if(typeof model.follow!=="boolean")throw RangeError("連動状態が不正です");
  const {f,m,n,v}=goalValues(model),g=effectiveGeometry(model),s=model.s;
- validateGeometry(engine,g,s);
- const Q=geometryRaw(engine,g,s,g.anchor),J=geometryRaw(engine,{...g,u:0},s,g.anchor),move=g.q===1?g.anchor*g.u:Q-J,raw=x=>geometryRaw(engine,g,s,x);
+ validateGeometryDomain(g,s);
+ const args=Object.freeze(geometryArgs(g,s)),rawArgs=args.slice(0,9),raw=x=>engine.fw_v2_general_raw(x,...rawArgs);
+ // Geometry::new validates both endpoints and the hinge. One actual
+ // anchor evaluation also checks its independent, possibly outside, value.
+ const Q=raw(g.anchor),J=engine.fw_v2_anchor_before_shift(...rawArgs);
+ if(!Number.isFinite(Q)||!Number.isFinite(J))throw RangeError("有限な写像を構成できません");
+ const move=g.u===0?0:g.q===1?g.anchor*g.u:Q-J;
  if(!Number.isFinite(move))throw RangeError("移動量を数値で表現できません");
  const target=x=>x<g.low||x>g.high?g.outside?x:NaN:raw(x);
  const isLinear=linear(g),canEditB=bEditable(g),b=isLinear?affineOffset(engine,g,s):0;
  const range=targetRange(g,f);
- const goal={f,m,n,v},expected=goalCoefficients(engine,goal);
+ const goal={f,m,n,v};
  let goalState=range.count===0?"empty":"unverified";
  if(range.count===1)goalState=close(raw(range.first*f),goalTarget(goal,range.first))?"exact":"mismatch";
- else if(range.count>1&&isLinear)goalState=close(s,expected.s)&&close(b,expected.b)?"exact":"mismatch";
- const effects=effectValues(model),linkedCarrier=effects.carrierLink?engine.fw_v2_invert_reference(g.low,g.high,g.p,g.a,g.mode):NaN;
- return {model,f,v,m,n,s,b,Q,J,move,...g,...effects,effects,effectiveCarrier:Number.isFinite(linkedCarrier)?linkedCarrier:effects.carrier,linkedCarrier,geometry:g,geometryArgs:geometryArgs(g,s),sample:(frequencies,rate=0)=>evaluateGeometry(engine,geometryArgs(g,s),frequencies,rate),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
+ else if(range.count>1&&isLinear){const expected=goalCoefficients(engine,goal);goalState=close(s,expected.s)&&close(b,expected.b)?"exact":"mismatch";}
+ return {model,f,v,m,n,s,b,Q,J,move,...g,...effectProjection(engine,model,g),geometry:g,geometryArgs:args,sample:(frequencies,rate=0)=>evaluateGeometry(engine,args,frequencies,rate),linear:isLinear,bEditable:canEditB,linked:model.follow,goalExact:goalState==="exact",goalState,keep:model.virtual===null,target,raw};
 }
 /** Keep endpoints ordered without coupling either to the reference.
  * On a crossing the edited endpoint wins, with only the minimum
@@ -165,7 +174,10 @@ export function command(engine,current,action){
   if(Object.hasOwn(PARAMETER_DOMAINS,key)&&!validParameter(key,value))throw RangeError("指定値が有効な範囲外です");
   if(Object.is(value,p[key])&&!(key==="high"&&model.geometry.high===null))return p;
   const g=p.geometry;
-  if(effectKeys.includes(key)){next={...model,effects:{...p.effects,[key]:value}};}
+  if(effectKeys.includes(key)){
+   next={...model,effects:{...p.effects,[key]:value}};
+   return {...p,model:next,...effectProjection(engine,next,g,p)};
+  }
   else if(geometryKeys.includes(key)){
    const edited=editBand(g,key,value);
    next=setGeometry(model,edited);
