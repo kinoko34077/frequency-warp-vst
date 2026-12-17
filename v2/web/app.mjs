@@ -80,7 +80,16 @@ function loadView(raw){
  const candidate={xlo:0,...raw?.view};view=validView(candidate)?candidate:{...defaultView};
 }
 const begin=owner=>workbench.begin(owner),end=owner=>{workbench.end(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)},cancel=owner=>{workbench.cancel(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)};
-function propose(key,value){return workbench.dispatch({type:"edit",key,value},key)}
+function showMoveOutcome(){
+ const root=$("move-control"),outcome=workbench.lastMoveOutcome,label=root.querySelector(".param-label");
+ if(!label)return;
+ const limited=!!outcome?.limited;
+ root.dataset.limited=String(limited);
+ const text=limited?"移動・限界":configs.move[1];
+ if(label.textContent!==text)label.textContent=text;
+ label.title=limited?"要求 "+fmt(outcome.requested)+" Hz → 実値 "+fmt(outcome.applied)+" Hz":"";
+}
+function propose(key,value){const ok=workbench.dispatch({type:"edit",key,value},key);showMoveOutcome();return ok;}
 // The draft checks only its current dependency set, not display-only edits
 // or independent effect values. No second model or revision counter.
 function draftBasis(key){
@@ -425,7 +434,7 @@ function render(){
  const g=state(),carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;
  for(const k of keys){bindings[k].setCanonical(k==="carrier"&&carrierLocked?g.effectiveCarrier:g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
  if($("equation").closest("details").open)$("equation").textContent=!g.linear?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+compactNumber(g.s,{fixed:true})+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
- discardHiddenDrafts();
+ discardHiddenDrafts();showMoveOutcome();
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
  for(const k of ["ring","carrierLink","crusher"])$(k==="carrierLink"?"carrier-link":k+"-enabled").checked=!!g[k];
  controls.carrier.setLocked(carrierLocked);$("carrier-effective").textContent=g.carrierLink?(carrierLocked?"連動":"基準なし"):"";
@@ -477,7 +486,7 @@ function graphMove(e){
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
  const g=q.initial,f=q.index===2?g.anchor:q.index===1?q.B:g.f,y=q.index===2?g.Q:q.index===1?g.raw(f):g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
- if(q.index===2){workbench.dispatch({type:"edit",key:"move",value:g.move+dy},"graph",g);}
+ if(q.index===2){workbench.dispatch({type:"edit",key:"move",value:g.move+dy},"graph",g);showMoveOutcome();}
  else if(g.linked&&g.goalExact){
   const mx=p.x-q.start.x,my=q.start.y-p.y;
   const sx=mx&&dx?mx/dx:graphLogX===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);

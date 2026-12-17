@@ -373,6 +373,15 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.click("#reset");
  assert.equal(await page.$$("#b-control,#Q-control,#u-control,#harmonic-range,#offscreen").then(x=>x.length),0);
  const move=await page.$("#move-hz");
+ await type("#slope","2");await type("#q-percent","0");await type("#move-hz","-700");
+ assert.ok(await page.$eval("#move-control",e=>e.dataset.limited==="true"&&e.querySelector(".param-label").title.includes("実値")));
+ // Many valid coordinates share the rounded -350 Hz displacement.
+ // Verify the actual saved coordinate and the far end of the native map.
+ const plateau=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.state);
+ assert.ok(plateau.geometry.u<=-700&&Number.isFinite(plateau.geometry.u),JSON.stringify(plateau));
+ assert.ok(await val("#move-hz")>=-350);assert.equal(await page.$eval("#move-hz",e=>e.getAttribute("aria-invalid")),null);
+ await page.click("#undo");assert.equal(await page.$eval("#move-control",e=>e.dataset.limited),"false");
+ await type("#slope","1");
  await type("#q-percent","50");await type("#move-hz","-700");assert.ok(Math.abs(await val("#move-hz")+700)<1e-7);
  assert.ok(await page.evaluate(el=>el===document.querySelector("#move-hz"),move));
  await type("#q-percent","1");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);await type("#move-hz","-700");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);

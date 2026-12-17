@@ -191,3 +191,22 @@ test("rejected legacy/session-only data uses the same recovery records without p
  const count=l.length;w=make();assert.deepEqual(w.load(),bad);assert.equal(w.rejectLoaded(),true);assert.equal(l.length,count);
  assert.ok(w.save({state:{f:440}}));assert.deepEqual(w.records().map(r=>r.data),[bad]);assert.equal(l.getItem("frequency-warp-v2-workbench:1"),JSON.stringify(bad));
 });
+
+test("move boundary uses actual finite candidate even when target or inverse overflows",()=>{
+ // Affine fake follows the same finite-domain rules as the existing
+ // transaction fixture. A tiny anchor makes requested u overflow.
+ const initial={...initialState(),follow:false,geometry:{...initialState().geometry,anchor:1e-300}};
+ const w=createWorkbench(engine,{initial});
+ assert.ok(w.dispatch({type:"edit",key:"move",value:1e100}));
+ const first=w.current.move;
+ assert.ok(first>0&&first<1e100&&Number.isFinite(first));
+ assert.equal(w.lastMoveOutcome.limited,true);
+ assert.equal(w.lastMoveOutcome.applied,first);
+ assert.ok(w.history(true));assert.equal(w.current.move,0);
+ assert.ok(w.dispatch({type:"edit",key:"move",value:-1e100}));
+ assert.ok(w.current.move<0&&Number.isFinite(w.current.move));
+ assert.equal(w.lastMoveOutcome.limited,true);
+ const stable=w.current.model;
+ assert.ok(w.dispatch({type:"edit",key:"move",value:w.current.move}));
+ assert.equal(w.current.model,stable);assert.equal(w.lastMoveOutcome.limited,false);
+});
