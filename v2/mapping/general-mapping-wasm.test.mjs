@@ -273,3 +273,23 @@ test("finite extreme and adjacent inversion bands use the actual shared WASM geo
   assert.ok(Math.abs(center/expectedCenter-1)<5e-13);
  }
 });
+
+test("actual WASM middle power inversion shares the finite-band distance and log limit",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const l=.001,h=Number.MAX_VALUE;
+ for(const p of [Number.MIN_VALUE,1e-300,1e-12,.125,.25,.5,.9,1-Number.EPSILON]){
+  for(const mode of [0,1,2,3]){
+   const raw=(f,a)=>w.fw_v2_general_raw(f,l,h,p,a,mode,l,1,1,0);
+   assert.equal(raw(l,1),h);assert.equal(raw(h,1),l);
+   for(const f of [l,1,1e100,1e155,h*.25,h*.99,h])for(const a of [.25,.5,.75,1]){
+    const y=raw(f,a);assert.ok(Number.isFinite(y)&&y>=l&&y<=h,JSON.stringify({p,f,a,mode,y}));
+   }
+   if(p<=1e-300)assert.ok(Math.abs(raw(1e155,1)/((h/1e155)*l)-1)<5e-12);
+  }
+ }
+ for(const f of [h*.25,h*.99]){
+  const expected=(Math.sqrt(l)+(h-f)/(Math.sqrt(h)+Math.sqrt(f)))**2;
+  const y=w.fw_v2_general_raw(f,l,h,.5,1,3,l,1,1,0);
+  assert.ok(Math.abs(y/expected-1)<5e-12);
+ }
+});

@@ -56,7 +56,9 @@ pub fn signed_shift(y:f64,r:f64,q:f64,u:f64)->Result<f64,Error>{
     }else{
         (1.0,(-log_delta.exp_m1()).ln()/q)
     };
-    exp_signed(log_y+correction,y.signum()*factor_sign)
+    // Keep the original magnitude when applying a small log displacement;
+    // exp(ln(y)+correction) alone loses adjacent-float precision.
+    finite(y.signum()*factor_sign*super::scale_log(y.abs(),correction))
 }
 
 /// Coordinate displacement that maps a signed intermediate y to target.
