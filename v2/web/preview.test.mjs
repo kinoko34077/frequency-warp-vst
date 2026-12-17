@@ -324,8 +324,8 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const expected=String(harmonicTargetIndex({m:4294967295,n:1},9007199));
  const target=await page.$eval("#rows tr td:nth-child(3)",e=>({short:e.textContent,exact:e.title}));
  assert.equal(target.exact,expected);assert.match(target.short,/^≈/);assert.ok(target.short.length<expected.length);
- const mapped=await page.$eval(".mapped-number",nodes=>Array.from(nodes,e=>({short:e.textContent,exact:e.getAttribute("aria-label")})));
- assert.ok(mapped.some(e=>e.exact===expected&&e.short===target.short),"same unreduced target ordinal in strip and table: "+JSON.stringify(mapped));
+ const strip=await page.evaluate(()=>({first:document.querySelector("#harmonic-plot").dataset.first,goal:document.querySelector("#goal-status").textContent,unit:document.querySelector("#harmonic-plot").dataset.outputUnit,table:document.querySelector("#rows tr").textContent,labels:Array.from(document.querySelectorAll("#harmonic-lines .mapped-number"),e=>({short:e.textContent,exact:e.getAttribute("aria-label")})),html:document.querySelector("#harmonic-lines").innerHTML}));
+ assert.ok(strip.labels.some(e=>e.exact===expected&&e.short===target.short),"same unreduced target ordinal in strip and table: "+JSON.stringify(strip));
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });
