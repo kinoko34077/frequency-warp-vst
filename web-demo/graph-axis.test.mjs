@@ -22,13 +22,13 @@ test("pitch blend uses the canonical signed musical axis and has a stable invers
 });
 
 test("adaptive curve uses quartiles, preserves critical seeds and omits unchecked intervals",()=>{
- const base={start:0,end:100,projectX:f=>f,unprojectX:x=>x,sample:fs=>fs.map(f=>({f,y:f*f/10})),describe:p=>({ys:[p.y],category:0})};
+ const base={start:0,end:100,projectX:f=>f,unprojectX:x=>x,sample:fs=>fs.map(f=>({f,y:f*f/100})),describe:p=>({ys:[p.y],category:0})};
  const result=adaptiveCurveSegments(base);
  assert.ok(!result.incomplete&&result.evaluations<97);
  assert.ok(result.segments.length>1);
  for(const [a,b] of result.segments)for(let j=0;j<=32;j++){
   const t=j/32,f=a.f+(b.f-a.f)*t;
-  assert.ok(Math.abs(f*f/10-(a.y+(b.y-a.y)*t))<=.5+1e-12);
+  assert.ok(Math.abs(f*f/100-(a.y+(b.y-a.y)*t))<=.5+1e-12);
  }
  const linear=adaptiveCurveSegments({...base,sample:fs=>fs.map(f=>({f,y:2*f}))});
  assert.equal(linear.segments.length,1);assert.equal(linear.evaluations,5);
