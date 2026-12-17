@@ -31,7 +31,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
  const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);slider.setAttribute("aria-orientation",orientation);if(compact){slider.tabIndex=-1;slider.setAttribute("aria-hidden","true");}
  root.append(slider,message);
- const fields=[],drafts=new Map();let pointer=null,keys=false,stepPointer=null,stepPending=false;
+ const fields=[],drafts=new Map();let pointer=null,keys=false,stepPointer=null;
  function viewValue(unit,exact=false){
   const v=binding.value;
   if(unit==="percent"&&(rail.toPosition(v)<0||rail.toPosition(v)>1))return "範囲外";
@@ -150,14 +150,28 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  });
  slider.addEventListener("keyup",()=>{if(keys){keys=false;end();}});
  slider.addEventListener("blur",()=>{if(keys){keys=false;end();}});
- const finalizePointer=(e,abort=false)=>{if(pointer!==null&&(e===null||e.pointerId===pointer)){pointer=null;abort?cancel():end();}if(stepPointer!==null&&(e===null||e.pointerId===stepPointer)){stepPointer=null;queueMicrotask(()=>abort?cancel():end());}};
- doc.addEventListener("pointerup",e=>{if(orientation==="vertical"&&pointer===e.pointerId)verticalPointer(e);finalizePointer(e);},true);doc.addEventListener("pointercancel",e=>finalizePointer(e,true),true);
+ const finalizePointer=(e,abort=false)=>{if(pointer!==null&&(e===null||e.pointerId===pointer)){pointer=null;abort?cancel():end();}};
+ const finalizeStep=(e,abort=false)=>{if(stepPointer!==null&&(e===null||e.pointerId===stepPointer)){stepPointer=null;abort?cancel():end();}};
+ doc.addEventListener("pointerup",e=>{if(orientation==="vertical"&&pointer===e.pointerId)verticalPointer(e);finalizePointer(e);},true);
+ doc.addEventListener("pointercancel",e=>{finalizePointer(e,true);finalizeStep(e,true);},true);
  slider.addEventListener("lostpointercapture",e=>finalizePointer(e,orientation!=="vertical"));
- window.addEventListener("blur",()=>{if(keys){keys=false;end();}finalizePointer(null,true);});
- doc.addEventListener("visibilitychange",()=>{if(doc.hidden){if(keys){keys=false;end();}finalizePointer(null,true);}});
- const stepper=mountRangeStepButtons(slider,{onAttempt:()=>{if(stepPointer===null&&!stepPending){if(!start())return;stepPending=true;queueMicrotask(()=>{stepPending=false;end();});}},onStep:direction=>{const next=clamp(step(binding.value,direction),d.min,d.max);return next!==binding.value&&propose(key,next);}});
+ // The shared press-repeat decides the tap on the button's pointerup.
+ // End its transaction only AFTER that target handler, never in capture
+ // or an ordering-dependent microtask. Window also handles outside release.
+ window.addEventListener("pointerup",e=>finalizeStep(e));
+ window.addEventListener("blur",()=>{if(keys){keys=false;end();}finalizePointer(null,true);finalizeStep(null,true);});
+ doc.addEventListener("visibilitychange",()=>{if(doc.hidden){if(keys){keys=false;end();}finalizePointer(null,true);finalizeStep(null,true);}});
+ const stepper=mountRangeStepButtons(slider,{onStep:direction=>{
+  // Keyboard/assistive clicks are one discrete transaction; pointer
+  // tap/hold already owns the transaction. A rejected begin never proposes.
+  const discrete=stepPointer===null;
+  if(discrete&&!start())return false;
+  try{const next=clamp(step(binding.value,direction),d.min,d.max);return next!==binding.value&&propose(key,next);}
+  finally{if(discrete)end();}
+ }});
  if(orientation==="vertical"&&snapButton.isConnected)stepper.root.append(snapButton);
- stepper.root.addEventListener("pointerdown",e=>{if(!e.target.closest(".range-step")||e.button!==0)return;if(!start()){e.preventDefault();e.stopImmediatePropagation();return;}stepPointer=e.pointerId;},true);
+ stepper.root.addEventListener("pointerdown",e=>{const button=e.target.closest(".range-step");if(!button||button.disabled||e.button!==0||e.isPrimary===false)return;if(!start()){e.preventDefault();e.stopImmediatePropagation();return;}stepPointer=e.pointerId;},true);
+ stepper.root.addEventListener("lostpointercapture",e=>{if(e.target.closest(".range-step"))finalizeStep(e,true);});
  // The common context-menu owner implements touch release-click suppression.
  const menuTargets=[name,...fields.map(x=>x.field)];name.tabIndex=0;name.title="範囲・吸着・リセット・桁ロール";
  attachParameterContextMenu({doc,targets:menuTargets,suppressClickAfterHold:true,getItems:node=>{
