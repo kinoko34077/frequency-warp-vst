@@ -231,3 +231,20 @@ test("actual WASM accepts finite affine coefficients without a finite intermedia
  assert.equal(w.fw_v2_goal_target(f,v,2,2,1e307),2e307);
  assert.ok(Number.isNaN(w.fw_v2_goal_target(f,v,2,2,f)));
 });
+
+test("finite extreme and adjacent inversion bands use the actual shared WASM geometry",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const low=.001,high=Number.MAX_VALUE,f=1e155;
+ for(const p of [0,1]){
+  const expected=p===0?(high/f)*low:high-f+low;
+  for(const mode of [0,1,2,3]){
+   const raw=(x,a)=>w.fw_v2_general_raw(x,low,high,p,a,mode,low,1,1,0);
+   assert.equal(raw(low,1),high);assert.equal(raw(high,1),low);
+   assert.ok(Math.abs(raw(f,1)/expected-1)<5e-13);
+   for(const a of [.25,.5,.75]){const y=raw(f,a);assert.ok(Number.isFinite(y)&&y>=low&&y<=high);}
+  }
+  const center=w.fw_v2_invert_reference(low,high,p,.5,3);
+  const expectedCenter=p===0?Math.sqrt(low)*Math.sqrt(high):high*.5;
+  assert.ok(Math.abs(center/expectedCenter-1)<5e-13);
+ }
+});
