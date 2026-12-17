@@ -221,6 +221,19 @@ pub extern "C" fn fw_v2_anchor_before_shift(low:f64,high:f64,p:f64,a:f64,mode:u3
 pub extern "C" fn fw_v2_critical_frequency(low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
     prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).and_then(Geometry::critical_frequency).unwrap_or(f64::NAN)
 }
+/// At most eight seed values per level; the existing batch scratch
+/// buffer is used, and the caller copies the result before another call.
+#[no_mangle]
+pub extern "C" fn fw_v2_level_boundaries(level:f64,start:f64,end:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->i32{
+    let Some(g)=prepared_geometry(low,high,p,a,mode,anchor,slope,q,u)else{return -1};
+    let Ok(values)=g.level_boundaries(level,start,end)else{return -1};
+    POINTS.with(|slot|{
+        let mut buffer=slot.borrow_mut();
+        if values.len()>buffer.len(){return -1}
+        buffer[..values.len()].copy_from_slice(&values);
+        values.len() as i32
+    })
+}
 #[no_mangle]
 pub extern "C" fn fw_v2_signed_shift(y:f64,r:f64,q:f64,u:f64)->f64{
     frequency_warp_core::mapping_v2::signed_shift(y,r,q,u).unwrap_or(f64::NAN)

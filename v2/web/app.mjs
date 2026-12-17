@@ -2,7 +2,7 @@ import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../para
 import {defineParameter,createParameterBinding,validFrequencySpan,extendFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,POINT_KIND,harmonicTargetIndex} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,geometryLevelBoundaries,POINT_KIND,harmonicTargetIndex} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
@@ -229,8 +229,11 @@ function renderGraph(){
  const rate=audioVisual.rate,applied=audioVisual.directDry?null:audioVisual.applied,same=applied&&applied.every((v,i)=>Object.is(v,g.geometryArgs[i]));
  let evaluations=0,incomplete=false,boundaryGaps=0;
  const adaptive=(a,b,args,fs,sample)=>{
+  if(!(b>a))return [];
   const critical=criticalFrequency(args);
-  const result=adaptiveCurveSegments({start:a,end:b,breaks:[critical,.001,fs>0?fs/2:NaN],sample,
+  const levels=[0,...(fs>0?[-fs/2,fs/2]:[]),...(graphLogY>0?[-.001,.001]:[])];
+  const boundaries=geometryLevelBoundaries(engine,args,a,b,levels);
+  const result=adaptiveCurveSegments({start:a,end:b,breaks:[critical,.001,fs>0?fs/2:NaN,...boundaries],sample,
    projectX:f=>x(f)*cssScale,unprojectX:v=>fromX(v/cssScale),
    describe:p=>({category:[Math.sign(p.raw),p.distance>0,fs>0?p.kind:null].join(":"),
     ys:[Number.isFinite(p.raw)?safe(y(p.raw))*cssScale:NaN,Number.isFinite(p.raw)?safe(y(Math.abs(p.raw)))*cssScale:NaN,

@@ -312,3 +312,19 @@ test("prepared critical frequency is the same turning point used by batch geomet
  assert.ok(w.fw_v2_general_raw(f,...args)>w.fw_v2_general_raw(1,...args));
  assert.ok(Number.isNaN(w.fw_v2_critical_frequency(1,100,1,0,3,1,1,1,0)));
 });
+
+test("native level boundary seeds preserve adjacent input values around DC and both Nyquist crossings",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const ptr=w.fw_v2_batch_buffer(2),args=[100,1000,1,0,3,350,1,1,-1];
+ const count=w.fw_v2_level_boundaries(0,100,1000,...args);
+ assert.equal(count,3);
+ const points=Array.from(new Float64Array(w.memory.buffer,ptr,count));
+ assert.equal(points[1],350);
+ assert.ok(w.fw_v2_general_raw(points[0],...args)<0);
+ assert.ok(w.fw_v2_general_raw(points[2],...args)>0);
+ const curved=[1,100,1,.5,3,1,1,1,0];
+ const n=w.fw_v2_level_boundaries(30,1,100,...curved);
+ const roots=Array.from(new Float64Array(w.memory.buffer,ptr,n));
+ for(const x of [(101-Math.sqrt(6601))/2,(101+Math.sqrt(6601))/2])assert.ok(roots.some(f=>Math.abs(f-x)<1e-10));
+ assert.equal(w.fw_v2_level_boundaries(0,500,1000,...args),0);
+});

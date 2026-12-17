@@ -336,7 +336,14 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const curveEvidence=await page.$eval("#graph",e=>({n:Number(e.dataset.curveEvaluations),incomplete:e.dataset.curveIncomplete,segments:(e.querySelector("#curve").getAttribute("d").match(/L/g)||[]).length}));
  assert.equal(curveEvidence.incomplete,"false");assert.ok(curveEvidence.segments>1);assert.ok(curveEvidence.n>5);
  await axisScale("#graph-log",0);await page.click("#reset");
- await type("#move-hz","-440");assert.ok(await page.$$eval("#reflection-curve path",e=>e.length)>0);assert.ok(await page.$eval("#signed-curve",e=>e.getAttribute("d").length)>0);
+ await type("#move-hz","-440");assert.ok(await page.evaluate(()=>document.querySelectorAll("#reflection-curve path").length)>0);assert.ok(await page.$eval("#signed-curve",e=>e.getAttribute("d").length)>0);
+ const dcBoundary=await page.evaluate(()=>{
+  const d=document.querySelector("#curve").getAttribute("d"),s=document.querySelector("#signed-curve").getAttribute("d");
+  const first=Number(d.match(/M([^ ]+)/)?.[1]),end=Number(s.match(/L([^ ]+)[^ML]*$/)?.[1]);
+  const graph=document.querySelector("#graph"),v=JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.view,x=57+291*(440-v.xlo)/(v.x-v.xlo);
+  return {first,end,x,complete:graph.dataset.curveIncomplete};
+ });
+ assert.ok(dcBoundary.complete==="false"&&Math.abs(dcBoundary.first-dcBoundary.x)<1e-8&&Math.abs(dcBoundary.end-dcBoundary.x)<1e-8,JSON.stringify(dcBoundary));
  await page.click("#reset");
  // Independent strip and disclosures: no graph or sound parameter change.
  const stripHTML=()=>page.$eval("#harmonic-lines",e=>e.innerHTML);
