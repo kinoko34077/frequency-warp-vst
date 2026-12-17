@@ -406,6 +406,9 @@ test("sample interval rail reverses only positive Hz and keeps freeze separate",
   assert.ok(Math.abs(rail.fromPosition(pos)/hz-1)<1e-12);
  }
  p.selectUnit("percent");assert.equal(rail.getProjection(),"samples");assert.equal(p.value,fs/4);
+ const up=stepParameterValue(d,p.value,1,{unit:"percent"}),down=stepParameterValue(d,p.value,-1,{unit:"percent"});
+ assert.ok(up<p.value&&down>p.value);
+ assert.ok(rail.toPosition(up)>rail.toPosition(p.value)&&rail.toPosition(down)<rail.toPosition(p.value));
  p.setPosition(.5,{snap:false});assert.ok(p.value<fs/4);
  p.selectUnit("hz");assert.equal(rail.getProjection(),"linear");assert.equal(rail.toPosition(fs/4),.25);
  p.selectUnit("note");assert.equal(rail.getProjection(),"pitch");
