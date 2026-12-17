@@ -38,7 +38,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await isolated.evaluate(()=>{
   localStorage.clear();sessionStorage.clear();
   localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({
-   state:{f:432,m:4,n:4,virtual:null,manual:null,follow:true}
+   graphLog:.5,state:{f:432,m:4,n:4,virtual:null,manual:null,follow:true}
   }));
  });
  await isolated.setCacheEnabled(false);retireOnce=true;
@@ -46,6 +46,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await isolated.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready"&&!new URL(location.href).searchParams.has("fw-reload"),{timeout:20000});
  assert.ok(retired&&retried,"retired release must have recovered through a fresh request");
  assert.equal(await isolated.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),432);
+ assert.equal(await isolated.$eval("#graph-log",e=>e.value),"50");assert.equal(await isolated.$eval("#graph-log-y",e=>e.value),"50");
  await isolated.close();
  const waitBoot=async p=>{
   try{
@@ -254,9 +255,16 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.equal(await val("#a-percent"),1);assert.equal(await page.$eval("#general-fields",e=>e.hidden),false);
  await page.click("#goal-link");assert.equal(await page.$eval("#general-fields",e=>e.hidden),false);assert.equal(await page.$eval("#goal-link",e=>e.checked),false);await page.click("#undo");assert.equal(await val("#a-percent"),1);
  await page.click("#reset");
- const linearGrid=await grid();await page.$eval("#graph-log",e=>{e.value="100";e.dispatchEvent(new Event("input",{bubbles:true}))});assert.notEqual(await grid(),linearGrid);assert.equal(await val("#slope"),1);assert.equal(await val("#move-hz"),0);
- await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await page.$eval("#graph-log",e=>e.value),"100");
- await page.$eval("#graph-log",e=>{e.value="0";e.dispatchEvent(new Event("input",{bubbles:true}))});
+ const linearGrid=await grid(),axisPoint=()=>page.$eval("#handle-first",e=>[e.getAttribute("cx"),e.getAttribute("cy")]);
+ const axisScale=async(id,value)=>page.$eval(id,(e,v)=>{e.value=String(v);e.dispatchEvent(new Event("input",{bubbles:true}))},value);
+ const [linearX,linearY]=await axisPoint();await axisScale("#graph-log",100);
+ assert.notEqual(await grid(),linearGrid);const [pitchX,unchangedY]=await axisPoint();assert.notEqual(pitchX,linearX);assert.equal(unchangedY,linearY);
+ assert.ok((await page.$eval("#identity",e=>e.getAttribute("d"))).split("L").length>2,"independent projections curve identity");
+ await axisScale("#graph-log-y",100);const [unchangedX,pitchY]=await axisPoint();assert.equal(unchangedX,pitchX);assert.notEqual(pitchY,linearY);
+ assert.equal(await val("#slope"),1);assert.equal(await val("#move-hz"),0);
+ await axisScale("#graph-log-y",35);
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await page.$eval("#graph-log",e=>e.value),"100");assert.equal(await page.$eval("#graph-log-y",e=>e.value),"35");
+ await axisScale("#graph-log",0);await axisScale("#graph-log-y",0);
  await type("#move-hz","-440");assert.ok(await page.$$eval("#reflection-curve path",e=>e.length)>0);assert.ok(await page.$eval("#signed-curve",e=>e.getAttribute("d").length)>0);
  await page.click("#reset");
  // Independent strip and disclosures: no graph or sound parameter change.
