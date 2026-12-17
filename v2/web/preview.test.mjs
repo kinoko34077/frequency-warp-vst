@@ -306,9 +306,22 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const axisScale=async(id,value)=>page.$eval(id,(e,v)=>{e.value=String(v);e.dispatchEvent(new Event("input",{bubbles:true}))},value);
  const [linearX,linearY]=await axisPoint();await page.focus("#graph-log");await page.keyboard.press("End");assert.equal(await page.$eval("#graph-log",e=>e.value),"100");assert.equal(await page.$eval("#graph-log-y",e=>e.value),"0");
  assert.notEqual(await grid(),linearGrid);const [pitchX,unchangedY]=await axisPoint();assert.notEqual(pitchX,linearX);assert.equal(unchangedY,linearY);
- assert.ok((await page.$eval("#identity",e=>e.getAttribute("d"))).split("L").length>2,"independent projections curve identity");
+ const guideEvidence=await page.evaluate(async()=>{
+  const graph=document.querySelector("#graph"),m=graph.getScreenCTM(),H=graph.viewBox.baseVal.height-49;
+  const v=JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.view;
+  const url=performance.getEntriesByType("resource").map(r=>r.name).find(url=>url.endsWith("/graph.mjs"));
+  const {graphPitchAxisCoordinate:coordinate,graphPitchAxisInverse:inverse}=await import(url);
+  const x0=coordinate(v.xlo,1),x1=coordinate(v.x,1),expected=x=>10+H*(v.hi-inverse(x0+(x-57)*(x1-x0)/291,1))/(v.hi-v.lo);
+  const d=document.querySelector("#identity").getAttribute("d");
+  const segments=[...d.matchAll(/M([^ML]+)L([^ML]+)/g)].map(m=>[m[1],m[2]].map(p=>p.trim().split(/\s+/).map(Number)));
+  let error=0;
+  for(const [a,b] of segments)for(let j=0;j<=16;j++){const t=j/16,x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;error=Math.max(error,Math.abs(y-expected(x))*Math.abs(m.a));}
+  return {count:segments.length,error,first:segments[0]?.[0][0],last:segments.at(-1)?.[1][0],incomplete:graph.dataset.guideIncomplete};
+ });
+ assert.ok(guideEvidence.count>1&&guideEvidence.count<95&&guideEvidence.incomplete==="false"&&Math.abs(guideEvidence.first-57)<1e-8&&Math.abs(guideEvidence.last-348)<1e-8&&guideEvidence.error<=.55,JSON.stringify(guideEvidence));
  await page.focus("#graph-log-y");await page.keyboard.press("End");assert.equal(await page.$eval("#graph-log-y",e=>e.value),"100");const [unchangedX,pitchY]=await axisPoint();assert.equal(unchangedX,pitchX);assert.notEqual(pitchY,linearY);
  assert.equal(await val("#slope"),1);assert.equal(await val("#move-hz"),0);
+ assert.equal(await page.$eval("#identity",e=>(e.getAttribute("d").match(/L/g)||[]).length),1,"equal projections require only two identity endpoints");
  await axisScale("#graph-log-y",35);
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await page.$eval("#graph-log",e=>e.value),"100");assert.equal(await page.$eval("#graph-log-y",e=>e.value),"35");
  await axisScale("#graph-log",0);await axisScale("#graph-log-y",0);
