@@ -389,3 +389,28 @@ test("integer sample steps skip reciprocal floating-point noise, not valid count
  assert.equal(step(rate/Number.MAX_SAFE_INTEGER,1),rate/Number.MAX_SAFE_INTEGER);
  assert.equal(step(Number.MIN_VALUE,1),Number.MIN_VALUE);
 });
+
+test("sample interval rail reverses only positive Hz and keeps freeze separate",()=>{
+ let fs=48000,span=[0,48000];
+ const rail=createUnitAwareRail(()=>span,{signedPitch:true,sampleRate:()=>fs});
+ const d=defineParameter({id:"crusher-hold",min:0,max:Number.MAX_VALUE,defaultValue:fs/4,units:["hz","note","percent","samples"],sampleRate:()=>fs,rail});
+ const p=createParameterBinding(d,{initialUnit:"samples"});
+ assert.equal(rail.getProjection(),"samples");assert.equal(p.value,fs/4);
+ assert.equal(rail.toPosition(0),0);assert.equal(rail.fromPosition(0),0);
+ assert.equal(rail.fromPosition(.0001),48000);assert.equal(rail.toPosition(48000),.0001);
+ assert.equal(rail.fromPosition(1),fs/Number.MAX_SAFE_INTEGER);
+ const counts=[1,2,4,31,1000,Number.MAX_SAFE_INTEGER];
+ for(let i=0;i<counts.length;i++){
+  const hz=fs/counts[i],pos=rail.toPosition(hz);
+  if(i)assert.ok(pos>rail.toPosition(fs/counts[i-1]));
+  assert.ok(Math.abs(rail.fromPosition(pos)/hz-1)<1e-12);
+ }
+ p.selectUnit("percent");assert.equal(rail.getProjection(),"samples");assert.equal(p.value,fs/4);
+ p.setPosition(.5,{snap:false});assert.ok(p.value<fs/4);
+ p.selectUnit("hz");assert.equal(rail.getProjection(),"linear");assert.equal(rail.toPosition(fs/4),.25);
+ p.selectUnit("note");assert.equal(rail.getProjection(),"pitch");
+ p.selectUnit("samples");span=[100,1000];
+ assert.equal(rail.fromPosition(0),1000);assert.equal(rail.fromPosition(1),100);assert.ok(rail.toPosition(0)<0);
+ fs=NaN;span=[0,48000];assert.ok(rail.toPosition(12000)>0&&rail.toPosition(12000)<1);
+ assert.ok(Math.abs(rail.fromPosition(rail.toPosition(12000))/12000-1)<1e-12);
+});
