@@ -292,6 +292,12 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await axisScale("#graph-log-y",35);
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");assert.equal(await page.$eval("#graph-log",e=>e.value),"100");assert.equal(await page.$eval("#graph-log-y",e=>e.value),"35");
  await axisScale("#graph-log",0);await axisScale("#graph-log-y",0);
+ await page.click("#reset");
+ const curveSegments=()=>page.$eval("#curve",e=>(e.getAttribute("d").match(/L/g)||[]).length);
+ assert.equal(await curveSegments(),1,"neutral linear graph must not generate redundant subdivisions");
+ await type("#move-hz","100");assert.equal(await curveSegments(),1,"positive affine mapping is determined by endpoints");
+ await axisScale("#graph-log",100);assert.ok(await curveSegments()>1,"unequal projection still needs subdivisions");
+ await axisScale("#graph-log",0);await page.click("#reset");
  await type("#move-hz","-440");assert.ok(await page.$$eval("#reflection-curve path",e=>e.length)>0);assert.ok(await page.$eval("#signed-curve",e=>e.getAttribute("d").length)>0);
  await page.click("#reset");
  // Independent strip and disclosures: no graph or sound parameter change.
