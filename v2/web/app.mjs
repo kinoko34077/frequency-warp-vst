@@ -114,6 +114,40 @@ function discardHiddenDrafts(){for(const k of keys)if($(k+"-control").closest("[
 function history(back){if(workbench.owner!==null)return;if(workbench.history(back))discardHiddenDrafts();}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
 const X=57,Y=10,W=291;let H=291;
+const axisKeys=["low","high","anchor"];
+// Keep the existing guide coordinates; only their labelled hit targets
+// may move to avoid a coincident guide or a curve operation point.
+function renderAxisHandles(g,x,scale){
+ const w=Math.min(W/3,Math.max(22,24/scale)),h=Math.min(H/4,Math.max(18,24/scale));
+ const occupied=[...$("handles").children].filter(n=>n.getAttribute("visibility")==="visible").map(n=>{
+  const cx=Number(n.getAttribute("cx")),cy=Number(n.getAttribute("cy")),r=Number(n.getAttribute("r"));
+  return {x:cx-r,y:cy-r,w:2*r,h:2*r};
+ });
+ const overlap=(a,b)=>a.x<b.x+b.w+2&&a.x+a.w+2>b.x&&a.y<b.y+b.h+2&&a.y+a.h+2>b.y;
+ for(const key of axisKeys){
+  const node=$("handle-"+key),visible=g[key]>=view.xlo&&g[key]<=view.x;
+  node.setAttribute("visibility","hidden");node.tabIndex=-1;
+  if(!visible)continue;
+  const actual=x(g[key]),left=clamp(actual-w/2,X,X+W-w);
+  const xs=[left,...Array.from({length:Math.max(1,Math.floor(W/(w+2)))},(_,i)=>X+i*(w+2))].sort((a,b)=>Math.abs(a-left)-Math.abs(b-left));
+  let box=null;
+  for(const xx of xs){
+   for(let yy=Y;yy+h<=Y+H;yy+=h+2){
+    const candidate={x:xx,y:yy,w,h};
+    if(!occupied.some(other=>overlap(candidate,other))){box=candidate;break;}
+   }
+   if(box)break;
+  }
+  if(!box)continue;
+  occupied.push(box);
+  node.setAttribute("visibility","visible");node.tabIndex=0;
+  node.setAttribute("aria-label",controlMetadata[key][1]+"（横方向） "+fmt(g[key])+" Hz");
+  const [leader,hit,label]=node.children,cx=box.x+w/2,cy=box.y+h/2;
+  for(const [k,v] of Object.entries({x1:actual,y1:cy,x2:cx,y2:cy}))leader.setAttribute(k,v);
+  for(const [k,v] of Object.entries({x:box.x,y:box.y,width:w,height:h}))hit.setAttribute(k,v);
+  label.setAttribute("x",cx);label.setAttribute("y",cy+3);
+ }
+}
 function fitGraphBox(){
  const plot=$("graph"),width=plot.clientWidth,max=parseFloat(getComputedStyle(plot).maxHeight);
  if(!width)return;
@@ -232,8 +266,8 @@ function renderGraph(){
  const bandLow=Math.max(view.xlo,g.low),bandHigh=Math.min(view.x,g.high),band=$("band-zone");
  band.setAttribute("x",x(bandLow));band.setAttribute("width",bandHigh>bandLow?x(bandHigh)-x(bandLow):0);
  const guides=$("guides");guides.replaceChildren();
- for(const [f,label] of [[g.low,"L"],[g.high,"H"],[g.anchor,"A"]])if(f>=view.xlo&&f<=view.x){
-  const xx=x(f);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"graph-guide"}),svg("text",{x:xx+2,y:Y+9,class:"graph-guide-label"},label));
+ for(const key of axisKeys)if(g[key]>=view.xlo&&g[key]<=view.x){
+  const xx=x(g[key]);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"graph-guide"}));
  }
  const reflected=$("reflection-curve"),reflectionPaths=new Map();let main="",signed="";
  const rate=audioVisual.rate,applied=audioVisual.directDry?null:audioVisual.applied,same=applied&&applied.every((v,i)=>Object.is(v,g.geometryArgs[i]));
@@ -326,6 +360,7 @@ function renderGraph(){
   if(visible){for(const el of [h,mark]){el.setAttribute("cx",x(f));el.setAttribute("cy",y(hz));}}
   h.setAttribute("aria-label",label+" "+fmt(f)+" Hz → "+fmt(hz)+" Hz");
  }
+ renderAxisHandles(g,x,cssScale);
  const track=$("goal-track"),constrained=g.linked&&g.goalExact&&g.keep&&g.bEditable;
  track.setAttribute("visibility",constrained?"visible":"hidden");
  if(constrained){
@@ -456,7 +491,8 @@ function graphStart(e){
  graphPointers.set(e.pointerId,p);$("graph").setPointerCapture(e.pointerId);
  if(graphPointers.size===1){
   const index=target==="handle-first"?0:target==="handle-second"?1:target==="handle-move"?2:-1;
-  if(index>=0){if(!begin("graph")){graphPointers.delete(e.pointerId);return;}const initial=state();graphGesture={kind:"edit",id:e.pointerId,index,initial,B:index===1?slopeReference(initial):NaN,view:{...view},start:p};}
+  const axisKey=e.target.closest("[data-axis-key]")?.dataset.axisKey;
+  if(axisKey||index>=0){if(!begin("graph")){graphPointers.delete(e.pointerId);return;}const initial=state();graphGesture={kind:"edit",id:e.pointerId,index,axisKey,initial,B:index===1?slopeReference(initial):NaN,view:{...view},start:p};}
   else graphGesture={kind:"pan",id:e.pointerId,view:{...view},start:p};
  }else{
   if(graphGesture?.kind==="edit")cancel("graph");
@@ -485,6 +521,12 @@ function graphMove(e){
  if(q.kind==="pinch"){if(!pinchFrame)pinchFrame=requestAnimationFrame(()=>{pinchFrame=0;pinchFrom(q);});return;}
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
+ if(q.axisKey){
+  const key=q.axisKey,dx=p.x-q.start.x;
+  const value=dx===0?q.initial[key]:clamp(fromX(px(q.initial[key],q.view)+dx,q.view),...PARAMETER_DOMAINS[key]);
+  if(Number.isFinite(value))workbench.dispatch({type:"edit",key,value},"graph",q.initial);
+  showMoveOutcome();return;
+ }
  const g=q.initial,f=q.index===2?g.anchor:q.index===1?q.B:g.f,y=q.index===2?g.Q:q.index===1?g.raw(f):g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
  if(q.index===2){workbench.dispatch({type:"edit",key:"move",value:g.move+dy},"graph",g);showMoveOutcome();}
  else if(g.linked&&g.goalExact){
@@ -512,7 +554,8 @@ function graphKeys(e,index){
  if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
  e.preventDefault();const g=state(),vertical=e.key==="ArrowUp"||e.key==="ArrowDown",dir=["ArrowLeft","ArrowDown"].includes(e.key)?-1:1;
  const step=(k,direction)=>{const b=bindings[k],next=stepParameterValue(b.descriptor,b.value,direction,{unit:b.unit,snapEnabled:!!snaps[k],displayDigits});if(next!==b.value)propose(k,next);};
- if(index===2){if(vertical)step("move",dir);}
+ if(typeof index==="string"){if(!vertical)step(index,dir);}
+ else if(index===2){if(vertical)step("move",dir);}
  else if(g.linked&&g.goalExact){
   if(vertical&&g.n===0)return;
   step(vertical?"v":"f",dir*(vertical&&g.n<0?-1:1));
@@ -578,7 +621,7 @@ async function boot(){
  document.addEventListener("keydown",e=>{if(e.key==="Escape"){const popup=popups.find(p=>p.open);if(popup){popup.open=false;popup.querySelector("summary").focus();}}});
  $("recoveries").addEventListener("toggle",()=>{const list=$("recovery-list");list.replaceChildren();if(!$("recoveries").open)return;for(const item of storage.records()){const b=document.createElement("button");b.textContent=new Date(item.time).toLocaleString()+" · F "+fmt(item.data.state?.f)+" Hz";b.onclick=()=>{try{const m=migrate(item.data.state,engine,contextRate);if(workbench.owner!==null)return;const before=viewSnapshot();if(workbench.restore(m,{applyView:()=>loadView(item.data),rollbackView:()=>loadView(before)})){for(const c of Object.values(controls))c.discard();$("recoveries").open=false;$("recoveries").closest("details[data-light-dismiss]").open=false;$("status").textContent=$("audio-play").disabled?"設定を復元 · 音源を選択":"設定を復元 · 現在の音源を保持";}else throw Error(workbench.lastError||"復元できない記録");}catch{b.textContent="復元できない記録";b.disabled=true}};list.append(b);}if(!list.childElementCount)list.textContent="別の保存作業はありません";});
  const graph=$("graph");graph.addEventListener("pointerdown",graphStart);graph.addEventListener("pointermove",graphMove);graph.addEventListener("pointerup",e=>graphEnd(e));graph.addEventListener("pointercancel",e=>graphEnd(e,true));graph.addEventListener("lostpointercapture",e=>graphEnd(e,true));window.addEventListener("blur",graphAbort);document.addEventListener("visibilitychange",()=>{if(document.hidden)graphAbort();});
- for(const [id,index] of [["handle-first",0],["handle-second",1],["handle-move",2]])$(id).addEventListener("keydown",e=>graphKeys(e,index));
+ for(const [id,index] of [["handle-first",0],["handle-second",1],["handle-move",2],...axisKeys.map(key=>["handle-"+key,key])])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
  audition=mountFileAudition({root:$("audition"),dspBytes,getMapping:state,getEngine:selectedEngine,onContextRate:rate=>{if(spans.rate[0]===0&&(spans.rate[1]===defaultsSpans.rate[1]||spans.rate[1]===contextRate))spans.rate=[0,rate];contextRate=rate;workbench.adoptLegacyRate(rate);render();},onStatus:next=>{
