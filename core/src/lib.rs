@@ -235,6 +235,40 @@ pub fn fold_frequency(s:Settings)->Option<f64>{
     };
     Some(band_fraction(s,t))
 }
+/// The sole possible interior turning point of the inversion stage.
+/// For Fold the existing hinge is also the reflection-distance reference.
+/// Blend has a minimum for p<1; Reciprocal has a maximum for p>0.
+/// Identity, full non-Fold inversion and the constant/linear limits have
+/// no isolated interior extremum. The domain has already been validated
+/// by map_frequency when preparing a Geometry.
+fn inversion_critical_frequency(s:Settings)->Option<f64>{
+    let (p,a)=(s.curvature,s.invert);
+    if a==0.0{return None}
+    if matches!(s.mode,Progression::FoldHigh|Progression::FoldLow){return fold_frequency(s)}
+    if a==1.0{return None}
+    let correction=match s.mode{
+        Progression::Reciprocal if p>0.0=>{
+            // I(f)^p + f^p = L^p + H^p;
+            // d ln(G)/d ln(f) = 1-a-a*(f/I)^p.
+            // Thus f^p=(1-a)*(L^p+H^p).
+            (1.0-2.0*a).ln_1p()/p
+        },
+        Progression::Blend if p<1.0=>{
+            // G'=1-a-a*(f/I)^(p-1). Let r=ln(f/I) at G'=0.
+            let r=(a.ln()-(-a).ln_1p())/(1.0-p);
+            let z=p*r;
+            // f=c*(2*sigmoid(z))^(1/p). Evaluate the logarithm
+            // without cancellation as p tends to zero.
+            if z.abs()<f64::EPSILON{0.5*r}
+            else if z.abs()<=1.0{r*((0.5*z).tanh().ln_1p()/z)}
+            else if z>0.0{(std::f64::consts::LN_2-(-z).exp().ln_1p())/p}
+            else{(std::f64::consts::LN_2+z-z.exp().ln_1p())/p}
+        },
+        _=>return None,
+    };
+    let f=scale_log(band_fraction(s,0.5),correction);
+    if f.is_finite()&&f>s.low&&f<s.high{Some(f)}else{None}
+}
 #[no_mangle]
 pub extern "C" fn warp_fold_frequency(low:f64,high:f64,p:f64,invert:f64,mode:u32)->f64{
     let s=Settings{low,high,curvature:p,invert,
@@ -687,6 +721,35 @@ mod tests {
         let center=warp_invert_reference_frequency(l,h,0.5,0.5,3);
         let expected=(l.sqrt()*0.5+h.sqrt()*0.5).powi(2);
         assert!((center/expected-1.).abs()<5e-12);
+    }
+    #[test]
+    fn inversion_critical_points_match_derivative_oracles(){
+        let s=Settings{low:1.,high:100.,curvature:0.5,invert:0.4,mode:Progression::Reciprocal,quality:0};
+        for p in [0.25,0.5,0.75,1.]{
+            let s=Settings{curvature:p,..s};
+            let expected=((1.0-s.invert)*(s.low.powf(p)+s.high.powf(p))).powf(1.0/p);
+            if expected>s.low&&expected<s.high{
+                let f=inversion_critical_frequency(s).unwrap();
+                assert!((f/expected-1.).abs()<1e-12);
+                let y=map_frequency(f,s).unwrap();
+                assert!(y>=map_frequency(f*0.99,s).unwrap()&&y>=map_frequency(f*1.01,s).unwrap());
+            }else{assert!(inversion_critical_frequency(s).is_none());}
+        }
+        for p in [0.,1e-300,0.25,0.5,0.75]{
+            let s=Settings{curvature:p,mode:Progression::Blend,..s};
+            let ratio=(s.invert/(1.0-s.invert)).powf(1.0/(1.0-p));
+            let expected=if p<=1e-300{(s.low*s.high*ratio).sqrt()}else{
+                let q=ratio.powf(p);((s.low.powf(p)+s.high.powf(p))*q/(1.0+q)).powf(1.0/p)
+            };
+            let f=inversion_critical_frequency(s).unwrap();
+            assert!((f/expected-1.).abs()<1e-12);
+            let y=map_frequency(f,s).unwrap();
+            assert!(y<=map_frequency(f*0.99,s).unwrap()&&y<=map_frequency(f*1.01,s).unwrap());
+        }
+        assert!(inversion_critical_frequency(Settings{curvature:0.,..s}).is_none());
+        assert!(inversion_critical_frequency(Settings{curvature:1.,mode:Progression::Blend,..s}).is_none());
+        assert!(inversion_critical_frequency(Settings{invert:1.,..s}).is_none());
+        assert!(inversion_critical_frequency(Settings{invert:0.,..s}).is_none());
     }
     #[test]
     fn exact_curve() {
