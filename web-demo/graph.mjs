@@ -99,6 +99,61 @@ export function graphPitchTicks(low,high,pixels,spacing,project,reference=440){
  }
  return zero;
 }
+/** Adaptive polyline segments. Projected coordinates are CSS pixels.
+ * The caller supplies semantic breakpoints and a batch evaluator; this
+ * module knows nothing about DSP or frequency mapping. No segment is
+ * emitted on a failed test, exhausted budget, or unresolved category
+ * boundary. Boundary gaps are bounded horizontally, not filled by an
+ * invented line. The quartile test is an estimate, not an analytic
+ * bound on the error between all possible samples. */
+export function adaptiveCurveSegments({start,end,breaks=[],sample,projectX,unprojectX,describe,
+ tolerance=.5,boundaryWidth=.125,maxPoints=8192,maxDepth=24}){
+ const segments=[];let evaluations=0,incomplete=false,boundaryGaps=0;
+ if(!(end>start))return {segments,evaluations,incomplete,boundaryGaps};
+ const seeds=[...new Set([start,...breaks.filter(f=>Number.isFinite(f)&&f>start&&f<end),end])].sort((a,b)=>a-b);
+ const cache=new Map();
+ function read(values){
+  const missing=[...new Set(values.filter(f=>!cache.has(f)))];
+  if(evaluations+missing.length>maxPoints){incomplete=true;return false;}
+  if(missing.length){const rows=sample(missing);evaluations+=missing.length;
+   if(rows.length!==missing.length)throw Error("curve batch length mismatch");
+   missing.forEach((f,i)=>cache.set(f,{row:rows[i],x:projectX(f),...describe(rows[i])}));
+  }
+  return true;
+ }
+ if(!read(seeds))return {segments,evaluations,incomplete,boundaryGaps};
+ let pending=seeds.slice(1).map((b,i)=>({a:seeds[i],b,depth:0}));
+ while(pending.length){
+  const requests=pending.map(({a,b})=>{
+   const x0=cache.get(a).x,x1=cache.get(b).x;
+   const probes=[.25,.5,.75].map(t=>Math.max(a,Math.min(b,unprojectX(x0+(x1-x0)*t)))).filter(f=>Number.isFinite(f)&&f>a&&f<b);
+   return [...new Set(probes)];
+  });
+  if(!read(requests.flat()))break;
+  const next=[];
+  for(let i=0;i<pending.length;i++){
+   const {a,b,depth}=pending[i],fa=cache.get(a),fb=cache.get(b),probes=requests[i],rows=[fa,...probes.map(f=>cache.get(f)),fb];
+   const width=fb.x-fa.x;
+   if(!Number.isFinite(width)||width<0){incomplete=true;continue;}
+   const valid=rows.every(p=>p.ys.every(Number.isFinite));
+   const same=rows.every(p=>p.category===fa.category);
+   const accurate=valid&&rows.every(p=>{
+    const t=width>0?(p.x-fa.x)/width:0;
+    return p.ys.length===fa.ys.length&&p.ys.every((y,k)=>Math.abs(y-(fa.ys[k]+(fb.ys[k]-fa.ys[k])*t))<=tolerance);
+   });
+   if(same&&accurate){segments.push([fa.row,fb.row]);continue;}
+   if(!same&&width<=boundaryWidth){boundaryGaps++;continue;}
+   // A nonrepresentable midpoint or exhausted refinement must not draw
+   // the unchecked interval. Preserve other already accepted segments.
+   const mid=probes[Math.floor(probes.length/2)];
+   if(depth>=maxDepth||!(mid>a&&mid<b)){incomplete=true;continue;}
+   next.push({a,b:mid,depth:depth+1},{a:mid,b,depth:depth+1});
+  }
+  pending=next;
+ }
+ segments.sort((a,b)=>a[0].f-b[0].f);
+ return {segments,evaluations,incomplete,boundaryGaps};
+}
 export function drawFrequencyGraph(canvas,settings,warp,translate,maxHz=DISPLAY_MAX,logAmount=0) {
   const ratio=Math.min(globalThis.devicePixelRatio||1,2);
   const MAX=maxHz;

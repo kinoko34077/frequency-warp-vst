@@ -216,6 +216,11 @@ pub extern "C" fn fw_v2_general_raw(f:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,
 pub extern "C" fn fw_v2_anchor_before_shift(low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
     prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).map(Geometry::anchor_before_shift).unwrap_or(f64::NAN)
 }
+/// Read the turning point of the same prepared geometry used by batch evaluation.
+#[no_mangle]
+pub extern "C" fn fw_v2_critical_frequency(low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
+    prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).and_then(Geometry::critical_frequency).unwrap_or(f64::NAN)
+}
 #[no_mangle]
 pub extern "C" fn fw_v2_signed_shift(y:f64,r:f64,q:f64,u:f64)->f64{
     frequency_warp_core::mapping_v2::signed_shift(y,r,q,u).unwrap_or(f64::NAN)

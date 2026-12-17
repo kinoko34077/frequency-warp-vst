@@ -303,3 +303,12 @@ test("actual WASM rejects nonfinite interior extrema even if both endpoints are 
   for(const f of [1,center,100])assert.ok(Number.isFinite(raw(f,1e305)));
  }
 });
+
+test("prepared critical frequency is the same turning point used by batch geometry",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const args=[1,100,1,.5,3,1,1,1,0];
+ const f=w.fw_v2_critical_frequency(...args);
+ assert.ok(Math.abs(f-50.5)<1e-12);
+ assert.ok(w.fw_v2_general_raw(f,...args)>w.fw_v2_general_raw(1,...args));
+ assert.ok(Number.isNaN(w.fw_v2_critical_frequency(1,100,1,0,3,1,1,1,0)));
+});

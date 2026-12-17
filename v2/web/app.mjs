@@ -7,7 +7,7 @@ import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
-import {graphPitchAxisCoordinate,graphPitchAxisInverse,graphPitchTicks,layoutSvgLabels} from "../graph.mjs";
+import {graphPitchAxisCoordinate,graphPitchAxisInverse,graphPitchTicks,adaptiveCurveSegments,layoutSvgLabels} from "../graph.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[20,2000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],carrier:[0,2000],bits:[2,16],rate:[0,48000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
@@ -203,10 +203,20 @@ function renderGraph(){
  for(const [f,label] of [[g.low,"L"],[g.high,"H"],[g.anchor,"A"]])if(f>=view.xlo&&f<=view.x){
   const xx=x(f);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"graph-guide"}),svg("text",{x:xx+2,y:Y+9,class:"graph-guide-label"},label));
  }
- const reflected=$("reflection-curve"),reflectionPaths=new Map();let main="",signed="",prev=null;
- const n=Math.max(96,Math.min(512,Math.ceil(W*Math.abs(scale))));
- const frequencies=(a,b)=>b<a?[]:Array.from({length:n+1},(_,i)=>i===0?a:i===n?b:fromX(blend(x(a),x(b),i/n)));
+ const reflected=$("reflection-curve"),reflectionPaths=new Map();let main="",signed="";
  const rate=audioVisual.rate,applied=audioVisual.directDry?null:audioVisual.applied,same=applied&&applied.every((v,i)=>Object.is(v,g.geometryArgs[i]));
+ const cssScale=Math.max(Number.EPSILON,Math.abs(scale));
+ let evaluations=0,incomplete=false,boundaryGaps=0;
+ const adaptive=(a,b,args,fs,sample)=>{
+  const critical=engine.fw_v2_critical_frequency(...args.slice(0,9));
+  const result=adaptiveCurveSegments({start:a,end:b,breaks:[critical,.001,fs>0?fs/2:NaN],sample,
+   projectX:f=>x(f)*cssScale,unprojectX:v=>fromX(v/cssScale),
+   describe:p=>({category:[Math.sign(p.raw),p.distance>0,fs>0?p.kind:null].join(":"),
+    ys:[Number.isFinite(p.raw)?safe(y(p.raw))*cssScale:NaN,Number.isFinite(p.raw)?safe(y(Math.abs(p.raw)))*cssScale:NaN,
+     p.gain*16,fs>0&&p.kind===POINT_KIND.mapped?p.physicalGain*16:0]})});
+  evaluations+=result.evaluations;incomplete||=result.incomplete;boundaryGaps+=result.boundaryGaps;
+  return result.segments;
+ };
  // A positive affine segment on linear axes, or exact identity on
  // equal projections, is already determined by its two endpoints.
  // The same native evaluation must also certify the physical endpoints
@@ -216,12 +226,14 @@ function renderGraph(){
  let theory;
  if(straight&&end>start){
   const ends=g.sample([start,end],same?rate:0);
-  if(ends.length===2&&ends.every(p=>Number.isFinite(p.raw)&&p.raw>=0&&p.distance===0&&(!same||!(rate>0)||p.kind===POINT_KIND.mapped)))theory=ends;
+  evaluations+=ends.length;
+  if(ends.length===2&&ends.every(p=>Number.isFinite(p.raw)&&p.raw>=0&&p.distance===0&&(!same||!(rate>0)||p.kind===POINT_KIND.mapped)))theory=[ends];
  }
- if(!theory)theory=g.sample(frequencies(start,end),same?rate:0);
- for(const {f,raw,distance,gain} of theory){
-  const point={x:x(f),y:y(raw),out:y(Math.abs(raw)),distance,gain};
-  if(prev&&[prev.x,prev.y,point.x,point.y].every(Number.isFinite)){
+ if(!theory)theory=adaptive(start,end,g.geometryArgs,same?rate:0,fs=>g.sample(fs,same?rate:0));
+ const projectPoint=({f,raw,distance,gain})=>({x:x(f),y:y(raw),out:y(Math.abs(raw)),distance,gain});
+ for(const [left,right] of theory){
+  const prev=projectPoint(left),point=projectPoint(right);
+  if([prev.x,prev.y,point.x,point.y].every(Number.isFinite)){
    const d=(a,b,c,d)=>"M"+safe(a)+" "+safe(b)+"L"+safe(c)+" "+safe(d);
    if(prev.distance>0||point.distance>0){
     signed+=d(prev.x,prev.y,point.x,point.y);
@@ -229,28 +241,26 @@ function renderGraph(){
     if(Number.isFinite(alpha)&&alpha>0&&[prev.out,point.out].every(Number.isFinite)){const bucket=Math.max(1,Math.round(clamp(alpha,0,1)*32))/32;reflectionPaths.set(bucket,(reflectionPaths.get(bucket)||"")+d(prev.x,prev.out,point.x,point.out));}
    }else main+=d(prev.x,prev.y,point.x,point.y);
   }
-  prev=point;
  }
  reflected.replaceChildren(...[...reflectionPaths].map(([opacity,d])=>svg("path",{d,class:"reflected-curve",opacity})));
  $("curve").setAttribute("d",main);$("signed-curve").setAttribute("d",signed);
  $("outside-curve").setAttribute("d",g.outside?segment(l,Math.min(r,g.low),f=>f)+segment(Math.max(l,g.high),r,f=>f):"");
  // An ACKed mapping is a prediction of the applied DSP settings, not
  // measured audio. Physical input/output limits come from Geometry.resolve.
- let physical="",outsidePhysical="",last=null;
+ let physical="",outsidePhysical="";
  const physicalReflection=new Map();
  if(applied&&rate>0){
   const begin=Math.max(l,applied[0]),finish=Math.min(r,applied[1],rate/2);
-  const mapped=same?theory:evaluateGeometry(engine,applied,frequencies(begin,finish),rate);
-  for(const p of mapped){
+  const mapped=same?theory:adaptive(begin,finish,applied,rate,fs=>evaluateGeometry(engine,applied,fs,rate));
+  for(const [last,p] of mapped){
    const valid=(p.kind===POINT_KIND.mapped)&&Number.isFinite(p.output);
-   if(valid&&last?.kind===POINT_KIND.mapped&&Number.isFinite(last.output)){
+   if(valid&&last.kind===POINT_KIND.mapped&&Number.isFinite(last.output)){
     const d="M"+safe(x(last.f))+" "+safe(y(last.output))+"L"+safe(x(p.f))+" "+safe(y(p.output));
     if(p.distance>0||last.distance>0){
      const bucket=Math.max(1,Math.round(clamp((p.physicalGain+last.physicalGain)/2,0,1)*32))/32;
      physicalReflection.set(bucket,(physicalReflection.get(bucket)||"")+d);
     }else physical+=d;
    }
-   last=p;
   }
   if(applied[9]===1){
    const right=Math.min(r,rate/2);
@@ -262,6 +272,8 @@ function renderGraph(){
  $("graph").classList.toggle("has-applied-mapping",!!applied&&rate>0);
  const status=$("physical-status");
  status.textContent=audioVisual.directDry?"原音へ退避・変換未適用":!applied?"":audioVisual.mode==="dry"?"原音試聴中・適用設定":audioVisual.phase==="pending"||audioVisual.phase==="failed"?"直前の適用写像":"適用写像";
+ if(incomplete)status.textContent+=(status.textContent?" · ":"")+"曲線の未評価区間を省略";
+ const plot=$("graph");plot.dataset.curveEvaluations=String(evaluations);plot.dataset.curveIncomplete=String(incomplete);plot.dataset.curveBoundaryGaps=String(boundaryGaps);
  status.hidden=!status.textContent;
  if(rate>0){const N=rate/2;
   if(N>=view.xlo&&N<=view.x){const xx=x(N);guides.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H,class:"nyquist-guide"}),svg("text",{x:xx+2,y:Y+18,class:"graph-guide-label"},"N"));}
