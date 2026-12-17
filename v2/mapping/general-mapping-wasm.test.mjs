@@ -218,3 +218,16 @@ test("one reference displacement across positive shift curvatures and logarithmi
  p=command(w,p,{type:"edit",key:"move",value:-700});
  assert.ok(p.Q>=0&&p.Q<1e-100);assert.equal(p.q,0);
 });
+
+test("actual WASM accepts finite affine coefficients without a finite intermediate step",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const f=1e308,v=1e308;
+ assert.equal(w.fw_v2_goal_slope(f,v,2,1),2);
+ assert.equal(w.fw_v2_goal_offset(f,v,2,1),-1e308);
+ assert.equal(w.fw_v2_goal_target(f,v,2,1,f),1e308);
+ assert.ok(Number.isNaN(w.fw_v2_goal_target(f,v,2,1,Number.MAX_VALUE)));
+ assert.equal(w.fw_v2_goal_slope(f,v,2,2),2);
+ assert.equal(w.fw_v2_goal_offset(f,v,2,2),0);
+ assert.equal(w.fw_v2_goal_target(f,v,2,2,1e307),2e307);
+ assert.ok(Number.isNaN(w.fw_v2_goal_target(f,v,2,2,f)));
+});
