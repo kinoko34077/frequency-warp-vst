@@ -324,7 +324,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const expected=String(harmonicTargetIndex({m:4294967295,n:1},9007199));
  const target=await page.$eval("#rows tr td:nth-child(3)",e=>({short:e.textContent,exact:e.title}));
  assert.equal(target.exact,expected);assert.match(target.short,/^≈/);assert.ok(target.short.length<expected.length);
- const mapped=await page.$eval(".mapped-number",nodes=>nodes.map(e=>({short:e.textContent,exact:e.getAttribute("aria-label")})));
+ const mapped=await page.$eval(".mapped-number",nodes=>Array.from(nodes,e=>({short:e.textContent,exact:e.getAttribute("aria-label")})));
  assert.ok(mapped.some(e=>e.exact===expected&&e.short===target.short),"same unreduced target ordinal in strip and table: "+JSON.stringify(mapped));
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
