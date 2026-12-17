@@ -335,6 +335,22 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.equal(target.exact,expected);assert.match(target.short,/^≈/);assert.ok(target.short.length<expected.length);
  const strip=await page.evaluate(()=>({first:document.querySelector("#harmonic-plot").dataset.first,goal:document.querySelector("#goal-status").textContent,unit:document.querySelector("#harmonic-plot").dataset.outputUnit,table:document.querySelector("#rows tr").textContent,labels:Array.from(document.querySelectorAll("#harmonic-lines .mapped-number"),e=>({short:e.textContent,exact:e.getAttribute("aria-label")})),html:document.querySelector("#harmonic-lines").innerHTML}));
  assert.ok(strip.labels.some(e=>e.exact===expected&&e.short===target.short),"same unreduced target ordinal in strip and table: "+JSON.stringify(strip));
+ // Exercise the actual shared adapter with an instrumented transaction
+ // owner. A rejected keyboard/assistive click must never reach propose.
+ const stepCalls=await page.evaluate(async()=>{
+  const url=performance.getEntriesByType("resource").map(x=>x.name).find(x=>x.endsWith("/parameter-control.mjs"));
+  if(!url)throw Error("shared control module not loaded");
+  const {mountParameterControl}=await import(url);
+  const {createParameterBinding,defineParameter}=await import(new URL("parameter-binding.mjs",url).href);
+  const root=document.createElement("div");root.style.cssText="position:fixed;top:0;left:0;width:200px;z-index:1000";document.body.append(root);
+  const span=[1,1000],rail={toPosition:x=>(x-1)/999,fromPosition:x=>1+x*999};
+  const binding=createParameterBinding(defineParameter({id:"fundamental",min:1,max:1000,defaultValue:350,units:["hz"],rail}));
+  let allowed=false,active=false;const calls=[];
+  const control=mountParameterControl({root,key:"txn-test",label:"test",binding,views:["hz"],spanLabel:()=>"",getSpan:()=>span,setSpan:()=>{},getSnap:()=>false,setSnap:()=>{},begin:()=>{calls.push("begin");if(!allowed||active)return false;active=true;return true;},end:()=>{calls.push("end");active=false},cancel:()=>{calls.push("cancel");active=false},propose:(key,value)=>{calls.push(active?"propose":"unowned");binding.setCanonical(value);return true},reset:()=>{},openWheel:()=>{},onViewChange:()=>{}});
+  const plus=root.querySelector(".range-step[data-range-step=plus]");
+  plus.click();allowed=true;plus.click();root.remove();return {calls,value:binding.value,active};
+ });
+ assert.deepEqual(stepCalls.calls,["begin","begin","propose","end"]);assert.equal(stepCalls.active,false);assert.ok(stepCalls.value>350);
  assert.deepEqual(errors,[]);
  }finally{await browser?.close();server?.kill()}
 });
