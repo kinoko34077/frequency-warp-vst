@@ -45,6 +45,18 @@ export function evaluateGeometry(engine,args,frequencies,rate=0){
   return {f,raw,distance:data[k+2],gain:data[k+3],output:data[k+4],kind,physicalGain:data[k+6],y:Number.isFinite(raw)?raw:data[k+3]===1?f:NaN};
  });
 }
+/** Native monotone-interval boundary seeds, copied out of shared scratch. */
+export function geometryLevelBoundaries(engine,args,start,end,levels){
+ const ptr=engine.fw_v2_batch_buffer(2); // 14 f64 slots, at most 8 returned
+ if(!ptr)throw RangeError("写像の評価領域を確保できません");
+ const result=[];
+ for(const level of levels){
+  const count=engine.fw_v2_level_boundaries(level,start,end,...args.slice(0,9));
+  if(count<0||count>8)throw RangeError("写像の境界を評価できません");
+  result.push(...new Float64Array(engine.memory.buffer,ptr,count));
+ }
+ return result;
+}
 const linear=g=>g.a===0&&(g.q===1||g.u===0);
 const bEditable=g=>g.a===0&&g.q===1;
 const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=16*Number.EPSILON*Math.max(Number.MIN_VALUE,Math.abs(a),Math.abs(b));
