@@ -119,6 +119,31 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
  }
 });
 
+test("actual core WASM snapshot rejection preserves ongoing PCM",async()=>{
+ const path=new URL("../../core/target/wasm32-unknown-unknown/release/frequency_warp_core.wasm",import.meta.url);
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports,rate=8192,frames=128;
+ const g=[20,3000,1,0,3,512,1,1,.25,1,1,0];
+ const a=w.warp_stream_create_v2(rate,1,0,...g),b=w.warp_stream_create_v2(rate,1,0,...g);
+ const src=w.warp_alloc_f32(frames),dst=w.warp_alloc_f32(frames);
+ assert.ok(a&&b&&src&&dst);
+ try{
+  for(const p of [a,b])assert.equal(w.warp_stream_set_v2_snapshot(p,...g,0,1,128,8,3333),0);
+  for(let block=0;block<48;block++){
+   if(block===24){
+    const other=[...g];other[8]=-.25;
+    assert.equal(w.warp_stream_set_v2_snapshot(a,...other,1,0,350,1,4000),-2);
+    assert.equal(w.warp_stream_set_v2_snapshot(a,...other,1,0,350,8,NaN),-2);
+    assert.equal(w.warp_stream_set_affine_v2_snapshot(a,1,-128,1,0,350,1,4000),-2);
+   }
+   const input=new Float32Array(w.memory.buffer,src,frames);
+   for(let i=0;i<frames;i++)input[i]=.4*Math.cos(2*Math.PI*512*(block*frames+i)/rate);
+   assert.equal(w.warp_stream_process(a,src,dst,frames),0);
+   const first=Array.from(new Float32Array(w.memory.buffer,dst,frames));
+   assert.equal(w.warp_stream_process(b,src,dst,frames),0);
+   assert.deepEqual(Array.from(new Float32Array(w.memory.buffer,dst,frames)),first);
+  }
+ }finally{w.warp_free_f32(src,frames);w.warp_free_f32(dst,frames);w.warp_stream_free(a);w.warp_stream_free(b);}
+});
 test("actual WASM inverse signed shift preserves the requested anchor target",async()=>{
  const path=new URL("./target/wasm32-unknown-unknown/release/frequency_warp_v2_mapping.wasm",import.meta.url);
  const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
