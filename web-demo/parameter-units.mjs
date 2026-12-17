@@ -98,6 +98,15 @@ export function parseView(value,unit,{id,fromRail,sampleRate,reference=440}={}){
  if(unit==="semitones"||unit==="cents")return semitonesToRatio(x/(unit==="cents"?100:1));
  return x;
 }
+/** Reciprocal sample-period view. Normalize only a count which reproduces
+ * the requested canonical Hz exactly; never quantize arbitrary Hz. */
+export function sampleInterval(value,sampleRate){
+ if(!finite(value)||value<0||!finite(sampleRate)||sampleRate<=0)return {count:NaN,exact:false};
+ if(value===0)return {count:0,exact:true};
+ const count=sampleRate/value,nearest=Math.round(count);
+ const exact=Number.isSafeInteger(nearest)&&nearest>0&&sampleRate/nearest===value;
+ return {count:exact?nearest:count,exact};
+}
 export function formatView(value,unit,{id,toRail,sampleRate,digits=3,reference=440}={}){
  if(id&&!compatibleUnits(id).includes(unit))throw RangeError("unit incompatible with parameter");
  if(!finite(value))throw RangeError("invalid canonical number");
@@ -109,7 +118,7 @@ export function formatView(value,unit,{id,toRail,sampleRate,digits=3,reference=4
  }
  if(unit==="samples"){
   if(!finite(sampleRate)||sampleRate<=0||value<0)throw RangeError("sample period needs rate and positive Hz");
-  return value===0?0:Number((sampleRate/value).toFixed(digits));
+  return Number(sampleInterval(value,sampleRate).count.toFixed(digits));
  }
  if(unit==="semitones"||unit==="cents")
   return Number((ratioToSemitones(value)*(unit==="cents"?100:1)).toFixed(digits));
@@ -148,7 +157,12 @@ export function compactNumber(value,{digits=2,fixed=false,limit=1e5}={}){
 export function compactView(value,unit,options={}){
  if(unit==="signedNote")return value===0?"0":(value<0?"−":"")+hzToNoteCents(Math.abs(value),0,options.reference??440).replace(/c$/,"¢");
  if(unit==="note")return value===0&&(options.id==="carrier"||options.id==="crusher-hold")?"0":hzToNoteCents(value,0,options.reference??440).replace(/c$/,"¢");
- if(unit==="samples")return finite(options.sampleRate)&&options.sampleRate>0?compactNumber(value===0?0:options.sampleRate/value,{digits:2}):"—";
+ if(unit==="samples"){
+  const {count,exact}=sampleInterval(value,options.sampleRate);
+  if(!finite(count))return "—";
+  const shown=compactNumber(count,{digits:2});
+  return exact&&Number(shown)===count?shown:"≈"+shown;
+ }
  if(unit==="integer")return String(value);
  if(unit==="percent"){
   const p=options.toRail(value)*100;
@@ -166,7 +180,7 @@ export function editSeedView(value,unit,options={}){
  if(unit==="integer")return String(value);
  if(unit==="samples"){
   if(!finite(options.sampleRate)||options.sampleRate<=0)return "—";
-  const n=value===0?0:Math.max(1,Math.round(options.sampleRate/value));return Number.isSafeInteger(n)?String(n):"—";
+  const {count}=sampleInterval(value,options.sampleRate),n=value===0?0:Math.max(1,Math.round(count));return Number.isSafeInteger(n)?String(n):"—";
  }
  if(unit==="hz"||unit==="ratio"||unit==="coordinate")return compactNumber(value,{digits:3});
  return compactNumber(Number(formatView(value,unit,{...options,digits:3})),{digits:3});
