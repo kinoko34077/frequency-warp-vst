@@ -29,27 +29,56 @@ export const UNIT_REGISTRY = Object.freeze({
 });
 
 /** A selectable projection belongs to the physical rail, not the DSP value.
- * Percent retains the current projection; selecting Hz/note changes it.
+ * Percent retains the projection; selecting Hz/note/samples changes it.
  * Nonfrequency controls remain linear. No independent canonical state. */
-export function createUnitAwareRail(getSpan,{positivePitch=false,signedPitch=false,projection=positivePitch?"pitch":"linear"}={}){
- const pitchCapable=positivePitch||signedPitch;
- let mode=pitchCapable&&projection==="pitch"?"pitch":"linear";
+export function createUnitAwareRail(getSpan,{positivePitch=false,signedPitch=false,projection=positivePitch?"pitch":"linear",sampleRate=null}={}){
+ const pitchCapable=positivePitch||signedPitch,sampleCapable=typeof sampleRate==="function";
+ const validMode=next=>sampleCapable&&next==="samples"?"samples":pitchCapable&&next==="pitch"?"pitch":"linear";
+ let mode=validMode(projection);
+ // A count of zero is the distinct freeze command, not the limit Fs/Hz.
+ // Reserve one existing rail step for that isolated point. On the positive
+ // segment, log(count) increases precisely as log(Hz) decreases.
+ const sampleSpan=()=>{
+  const [lo,hi]=getSpan(),fs=sampleRate();
+  const floor=lo>0?lo:Math.max(Number.MIN_VALUE,Math.min(hi/2||hi,(finite(fs)&&fs>0?fs:hi)/Number.MAX_SAFE_INTEGER));
+  return {lo,hi,floor,first:lo===0?.0001:0};
+ };
+ const logRatio=(hi,lo)=>{const d=(hi-lo)/lo;return finite(d)?Math.log1p(d):Math.log(hi)-Math.log(lo);};
+ const samplePosition=value=>{
+  const {lo,hi,floor,first}=sampleSpan();
+  if(value===0)return lo===0?0:-1;
+  if(value>hi||value<0)return -1;
+  if(value<floor)return 2;
+  if(value===hi||floor===hi)return first;
+  if(value===floor)return 1;
+  return first+(1-first)*logRatio(hi,value)/logRatio(hi,floor);
+ };
+ const sampleFrequency=p=>{
+  const {lo,hi,floor,first}=sampleSpan();
+  if(p===0&&lo===0)return 0;
+  if(p<=first||floor===hi)return hi;
+  if(p===1)return floor;
+  const delta=-logRatio(hi,floor)*(p-first)/(1-first),direct=hi*Math.exp(delta);
+  return clamp(direct>0&&finite(direct)?direct:Math.exp(Math.log(hi)+delta),floor,hi);
+ };
  const project=v=>mode==="linear"?v:signedPitch?signedPitchCoordinate(v):Math.log(v);
  const inverse=v=>mode==="linear"?v:signedPitch?signedPitchInverse(v):Math.exp(v);
  const api={
   toPosition(value){
+   if(mode==="samples")return samplePosition(value);
    const [lo,hi]=getSpan();if(value===lo)return 0;if(value===hi)return 1;
    const a=project(lo),b=project(hi),v=project(value);if(Number.isFinite(b-a))return (v-a)/(b-a);const scale=Math.max(Math.abs(a),Math.abs(b));return (v/scale-a/scale)/(b/scale-a/scale);
   },
   fromPosition(p){
+   if(mode==="samples")return sampleFrequency(p);
    const [lo,hi]=getSpan();if(p===0)return lo;if(p===1)return hi;
    const a=project(lo),b=project(hi);return inverse(Number.isFinite(b-a)?a+(b-a)*p:a*(1-p)+b*p);
   }
  };
- if(pitchCapable)Object.assign(api,{
+ if(pitchCapable||sampleCapable)Object.assign(api,{
   getProjection:()=>mode,
-  restoreProjection:next=>{mode=next==="pitch"?"pitch":"linear";},
-  selectUnit:unit=>{if(unit==="hz")mode="linear";else if(unit==="note"||unit==="signedNote")mode="pitch";}
+  restoreProjection:next=>{mode=validMode(next);},
+  selectUnit:unit=>{if(unit==="hz")mode="linear";else if(unit==="note"||unit==="signedNote")mode=validMode("pitch");else if(unit==="samples")mode=validMode("samples");}
  });
  return Object.freeze(api);
 }
