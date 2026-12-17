@@ -80,7 +80,15 @@ function loadView(raw){
  const candidate={xlo:0,...raw?.view};view=validView(candidate)?candidate:{...defaultView};
 }
 const begin=owner=>workbench.begin(owner),end=owner=>{workbench.end(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)},cancel=owner=>{workbench.cancel(owner);if(contextRate)workbench.adoptLegacyRate(contextRate)};
-function propose(key,value){return workbench.dispatch({type:"edit",key,value},key)}
+function showMoveOutcome(){
+ const root=$("move-control"),outcome=workbench.lastMoveOutcome,label=root.querySelector(".param-label");
+ if(!label)return;
+ const limited=!!outcome?.limited;
+ root.dataset.limited=String(limited);
+ label.textContent=limited?"移動・限界":configs.move[1];
+ label.title=limited?"要求 "+fmt(outcome.requested)+" Hz → 実値 "+fmt(outcome.applied)+" Hz":"";
+}
+function propose(key,value){const ok=workbench.dispatch({type:"edit",key,value},key);showMoveOutcome();return ok;}
 // The draft checks only its current dependency set, not display-only edits
 // or independent effect values. No second model or revision counter.
 function draftBasis(key){
@@ -102,7 +110,7 @@ function setFold(key,closed){
 function reset(k){if(workbench.owner!==null)return;if(k){const d=resolve(engine,initialState());if(propose(k,d[k])){spans[k]=[...defaultsSpans[k]];if(k in snaps)snaps[k]=true;controls[k].refresh();save();}}else{for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});}}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
 function discardHiddenDrafts(){for(const k of keys)if($(k+"-control").closest("[hidden]"))controls[k]?.discard();}
-function history(back){if(workbench.owner!==null)return;if(workbench.history(back))discardHiddenDrafts();}
+function history(back){if(workbench.owner!==null)return;if(workbench.history(back)){discardHiddenDrafts();const root=$("move-control"),label=root.querySelector(".param-label");root.dataset.limited="false";if(label){label.textContent=configs.move[1];label.title="";}}}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
 const X=57,Y=10,W=291;let H=291;
 function fitGraphBox(){
@@ -475,7 +483,7 @@ function graphMove(e){
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
  const g=q.initial,f=q.index===2?g.anchor:(q.index+1)*g.f,y=q.index===2?g.Q:g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
- if(q.index===2){workbench.dispatch({type:"edit",key:"move",value:g.move+dy},"graph",g);}
+ if(q.index===2){workbench.dispatch({type:"edit",key:"move",value:g.move+dy},"graph",g);showMoveOutcome();}
  else if(g.linked&&g.goalExact){
   const mx=p.x-q.start.x,my=q.start.y-p.y;
   const sx=mx&&dx?mx/dx:graphLogX===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);
