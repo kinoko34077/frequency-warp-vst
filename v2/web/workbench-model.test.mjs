@@ -171,3 +171,23 @@ test("FX-only edit does not revalidate geometry or recompute unchanged goal/link
  assert.ok(w.dispatch({type:"edit",key:"carrierLink",value:0}));assert.equal(calls,0);assert.equal(w.current.effectiveCarrier,880);
  assert.ok(w.history(true));assert.equal(w.current.effectiveCarrier,440);
 });
+
+test("rejected load is not excluded as current work and does not duplicate a durable record",()=>{
+ const l=memory(),s=memory();let n=0;const make=()=>createWorkspaceStorage({local:()=>l,session:()=>s,id:()=>String(++n)});
+ const bad={state:{f:-1}},good={state:{f:432}};
+ make().save(bad);const w=make();assert.deepEqual(w.load(),bad);assert.equal(w.records().length,0);
+ const count=l.length,latest=l.getItem("fw-v2-workspace:2:latest");
+ assert.equal(w.rejectLoaded(),true);assert.equal(l.length,count);assert.equal(l.getItem("fw-v2-workspace:2:latest"),latest);
+ assert.deepEqual(w.records().map(r=>r.data),[bad]);
+ assert.ok(w.save(good));assert.deepEqual(w.records().map(r=>r.data),[bad]);
+ const reopened=make();assert.deepEqual(reopened.load(),good);assert.deepEqual(reopened.records().map(r=>r.data),[bad]);
+});
+test("rejected legacy/session-only data uses the same recovery records without pointer mutation",()=>{
+ const l=memory(),s=memory();let n=0,denied=false;const bad={state:{f:-1}};
+ const make=()=>createWorkspaceStorage({local:()=>({...l,setItem(k,v){if(denied)throw Error("denied");l.setItem(k,v)}}),session:()=>s,id:()=>String(++n)});
+ l.setItem("frequency-warp-v2-workbench:1",JSON.stringify(bad));
+ let w=make();assert.deepEqual(w.load(),bad);denied=true;assert.equal(w.rejectLoaded(),false);assert.deepEqual(w.records().map(r=>r.data),[bad]);
+ denied=false;w=make();assert.deepEqual(w.load(),bad);assert.equal(w.rejectLoaded(),true);assert.equal(l.getItem("fw-v2-workspace:2:latest"),null);
+ const count=l.length;w=make();assert.deepEqual(w.load(),bad);assert.equal(w.rejectLoaded(),true);assert.equal(l.length,count);
+ assert.ok(w.save({state:{f:440}}));assert.deepEqual(w.records().map(r=>r.data),[bad]);assert.equal(l.getItem("frequency-warp-v2-workbench:1"),JSON.stringify(bad));
+});
