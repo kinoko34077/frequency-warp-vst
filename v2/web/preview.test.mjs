@@ -327,7 +327,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const dcBoundary=await page.evaluate(()=>{
   const d=document.querySelector("#curve").getAttribute("d"),s=document.querySelector("#signed-curve").getAttribute("d");
   const first=Number(d.match(/M([^ ]+)/)?.[1]),end=Number(s.match(/L([^ ]+)[^ML]*$/)?.[1]);
-  const graph=document.querySelector("#graph"),x=57+291*440/2400;
+  const graph=document.querySelector("#graph"),v=JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.view,x=57+291*(440-v.xlo)/(v.x-v.xlo);
   return {first,end,x,complete:graph.dataset.curveIncomplete};
  });
  assert.ok(dcBoundary.complete==="false"&&Math.abs(dcBoundary.first-dcBoundary.x)<1e-8&&Math.abs(dcBoundary.end-dcBoundary.x)<1e-8,JSON.stringify(dcBoundary));
