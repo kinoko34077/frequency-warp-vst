@@ -207,7 +207,18 @@ function renderGraph(){
  const n=Math.max(96,Math.min(512,Math.ceil(W*Math.abs(scale))));
  const frequencies=(a,b)=>b<a?[]:Array.from({length:n+1},(_,i)=>i===0?a:i===n?b:fromX(blend(x(a),x(b),i/n)));
  const rate=audioVisual.rate,applied=audioVisual.directDry?null:audioVisual.applied,same=applied&&applied.every((v,i)=>Object.is(v,g.geometryArgs[i]));
- const theory=g.sample(frequencies(start,end),same?rate:0);
+ // A positive affine segment on linear axes, or exact identity on
+ // equal projections, is already determined by its two endpoints.
+ // The same native evaluation must also certify the physical endpoints
+ // if this batch supplies the applied curve. Leave reflection, DC,
+ // Nyquist crossings and curved projections on the existing dense path.
+ const straight=g.linear&&((graphLogX===0&&graphLogY===0)||(graphLogX===graphLogY&&g.s===1&&g.b===0));
+ let theory;
+ if(straight&&end>start){
+  const ends=g.sample([start,end],same?rate:0);
+  if(ends.length===2&&ends.every(p=>Number.isFinite(p.raw)&&p.raw>=0&&p.distance===0&&(!same||!(rate>0)||p.kind===POINT_KIND.mapped)))theory=ends;
+ }
+ if(!theory)theory=g.sample(frequencies(start,end),same?rate:0);
  for(const {f,raw,distance,gain} of theory){
   const point={x:x(f),y:y(raw),out:y(Math.abs(raw)),distance,gain};
   if(prev&&[prev.x,prev.y,point.x,point.y].every(Number.isFinite)){
