@@ -284,6 +284,19 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.mouse.move(g0.x,g0.y);await page.mouse.down();await page.mouse.move(g0.x,g0.y-18,{steps:6});await page.mouse.up();
  const g1=await center("#handle-move");assert.ok(Math.abs(g1.x-g0.x)<1&&Math.abs(g1.y-(g0.y-18))<2,"anchor inverse drag");
  assert.notEqual(await val("#move-hz"),u0);await page.click("#undo");assert.equal(await val("#move-hz"),u0);
+ // Full reciprocal p=1 maps 100→2000, 2000→100. With A=512,
+ // the farthest inversion value from J=1588 is B=2000.
+ await page.click("#goal-link");
+ const b0=await center("#handle-second"),s0=await val("#slope"),move0=await val("#move-hz");
+ const bx=await page.$eval("#handle-second",e=>Number(e.getAttribute("cx")));
+ const fittedView=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.view);
+ assert.ok(Math.abs(bx-(57+291*2000/fittedView.x))<1e-8);
+ await page.mouse.move(b0.x,b0.y);await page.mouse.down();await page.mouse.move(b0.x,b0.y-12,{steps:5});await page.mouse.up();
+ const b1=await center("#handle-second");
+ assert.ok(Math.abs(b1.x-b0.x)<1&&Math.abs(b1.y-(b0.y-12))<2,"nonlinear slope inverse drag");
+ assert.ok(await val("#slope")<s0);assert.equal(await val("#move-hz"),move0);
+ await page.click("#undo");assert.equal(await val("#slope"),s0);
+ await page.click("#undo");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
  for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1365,900]]){
   await page.setViewport({width,height});const overflow=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1?[]:[...document.querySelectorAll("body *")].filter(e=>{const b=e.getBoundingClientRect();return b.width&&b.right>innerWidth+1}).slice(0,12).map(e=>[e.id||e.className?.baseVal||e.className,e.getBoundingClientRect().right]));assert.deepEqual(overflow,[],"general horizontal overflow "+width);
   for(const key of ["a","low","high","anchor","p","q","reflection","decay"]){

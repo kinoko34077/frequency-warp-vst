@@ -164,6 +164,7 @@ function projectionTicks(lo,hi,pixels,spacing,project,axis){
  return selected;
 }
 const criticalFrequency=args=>engine.fw_v2_critical_frequency(...args.slice(0,9));
+const slopeReference=g=>engine.fw_v2_slope_reference(...g.geometryArgs.slice(0,9));
 function fit(){
  const g=state(),x=g.linear?8*g.f:Math.max(g.high,8*g.f);
  // The prepared monotonic intervals determine the image range. No
@@ -315,10 +316,11 @@ function renderGraph(){
  while(points.childElementCount<rows.length)points.append(svg("circle",{r:1.15,class:"point"}));
  while(points.childElementCount>rows.length)points.lastElementChild.remove();
  rows.forEach(({f,y:hz},i)=>{const p=points.children[i];p.setAttribute("visibility",inside(f,hz)?"visible":"hidden");if(inside(f,hz)){p.setAttribute("cx",x(f));p.setAttribute("cy",y(hz));}});
+ const B=!g.linked?slopeReference(g):NaN;
  for(const [id,f,hz,enabled,label] of [
   ["handle-move",g.anchor,g.Q,true,"移動（縦方向）"],
   ["handle-first",g.f,g.target(g.f),g.linked&&g.goalExact,"倍音目標"],
-  ["handle-second",2*g.f,g.target(2*g.f),!g.linked&&g.bEditable,"傾き"]
+  ["handle-second",B,Number.isFinite(B)?g.raw(B):NaN,Number.isFinite(B),"傾き（縦方向）"]
  ]){const h=$(id),visible=enabled&&inside(f,hz);h.setAttribute("visibility",visible?"visible":"hidden");h.tabIndex=visible?0:-1;
   const mark=$("mark-"+id.slice(7));mark.setAttribute("visibility",visible?"visible":"hidden");
   if(visible){for(const el of [h,mark]){el.setAttribute("cx",x(f));el.setAttribute("cy",y(hz));}}
@@ -454,7 +456,7 @@ function graphStart(e){
  graphPointers.set(e.pointerId,p);$("graph").setPointerCapture(e.pointerId);
  if(graphPointers.size===1){
   const index=target==="handle-first"?0:target==="handle-second"?1:target==="handle-move"?2:-1;
-  if(index>=0){if(!begin("graph")){graphPointers.delete(e.pointerId);return;}graphGesture={kind:"edit",id:e.pointerId,index,initial:state(),view:{...view},start:p};}
+  if(index>=0){if(!begin("graph")){graphPointers.delete(e.pointerId);return;}const initial=state();graphGesture={kind:"edit",id:e.pointerId,index,initial,B:index===1?slopeReference(initial):NaN,view:{...view},start:p};}
   else graphGesture={kind:"pan",id:e.pointerId,view:{...view},start:p};
  }else{
   if(graphGesture?.kind==="edit")cancel("graph");
@@ -483,7 +485,7 @@ function graphMove(e){
  if(q.kind==="pinch"){if(!pinchFrame)pinchFrame=requestAnimationFrame(()=>{pinchFrame=0;pinchFrom(q);});return;}
  if(q.kind==="pan"){panFrom(q,p);return;}
  if(q.kind!=="edit"||e.pointerId!==q.id)return;
- const g=q.initial,f=q.index===2?g.anchor:(q.index+1)*g.f,y=q.index===2?g.Q:g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
+ const g=q.initial,f=q.index===2?g.anchor:q.index===1?q.B:g.f,y=q.index===2?g.Q:q.index===1?g.raw(f):g.target(f),dx=fromX(px(f,q.view)+p.x-q.start.x,q.view)-f,dy=fromY(py(y,q.view)+p.y-q.start.y,q.view)-y;
  if(q.index===2){workbench.dispatch({type:"edit",key:"move",value:g.move+dy},"graph",g);showMoveOutcome();}
  else if(g.linked&&g.goalExact){
   const mx=p.x-q.start.x,my=q.start.y-p.y;
@@ -491,7 +493,10 @@ function graphMove(e){
   const sy=my&&dy?my/dy:graphLogY===0?H/(q.view.hi-q.view.lo):1/(fromY(py(y,q.view)-1,q.view)-y);
   if(sx>0&&sy>0)workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx,sy}),"graph",g);
  }
- else workbench.dispatch({type:"edit",key:"s",value:g.s+dy/(2*g.f-g.anchor||g.f)},"graph",g);
+ else if(q.index===1&&Number.isFinite(f)){
+  const slope=engine.fw_v2_slope_for_target(f,y+dy,...g.geometryArgs.slice(0,9));
+  if(Number.isFinite(slope))workbench.dispatch({type:"edit",key:"s",value:slope},"graph",g);
+ }
 }
 function graphEnd(e,abort=false){
  if(!graphPointers.has(e.pointerId))return;
@@ -511,7 +516,12 @@ function graphKeys(e,index){
  else if(g.linked&&g.goalExact){
   if(vertical&&g.n===0)return;
   step(vertical?"v":"f",dir*(vertical&&g.n<0?-1:1));
- }else if(vertical)step("s",dir);
+ }else if(index===1&&vertical){
+  const f=slopeReference(g);
+  if(!Number.isFinite(f))return;
+  const y=g.raw(f),next=engine.fw_v2_slope_for_target(f,fromY(py(y)-dir),...g.geometryArgs.slice(0,9));
+  if(Number.isFinite(next)&&next!==g.s)step("s",Math.sign(next-g.s));
+ }
 }
 async function boot(){
  const r=await fetch(new URL("./dsp_core.wasm",import.meta.url));if(!r.ok)throw Error("WASM "+r.status);const dspBytes=await r.arrayBuffer();engine=(await WebAssembly.instantiate(dspBytes,{})).instance.exports;
