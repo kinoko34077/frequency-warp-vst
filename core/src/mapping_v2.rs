@@ -146,6 +146,9 @@ impl Geometry{
         Ok(result)
     }
     pub fn spec(self)->Spec{self.spec}
+    /// I(A), before the signed shift. Stretch leaves this reference fixed.
+    /// Read the already prepared value; no hypothetical zero-shift geometry.
+    pub fn anchor_before_shift(self)->f64{self.anchor_mapped}
     pub fn is_identity(self)->bool{self.spec.invert==0.0&&self.spec.slope==1.0&&self.spec.shift==0.0}
     pub fn raw_hz(self,f:f64)->Result<f64,Error>{
         let mapped=if f==self.spec.anchor{self.anchor_mapped}else{finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)?};
@@ -237,6 +240,23 @@ mod tests{
    for k in 1..=32{let x=f*k as f64;approx(g.raw_hz(x).unwrap(),(n+(k-1) as f64*m)*v);approx(g.raw_hz(x).unwrap(),affine_hz(x,s,b).unwrap());}
   }
   for p in [0.,0.5,1.]{for q in [0.,0.5,1.]{let g=Geometry::new(Spec{curvature:p,shift_curvature:q,..spec()}).unwrap();assert!(g.is_identity());for f in [0.001,350.,20000.]{assert_eq!(g.raw_hz(f).unwrap(),f);}}}
+ }
+ #[test]fn prepared_reference_is_independent_of_shift_and_slope(){
+  for mode in [Progression::FoldHigh,Progression::FoldLow,Progression::Blend,Progression::Reciprocal]{
+   for anchor in [350.,1200.]{
+    for q in [0.,0.5,1.]{
+     let s=Spec{low:100.,high:1000.,anchor,curvature:0.5,invert:0.4,mode,slope:0.8,shift_curvature:q,shift:0.125};
+     let g=Geometry::new(s).unwrap();
+     let zero=Geometry::new(Spec{shift:0.,..s}).unwrap();
+     approx(g.anchor_before_shift(),zero.raw_hz(anchor).unwrap());
+     approx(g.raw_hz(anchor).unwrap(),signed_shift(g.anchor_before_shift(),anchor,q,s.shift).unwrap());
+    }
+   }
+  }
+  // The reference is defined by inversion, not by a cancellation-prone
+  // affine offset at a large slope.
+  let g=Geometry::new(Spec{anchor:350.,slope:1e16,shift_curvature:1.,shift:0.,..spec()}).unwrap();
+  assert_eq!(g.anchor_before_shift(),350.);
  }
  #[test]fn inversion_and_independent_shift_curvature(){
   for p in [0.,0.5,1.]{

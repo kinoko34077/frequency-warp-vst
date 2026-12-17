@@ -187,6 +187,11 @@ mod direct_tests {
 pub extern "C" fn fw_v2_general_raw(f:f64,low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
     prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).and_then(|g|g.raw_hz(f).ok()).unwrap_or(f64::NAN)
 }
+/// The unshifted reference belongs to the same validated prepared geometry.
+#[no_mangle]
+pub extern "C" fn fw_v2_anchor_before_shift(low:f64,high:f64,p:f64,a:f64,mode:u32,anchor:f64,slope:f64,q:f64,u:f64)->f64{
+    prepared_geometry(low,high,p,a,mode,anchor,slope,q,u).map(Geometry::anchor_before_shift).unwrap_or(f64::NAN)
+}
 #[no_mangle]
 pub extern "C" fn fw_v2_signed_shift(y:f64,r:f64,q:f64,u:f64)->f64{
     frequency_warp_core::mapping_v2::signed_shift(y,r,q,u).unwrap_or(f64::NAN)
@@ -289,4 +294,19 @@ pub extern "C" fn fw_v2_batch_evaluate(count:u32,low:f64,high:f64,p:f64,a:f64,mo
 #[no_mangle]
 pub extern "C" fn fw_v2_invert_reference(low:f64,high:f64,p:f64,a:f64,mode:u32)->f64{
     frequency_warp_core::warp_invert_reference_frequency(low,high,p,a,mode)
+}
+
+#[cfg(test)]
+mod prepared_reference_tests {
+ use super::*;
+ #[test] fn reference_lookup_keeps_the_actual_geometry_prepared(){
+  let (l,h,p,a,mode,anchor,s,q,u)=(100.,1000.,0.5,0.4,3,350.,0.8,0.5,0.125);
+  let actual=fw_v2_general_raw(anchor,l,h,p,a,mode,anchor,s,q,u);
+  let before=PREPARED.with(|slot|slot.get().unwrap().0);
+  let j=fw_v2_anchor_before_shift(l,h,p,a,mode,anchor,s,q,u);
+  assert!(j.is_finite()&&actual.is_finite());
+  assert_eq!(PREPARED.with(|slot|slot.get().unwrap().0),before);
+  assert!((fw_v2_signed_shift(j,anchor,q,u)-actual).abs()<1e-9);
+  assert!(fw_v2_anchor_before_shift(h,l,p,a,mode,anchor,s,q,u).is_nan());
+ }
 }
