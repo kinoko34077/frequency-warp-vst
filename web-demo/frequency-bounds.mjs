@@ -31,3 +31,21 @@ export function reconcileFrequencyBounds({low,high,cap,changed="",min=0.001}){
   }
   return Object.freeze({low:L,high:H});
 }
+
+/** Find the last accepted finite input towards a rejected endpoint.
+ * The caller supplies an accepted origin and its result; acceptance must
+ * be contiguous along this direction. IEEE-754 ordered bits avoid a fixed
+ * relative step or exponent-dependent iteration count. */
+export function lastAcceptedFloat(from,to,initial,accept){
+ if(!Number.isFinite(from)||!Number.isFinite(to))throw RangeError("finite boundary required");
+ if(from===to)return initial;
+ const bytes=new DataView(new ArrayBuffer(8)),sign=1n<<63n,mask=(sign<<1n)-1n;
+ const ordered=x=>{bytes.setFloat64(0,x);const b=bytes.getBigUint64(0);return b&sign?mask^b:b^sign;};
+ const value=k=>{bytes.setBigUint64(0,k&sign?k^sign:mask^k);return bytes.getFloat64(0);};
+ let good=ordered(from),bad=ordered(to),best=initial;
+ while((good>bad?good-bad:bad-good)>1n){
+  const mid=(good+bad)/2n,result=accept(value(mid));
+  if(result!==null){good=mid;best=result;}else bad=mid;
+ }
+ return best;
+}
