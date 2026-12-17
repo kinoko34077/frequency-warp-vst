@@ -85,7 +85,8 @@ function showMoveOutcome(){
  if(!label)return;
  const limited=!!outcome?.limited;
  root.dataset.limited=String(limited);
- label.textContent=limited?"移動・限界":configs.move[1];
+ const text=limited?"移動・限界":configs.move[1];
+ if(label.textContent!==text)label.textContent=text;
  label.title=limited?"要求 "+fmt(outcome.requested)+" Hz → 実値 "+fmt(outcome.applied)+" Hz":"";
 }
 function propose(key,value){const ok=workbench.dispatch({type:"edit",key,value},key);showMoveOutcome();return ok;}
@@ -110,7 +111,7 @@ function setFold(key,closed){
 function reset(k){if(workbench.owner!==null)return;if(k){const d=resolve(engine,initialState());if(propose(k,d[k])){spans[k]=[...defaultsSpans[k]];if(k in snaps)snaps[k]=true;controls[k].refresh();save();}}else{for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});}}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
 function discardHiddenDrafts(){for(const k of keys)if($(k+"-control").closest("[hidden]"))controls[k]?.discard();}
-function history(back){if(workbench.owner!==null)return;if(workbench.history(back)){discardHiddenDrafts();const root=$("move-control"),label=root.querySelector(".param-label");root.dataset.limited="false";if(label){label.textContent=configs.move[1];label.title="";}}}
+function history(back){if(workbench.owner!==null)return;if(workbench.history(back))discardHiddenDrafts();}
 const ns="http://www.w3.org/2000/svg",svg=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;return e;};
 const X=57,Y=10,W=291;let H=291;
 function fitGraphBox(){
@@ -431,7 +432,7 @@ function render(){
  const g=state(),carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;
  for(const k of keys){bindings[k].setCanonical(k==="carrier"&&carrierLocked?g.effectiveCarrier:g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
  if($("equation").closest("details").open)$("equation").textContent=!g.linear?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+compactNumber(g.s,{fixed:true})+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
- discardHiddenDrafts();
+ discardHiddenDrafts();showMoveOutcome();
  $("inversion-mode").value=String(g.mode);$("outside-mode").value=String(g.outside);
  for(const k of ["ring","carrierLink","crusher"])$(k==="carrierLink"?"carrier-link":k+"-enabled").checked=!!g[k];
  controls.carrier.setLocked(carrierLocked);$("carrier-effective").textContent=g.carrierLink?(carrierLocked?"連動":"基準なし"):"";
