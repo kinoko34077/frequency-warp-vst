@@ -134,6 +134,65 @@ pub extern "C" fn warp_translate_frequency_anchored(f:f64,anchor:f64,pivot:f64,s
     translate_frequency_anchored(f,anchor,pivot,slope,reference,p,shift)
 }
 
+// Distances in the two exact endpoint scales. Unlike f/L, neither Hz
+// differences nor log differences require an unbounded intermediate.
+// Near adjacent floats log1p preserves the distance lost by ln(hi/lo).
+fn log_distance(lo:f64,hi:f64)->f64{
+    let delta=hi-lo;
+    if delta<=lo{return (delta/lo).ln_1p()}
+    let ratio=hi/lo;
+    if ratio.is_finite(){ratio.ln()}else{hi.ln()-lo.ln()}
+}
+fn scale_log(f:f64,delta:f64)->f64{
+    if delta.abs()<0.5{return f.mul_add(delta.exp_m1(),f)}
+    let factor=delta.exp();
+    let direct=f*factor;
+    if factor.is_normal()&&direct.is_finite()&&direct>0.0{direct}else{(f.ln()+delta).exp()}
+}
+fn endpoint_distance(lo:f64,hi:f64,p:f64)->f64{
+    if p==0.0{log_distance(lo,hi)}else{hi-lo}
+}
+fn endpoint_travel(f:f64,delta:f64,p:f64)->f64{
+    if p==0.0{scale_log(f,delta)}else{f+delta}
+}
+fn endpoint_fraction(s:Settings,t:f64)->f64{
+    if t==0.0{return s.low}
+    if t==1.0{return s.high}
+    let d=endpoint_distance(s.low,s.high,s.curvature);
+    // Start at the nearer endpoint, avoiding loss of the small remainder.
+    let y=if t<=0.5{endpoint_travel(s.low,t*d,s.curvature)}
+        else{endpoint_travel(s.high,-(1.0-t)*d,s.curvature)};
+    y.clamp(s.low,s.high)
+}
+fn endpoint_invert(f:f64,s:Settings)->f64{
+    let (l,h,p,a)=(s.low,s.high,s.curvature,s.invert);
+    let left=endpoint_distance(l,f,p);
+    let right=endpoint_distance(f,h,p);
+    let full=if f==l{h}else if f==h{l}else{endpoint_travel(l,right,p).clamp(l,h)};
+    if a==1.0{return full}
+    let y=match s.mode{
+        Progression::Blend=>(1.0-a)*f+a*full,
+        Progression::Reciprocal=>{
+            let delta=if full>=f{log_distance(f,full)}else{-log_distance(full,f)};
+            scale_log(f,a*delta)
+        },
+        Progression::FoldHigh|Progression::FoldLow=>{
+            let shift=a*endpoint_distance(l,h,p);
+            // a is at most one full interval: at most one reflection.
+            // No 2D period, modulo, or subtracting nearly equal absolute
+            // coordinates to obtain a short distance.
+            if matches!(s.mode,Progression::FoldHigh){
+                if shift<=right{endpoint_travel(f,shift,p)}
+                else{endpoint_travel(h,-(shift-right),p)}
+            }else if shift<=left{endpoint_travel(f,-shift,p)}
+            else{endpoint_travel(l,shift-left,p)}
+        }
+    };
+    // Every interpolation/reflection is mathematically within [L,H].
+    // Correct only floating point rounding at the theoretical endpoints.
+    y.clamp(l,h)
+}
+
 /// Research mapping is *only* defined for positive frequencies in [L,H].
 pub fn map_frequency(f: f64, s: Settings) -> Result<f64, &'static str> {
     if !s.low.is_finite() || !s.high.is_finite() || s.low <= 0.0 || s.high <= s.low
@@ -142,6 +201,7 @@ pub fn map_frequency(f: f64, s: Settings) -> Result<f64, &'static str> {
         return Err("invalid frequency or mapping domain");
     }
     if s.invert == 0.0 { return Ok(f); }
+    if s.curvature==0.0||s.curvature==1.0{return Ok(endpoint_invert(f,s))}
     let x = coordinate(f, s.low, s.curvature);
     let d = coordinate(s.high, s.low, s.curvature);
     let result = match s.mode {
@@ -170,13 +230,14 @@ pub fn map_frequency(f: f64, s: Settings) -> Result<f64, &'static str> {
 pub fn fold_frequency(s:Settings)->Option<f64>{
     if !s.low.is_finite() || !s.high.is_finite() || s.low<=0.0 || s.high<=s.low
        || !(0.0..=1.0).contains(&s.curvature) || !(0.0..=1.0).contains(&s.invert) {return None;}
-    let x=coordinate(s.high,s.low,s.curvature);
-    let location=match s.mode{
-        Progression::FoldHigh=>(1.0-s.invert)*x,
-        Progression::FoldLow=>s.invert*x,
+    let t=match s.mode{
+        Progression::FoldHigh=>1.0-s.invert,
+        Progression::FoldLow=>s.invert,
         Progression::Blend | Progression::Reciprocal=>return None,
     };
-    Some(inverse_coordinate(location,s.low,s.curvature).clamp(s.low,s.high))
+    if s.curvature==0.0||s.curvature==1.0{return Some(endpoint_fraction(s,t))}
+    let x=coordinate(s.high,s.low,s.curvature);
+    Some(inverse_coordinate(t*x,s.low,s.curvature).clamp(s.low,s.high))
 }
 #[no_mangle]
 pub extern "C" fn warp_fold_frequency(low:f64,high:f64,p:f64,invert:f64,mode:u32)->f64{
@@ -193,6 +254,8 @@ pub extern "C" fn warp_invert_reference_frequency(low:f64,high:f64,p:f64,a:f64,m
     if !(low>0.0&&high>low&&p.is_finite()&&(0.0..=1.0).contains(&p)
         &&a.is_finite()&&(0.0..=1.0).contains(&a)){return f64::NAN;}
     if mode==3{
+        if !low.is_finite()||!high.is_finite(){return f64::NAN}
+        if p==0.0||p==1.0{return endpoint_fraction(Settings{low,high,curvature:p,invert:a,mode:Progression::Reciprocal,quality:0},0.5)}
         let d=coordinate(high,low,p);
         return inverse_coordinate(d*0.5,low,p);
     }
@@ -539,6 +602,53 @@ mod tests {
             hz+=step;
         }
         (best.0,best.1.sqrt())
+    }
+    #[test]
+    fn finite_endpoint_scales_do_not_require_a_finite_ratio_or_period(){
+        let modes=[Progression::FoldHigh,Progression::FoldLow,Progression::Blend,Progression::Reciprocal];
+        for p in [0.,1.]{
+            for mode in modes{
+                let s=Settings{low:0.001,high:f64::MAX,curvature:p,invert:1.,mode,quality:0};
+                assert_eq!(map_frequency(s.low,s).unwrap(),s.high);
+                assert_eq!(map_frequency(s.high,s).unwrap(),s.low);
+                let f=1e155;
+                let expected=if p==0.0{(s.high/f)*s.low}else{s.high-f+s.low};
+                let y=map_frequency(f,s).unwrap();
+                assert!((y/expected-1.).abs()<5e-13,"p={p} y={y} expected={expected}");
+                for a in [0.25,0.5,0.75]{
+                    let y=map_frequency(f,Settings{invert:a,..s}).unwrap();
+                    assert!(y.is_finite()&&y>=s.low&&y<=s.high);
+                }
+            }
+            let center=warp_invert_reference_frequency(0.001,f64::MAX,p,0.5,3);
+            let expected=if p==0.0{0.001_f64.sqrt()*f64::MAX.sqrt()}else{f64::MAX*0.5};
+            assert!((center/expected-1.).abs()<5e-13);
+            let l=1e300_f64;let h=f64::from_bits(l.to_bits()+1);
+            for mode in modes{
+                let s=Settings{low:l,high:h,curvature:p,invert:1.,mode,quality:0};
+                assert_eq!(map_frequency(l,s).unwrap(),h);
+                assert_eq!(map_frequency(h,s).unwrap(),l);
+                let y=map_frequency(l,Settings{invert:0.5,..s}).unwrap();
+                assert!(y>=l&&y<=h);
+            }
+            let tiny=f64::from_bits(1);let h=1e-200;
+            let s=Settings{low:tiny,high:h,curvature:p,invert:1.,mode:Progression::Reciprocal,quality:0};
+            assert_eq!(map_frequency(tiny,s).unwrap(),h);
+            assert_eq!(map_frequency(h,s).unwrap(),tiny);
+        }
+        // A true fold and its marker agree, including an enormous period.
+        for p in [0.,1.]{
+            for mode in [Progression::FoldHigh,Progression::FoldLow]{
+                let s=Settings{low:0.001,high:f64::MAX,curvature:p,invert:0.25,mode,quality:0};
+                let hinge=fold_frequency(s).unwrap();
+                let y=map_frequency(hinge,s).unwrap();
+                let expected=if matches!(mode,Progression::FoldHigh){s.high}else{s.low};
+                // Linear/log travel can be ill-conditioned near a fold
+                // with an extreme ratio: compare in the underlying scale.
+                let error=endpoint_distance(y.min(expected),y.max(expected),p);
+                assert!(error<=1e-12*endpoint_distance(s.low,s.high,p),"p={p} {mode:?} {y}");
+            }
+        }
     }
     #[test]
     fn exact_curve() {
