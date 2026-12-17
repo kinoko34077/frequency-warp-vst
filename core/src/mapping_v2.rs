@@ -1,7 +1,7 @@
 //! Candidate v2 geometry (#397 / #386 D1): one native/WASM mathematical
 //! owner, no second audio processor. Legacy mapping and DSP entrypoints are
 //! unchanged. Raw signed targets are not claims of realizable audio.
-use super::{fold_frequency,map_frequency,reflection,Progression,Settings};
+use super::{inversion_critical_frequency,map_frequency,reflection,Progression,Settings};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Error { Domain, NumericRange, Boundary }
@@ -112,7 +112,7 @@ impl Spec{
 pub struct Geometry{
     spec:Spec,
     anchor_mapped:f64,
-    hinge:Option<(f64,f64)>,
+    critical:Option<(f64,f64)>,
 }
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct RawPoint{pub signed_hz:f64,pub fold_distance_hz:f64,pub negative_distance_hz:f64}
@@ -139,11 +139,11 @@ impl Geometry{
             else if spec.anchor<edge{spec.anchor+(mapped-edge)}
             else{mapped+(spec.anchor-edge)})?;
         if !positive(anchor_mapped){return Err(Error::NumericRange)}
-        let mut result=Self{spec,anchor_mapped,hinge:None};
-        if spec.invert>0.0{
-            if let Some(f)=fold_frequency(settings){result.hinge=Some((f,result.raw_hz(f)?));}
-        }
-        // Reject a nonrepresentable endpoint instead of silently clipping.
+        let mut result=Self{spec,anchor_mapped,critical:None};
+        // Stretch and signed shift are monotone (possibly reversed by
+        // slope), so the inversion stage determines the turning points.
+        // Validate the actual interior extremum as well as the endpoints.
+        if let Some(f)=inversion_critical_frequency(settings){result.critical=Some((f,result.raw_hz(f)?));}
         result.raw_hz(spec.low)?;result.raw_hz(spec.high)?;
         Ok(result)
     }
@@ -165,7 +165,7 @@ impl Geometry{
     }
     pub fn point(self,f:f64)->Result<RawPoint,Error>{
         let signed_hz=self.raw_hz(f)?;
-        let fold_distance_hz=match self.hinge{
+        let fold_distance_hz=match self.critical{
             Some((hinge,target)) if matches!(self.spec.mode,Progression::FoldHigh)&&f>hinge||matches!(self.spec.mode,Progression::FoldLow)&&f<hinge=>finite((signed_hz-target).abs())?,
             _=>0.0
         };
@@ -207,6 +207,17 @@ mod tests{
  fn approx(a:f64,b:f64){assert!((a-b).abs()<=1e-9*b.abs().max(1.0),"{a} != {b}")}
  fn spec()->Spec{Spec{low:0.001,high:20000.,curvature:0.5,invert:0.,mode:Progression::Reciprocal,anchor:350.,slope:1.,shift_curvature:0.5,shift:0.}}
  fn boundary()->Boundary{Boundary{sample_rate:48000.,outside:Outside::Pass,reflection:1.,decay:0.}}
+ #[test]fn nonfold_extrema_are_validated_before_a_geometry_can_be_used(){
+  for (mode,p,center) in [(Progression::Reciprocal,1.,50.5),(Progression::Blend,0.,10.)]{
+   let s=Spec{low:1.,high:100.,anchor:1.,curvature:p,invert:0.5,mode,slope:1e307,shift_curvature:1.,shift:0.};
+   assert!(matches!(Geometry::new(s),Err(Error::NumericRange)),"{mode:?}");
+   let valid=Geometry::new(Spec{slope:1e305,..s}).unwrap();
+   assert!(valid.raw_hz(1.).unwrap().is_finite());
+   assert!(valid.raw_hz(100.).unwrap().is_finite());
+   assert!(valid.raw_hz(center).unwrap().is_finite());
+   assert_eq!(valid.point(center).unwrap().fold_distance_hz,0.);
+  }
+ }
  #[test]fn signed_shift_independent_coordinate_oracle(){
   for y in [-1000.0_f64,-25.,-0.001,0.,0.001,25.,1000.]{
    for q in [0.125,0.5,0.75,1.]{
