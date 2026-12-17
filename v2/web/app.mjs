@@ -59,7 +59,7 @@ const storage=createWorkspaceStorage({onStatus:status=>{
 }});
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
 function savedUnit(raw,k){const units=configs[k][4],unit=raw?.units?.[k]??(k==="move"?raw?.units?.b:undefined);return units.includes(unit)?unit:k!=="f"&&k!=="v"&&units.includes("hz")?"hz":units[0];}
-function savedProjection(raw,k){const p=raw?.railProjections?.[k]??(k==="move"?raw?.railProjections?.b:undefined);return p==="pitch"||p==="linear"?p:savedUnit(raw,k)==="note"||savedUnit(raw,k)==="signedNote"?"pitch":"linear";}
+function savedProjection(raw,k){const p=raw?.railProjections?.[k]??(k==="move"?raw?.railProjections?.b:undefined);return p==="pitch"||p==="linear"||p==="samples"&&k==="rate"?p:savedUnit(raw,k)==="samples"?"samples":savedUnit(raw,k)==="note"||savedUnit(raw,k)==="signedNote"?"pitch":"linear";}
 function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),railProjections:Object.fromEntries(keys.filter(k=>bindings[k]?.descriptor.rail.getProjection).map(k=>[k,bindings[k].descriptor.rail.getProjection()])),tuning,processingEngine,tableCount,displayDigits,graphLogX,graphLogY,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden},geometryDetails:!$("general-fields").hidden};}
 function save(){if(workbench.owner!==null)return;storage.save({state:state().model,...viewSnapshot()});}
 function loadView(raw){
@@ -459,7 +459,7 @@ async function boot(){
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:()=>{for(const k of keys){const c=configs[k];if(!c[4].some(u=>u==="note"||u==="signedNote"))continue;const before=spans[k],next=extendFrequencySpan(before,state()[k],c[2],c[3]);if(next!==before){spans[k]=next;controls[k]?.refresh();}}save();}});
  for(const key of keys){
   const [id,,min,max,units]=configs[key];
-  const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key)});
+  const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key),sampleRate:key==="rate"?()=>contextRate??NaN:null});
   bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,sampleRate:key==="rate"?()=>contextRate??NaN:null,defaultValue:state()[key]}),{initialUnit:savedUnit(restored?raw:null,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});

@@ -59,7 +59,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   if(!draft)return "";
   if((draft.unit==="note"||draft.unit==="signedNote")&&draft.reference!==(d.reference?.()??440))
    return "基準 A4 が "+compactNumber(draft.reference)+" Hz から "+compactNumber(d.reference?.()??440)+" Hz に変更。取消して再編集してください";
-  if(draft.unit==="samples"&&!Object.is(draft.sampleRate,d.sampleRate?.()))return "音源のサンプルレートが変わりました。取消して再編集してください";
+  if((draft.unit==="samples"||draft.unit==="percent"&&draft.projection==="samples")&&!Object.is(draft.sampleRate,d.sampleRate?.()))return "音源のサンプルレートが変わりました。取消して再編集してください";
   if(draft.unit==="percent"&&(draft.span.some((n,i)=>n!==getSpan()[i])||draft.projection!==rail.getProjection?.()))return "操作範囲・尺度が変わりました。取消して再編集してください";
   if(!Object.is(draft.basis,getDraftBasis())||!Object.is(draft.value,binding.value))
    return "編集中に関連値が変更されました（開始時 "+draft.initial+"）。取消して再編集してください";
@@ -108,11 +108,11 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   slider.setAttribute("aria-valuetext",viewValue(binding.unit)+ (outside?"（レール範囲外）":""));
   snapButton.disabled=!snapPolicyForUnit(d,binding.unit)?.enabled;
   snapButton.setAttribute("aria-pressed",String(!snapButton.disabled&&getSnap()));
-  const projection=rail.getProjection?.();root.dataset.projection=projection??"linear";slider.title=(projection==="pitch"?"音高尺度（対数）":"線形尺度")+" · "+spanLabel(getSpan())+(outside?"・指定値は範囲外（保持）":"");
+  const projection=rail.getProjection?.(),projectionLabel=projection==="pitch"?"音高尺度（対数）":projection==="samples"?"サンプル間隔尺度（対数、0は保持）":"線形尺度";root.dataset.projection=projection??"linear";slider.title=projectionLabel+" · "+spanLabel(getSpan())+(outside?"・指定値は範囲外（保持）":"");
   for(const {field,unit} of fields){
    field.dataset.canonicalValue=String(binding.value);
    field.dataset.activeUnit=String(unit===binding.unit);
-   field.style.textDecoration=unit===binding.unit&&views.length>1?"underline":"";if(unit==="percent")field.title="レール位置（"+(projection==="pitch"?"音高尺度":"線形尺度")+"）。ダブルタップで編集";
+   field.style.textDecoration=unit===binding.unit&&views.length>1?"underline":"";if(unit==="percent")field.title="レール位置（"+projectionLabel+"）。ダブルタップで編集";
    if(field.readOnly)field.value=viewValue(unit);
   }
   if(drafts.size)showDraftMessage();
