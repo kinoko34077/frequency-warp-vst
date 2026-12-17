@@ -7,7 +7,7 @@ import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
-import {graphAxisCoordinate,graphAxisInverse} from "../graph.mjs";
+import {graphPitchAxisCoordinate,graphPitchAxisInverse,graphPitchTicks} from "../graph.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[20,2000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],carrier:[0,2000],bits:[2,16],rate:[0,48000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
@@ -36,7 +36,7 @@ const keys=Object.keys(configs),bindings={},controls={};
 const snaps=Object.fromEntries(keys.filter(k=>configs[k][4].includes("percent")).map(k=>[k,true]));
 const defaultView=Object.freeze({xlo:0,x:2400,lo:-600,hi:2400});
 let audition=null,engine,workbench,view={...defaultView},wheel=null,graphGesture=null;
-let tuning=440,processingEngine=1,tableCount=9,displayDigits=2,graphLog=0,harmonicFirst=1,stripGesture=null,contextRate=null;
+let tuning=440,processingEngine=1,tableCount=9,displayDigits=2,graphLogX=0,graphLogY=0,harmonicFirst=1,stripGesture=null,contextRate=null;
 let audioVisual={rate:0,applied:null,mode:"wet",phase:"idle",directDry:false},audioVisualRevision=0;
 const fmt=x=>compactNumber(x,{digits:displayDigits}),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const state=()=>workbench.current;
@@ -60,12 +60,14 @@ const storage=createWorkspaceStorage({onStatus:status=>{
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
 function savedUnit(raw,k){const units=configs[k][4],unit=raw?.units?.[k]??(k==="move"?raw?.units?.b:undefined);return units.includes(unit)?unit:k!=="f"&&k!=="v"&&units.includes("hz")?"hz":units[0];}
 function savedProjection(raw,k){const p=raw?.railProjections?.[k]??(k==="move"?raw?.railProjections?.b:undefined);return p==="pitch"||p==="linear"?p:savedUnit(raw,k)==="note"||savedUnit(raw,k)==="signedNote"?"pitch":"linear";}
-function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),railProjections:Object.fromEntries(keys.filter(k=>bindings[k]?.descriptor.rail.getProjection).map(k=>[k,bindings[k].descriptor.rail.getProjection()])),tuning,processingEngine,tableCount,displayDigits,graphLog,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden},geometryDetails:!$("general-fields").hidden};}
+function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),railProjections:Object.fromEntries(keys.filter(k=>bindings[k]?.descriptor.rail.getProjection).map(k=>[k,bindings[k].descriptor.rail.getProjection()])),tuning,processingEngine,tableCount,displayDigits,graphLogX,graphLogY,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden},geometryDetails:!$("general-fields").hidden};}
 function save(){if(workbench.owner!==null)return;storage.save({state:state().model,...viewSnapshot()});}
 function loadView(raw){
  tuning=Number.isFinite(raw?.tuning)&&raw.tuning>0?raw.tuning:440;
  $("tuning").value=compactNumber(tuning,{digits:3});
- graphLog=Number.isFinite(raw?.graphLog)?clamp(raw.graphLog,0,1):0;$("graph-log").value=String(graphLog*100);
+ const axisScale=value=>Number.isFinite(value)?clamp(value,0,1):0;
+ graphLogX=axisScale(raw?.graphLogX??raw?.graphLog);graphLogY=axisScale(raw?.graphLogY??raw?.graphLog);
+ $("graph-log").value=String(graphLogX*100);$("graph-log-y").value=String(graphLogY*100);
  harmonicFirst=Number.isFinite(raw?.harmonicFirst)?clamp(raw.harmonicFirst,1,Number.MAX_SAFE_INTEGER-16):1;
  for(const key of ["mapping","goal"])setFold(key,!!raw?.folded?.[key]);
  setGeometryDetails(raw?.geometryDetails??!!raw?.state?.manual?.geometry);
@@ -119,20 +121,27 @@ function positionAxisButtons(){
   el.style.top=axis==="x"?"calc(100% - 13px)":"clamp(13px, "+((v.y-rect.top)/Math.max(1,rect.height)*100)+"%, calc(100% - 13px))";
  };
  pos("zoom-y-in",X,Y,"y");pos("zoom-y-out",X,Y+H,"y");pos("zoom-out",X,Y+H,"x");pos("zoom-in",X+W,Y+H,"x");
+ pos("graph-scale-x",X+W/2,Y+H,"x");pos("graph-scale-y",X,Y+H/2,"y");
+ // Reuse the existing axis margins. Leave room for both endpoint buttons.
+ $("graph-scale-x").style.width=Math.max(24,Math.min(108,Math.abs(W*m.a)-35))+"px";
+ $("graph-scale-y").style.width=Math.max(24,Math.min(108,Math.abs(H*m.d)-35))+"px";
 }
-const coord=f=>graphAxisCoordinate(f,2000,graphLog),hz=z=>graphAxisInverse(z,2000,graphLog);
+const axisAmount=axis=>axis==="x"?graphLogX:graphLogY;
+const coord=(f,axis)=>graphPitchAxisCoordinate(f,axisAmount(axis)),hz=(z,axis)=>graphPitchAxisInverse(z,axisAmount(axis));
 const blend=(a,b,t)=>a+(b-a)*t;
-const px=(x,v=view)=>X+W*(coord(x)-coord(v.xlo))/(coord(v.x)-coord(v.xlo));
-const py=(y,v=view)=>Y+H*(coord(v.hi)-coord(y))/(coord(v.hi)-coord(v.lo));
-const fromX=(x,v=view)=>hz(blend(coord(v.xlo),coord(v.x),(x-X)/W));
-const fromY=(y,v=view)=>hz(blend(coord(v.hi),coord(v.lo),(y-Y)/H));
+const px=(x,v=view)=>X+W*(coord(x,"x")-coord(v.xlo,"x"))/(coord(v.x,"x")-coord(v.xlo,"x"));
+const py=(y,v=view)=>Y+H*(coord(v.hi,"y")-coord(y,"y"))/(coord(v.hi,"y")-coord(v.lo,"y"));
+const fromX=(x,v=view)=>hz(blend(coord(v.xlo,"x"),coord(v.x,"x"),(x-X)/W),"x");
+const fromY=(y,v=view)=>hz(blend(coord(v.hi,"y"),coord(v.lo,"y"),(y-Y)/H),"y");
 function axisExtent(v,axis,scale,anchor=.5){
- const [a,b]=axis==="x"?[coord(v.xlo),coord(v.x)]:[coord(v.lo),coord(v.hi)],width=(b-a)*scale;
+ const [a,b]=axis==="x"?[coord(v.xlo,axis),coord(v.x,axis)]:[coord(v.lo,axis),coord(v.hi,axis)],width=(b-a)*scale;
  const start=blend(a,b,anchor)-width*anchor,lo=axis==="x"?Math.max(0,start):start;
- return [hz(lo),hz(lo+width)];
+ return [hz(lo,axis),hz(lo+width,axis)];
 }
-function projectionTicks(lo,hi,pixels,spacing,project){
- if(graphLog===0)return niceHzTicks(lo,hi,pixels,spacing);
+function projectionTicks(lo,hi,pixels,spacing,project,axis){
+ const amount=axisAmount(axis);
+ if(amount===0)return niceHzTicks(lo,hi,pixels,spacing);
+ if(amount===1)return graphPitchTicks(lo,hi,pixels,spacing,project,tuning);
  const candidates=new Map(niceHzTicks(lo,hi,pixels*2,spacing).map(t=>[t.value,t]));
  const max=Math.max(Math.abs(lo),Math.abs(hi));
  const min=lo<=0&&hi>=0?Math.min(.001,max):Math.min(Math.abs(lo),Math.abs(hi));
@@ -161,31 +170,31 @@ let gridKey="",sceneKey="";
 const graphModelKey=g=>JSON.stringify([g.geometryArgs,g.f,g.v,g.m,g.n,g.linked,g.keep,g.goalState]);
 function renderGraph(){
  if(!graphGesture)fitGraphBox();
- const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLog,H]);
+ const g=state(),x=v=>px(v),y=v=>py(v),scale=$("graph").getScreenCTM()?.a??1,key=JSON.stringify([view,tuning,scale,graphLogX,graphLogY,H]);
  const nextScene=JSON.stringify([key,graphModelKey(g),audioVisualRevision,harmonicFirst,displayDigits,$("graph").clientWidth]);
  if(sceneKey===nextScene)return;
  sceneKey=""; // a partial render must never masquerade as a cached success
+ const safe=a=>Number.isFinite(a)?clamp(a,-100000,100000):Math.sign(a)*100000;
+ const segment=(start,end,fn,count=graphLogX===graphLogY?2:96)=>{
+  if(end<start)return "";
+  const pts=Array.from({length:count},(_,i)=>{const f=i===0?start:i===count-1?end:fromX(blend(x(start),x(end),i/(count-1)));return [x(f),y(fn(f))]});
+  return pts.every(p=>p.every(Number.isFinite))?pts.map(([a,b],i)=>(i?"L":"M")+safe(a)+" "+safe(b)).join(" "):"";
+ };
  if(key!==gridKey){gridKey="";const grid=$("grid");grid.replaceChildren();
-  for(const {value:f,label} of projectionTicks(view.xlo,view.x,W*Math.abs(scale),56,f=>x(f)*Math.abs(scale))){
+  for(const {value:f,label} of projectionTicks(view.xlo,view.x,W*Math.abs(scale),56,f=>x(f)*Math.abs(scale),"x")){
    const xx=x(f);grid.append(svg("line",{x1:xx,x2:xx,y1:Y,y2:Y+H}),svg("text",{x:xx,y:Y+H+12,"text-anchor":"middle"},label));
    if(f>0)grid.append(svg("text",{x:xx,y:Y+H+22,"text-anchor":"middle"},pitch(f)));
   }
-  for(const {value:fy,label} of projectionTicks(view.lo,view.hi,H*Math.abs(scale),28,f=>y(f)*Math.abs(scale))){
+  for(const {value:fy,label} of projectionTicks(view.lo,view.hi,H*Math.abs(scale),28,f=>y(f)*Math.abs(scale),"y")){
    const yy=y(fy);grid.append(svg("line",{x1:X,x2:X+W,y1:yy,y2:yy}),svg("text",{x:X-3,y:yy+2,"text-anchor":"end"},label));
    if(fy>0)grid.append(svg("text",{x:X-3,y:yy+10,"text-anchor":"end",class:"pitch-tick"},pitch(fy)));
   }
   const zero=clamp(y(0),Y,Y+H);$("negative-zone").setAttribute("y",zero);$("negative-zone").setAttribute("height",Y+H-zero);
   $("zero-line").setAttribute("visibility",view.lo<=0&&view.hi>=0?"visible":"hidden");
   for(const [k,v] of Object.entries({x1:X,x2:X+W,y1:zero,y2:zero}))$("zero-line").setAttribute(k,v);
-  $("identity").setAttribute("d","M"+x(view.xlo)+" "+y(view.xlo)+"L"+x(view.x)+" "+y(view.x));
+  $("identity").setAttribute("d",segment(view.xlo,view.x,f=>f));
   gridKey=key;
  }
- const safe=a=>Number.isFinite(a)?clamp(a,-100000,100000):Math.sign(a)*100000;
- const segment=(start,end,fn,count=2)=>{
-  if(end<start)return "";
-  const pts=Array.from({length:count},(_,i)=>{const f=i===0?start:i===count-1?end:fromX(blend(x(start),x(end),i/(count-1)));return [x(f),y(fn(f))]});
-  return pts.every(p=>p.every(Number.isFinite))?pts.map(([a,b],i)=>(i?"L":"M")+safe(a)+" "+safe(b)).join(" "):"";
- };
  const l=Math.max(Number.MIN_VALUE,view.xlo||view.x*1e-9),r=view.x;
  const start=Math.max(l,g.low),end=Math.min(r,g.high);
  const bandLow=Math.max(view.xlo,g.low),bandHigh=Math.min(view.x,g.high),band=$("band-zone");
@@ -265,7 +274,7 @@ function renderGraph(){
  track.setAttribute("visibility",constrained?"visible":"hidden");
  if(constrained){
   const left=Math.max(view.xlo,MIN_F_HZ),right=view.x;
-  track.setAttribute("d",segment(left,right,f=>f*g.n/g.m,graphLog?96:2));
+  track.setAttribute("d",segment(left,right,f=>f*g.n/g.m,graphLogX||graphLogY?96:2));
  }
  renderHarmonics(g);sceneKey=nextScene;
 }
@@ -381,17 +390,18 @@ function graphStart(e){
 }
 function changeView(next){if(validView(next)){view=next;renderGraph();}}
 function panFrom(q,p){
- const dx=(p.x-q.start.x)/W*(coord(q.view.x)-coord(q.view.xlo)),dy=(p.y-q.start.y)/H*(coord(q.view.hi)-coord(q.view.lo)),left=Math.max(0,coord(q.view.xlo)-dx);
- changeView({xlo:hz(left),x:hz(left+coord(q.view.x)-coord(q.view.xlo)),lo:hz(coord(q.view.lo)+dy),hi:hz(coord(q.view.hi)+dy)});
+ const dx=(p.x-q.start.x)/W*(coord(q.view.x,"x")-coord(q.view.xlo,"x")),dy=(p.y-q.start.y)/H*(coord(q.view.hi,"y")-coord(q.view.lo,"y")),left=Math.max(0,coord(q.view.xlo,"x")-dx);
+ changeView({xlo:dx===0?q.view.xlo:hz(left,"x"),x:dx===0?q.view.x:hz(left+coord(q.view.x,"x")-coord(q.view.xlo,"x"),"x"),lo:dy===0?q.view.lo:hz(coord(q.view.lo,"y")+dy,"y"),hi:dy===0?q.view.hi:hz(coord(q.view.hi,"y")+dy,"y")});
 }
 function pinchFrom(q){
  const [a,b]=[...graphPointers.values()];if(!a||!b||q!==graphGesture)return;
  const p=advanceAxisPinch(q.axisPinch,a,b);if(!p)return;
  const mid={x:p.mode==="zoom"&&p.axis==="y"?q.mid.x:p.mx,y:p.mode==="zoom"&&p.axis==="x"?q.mid.y:p.my};
- const xw=(coord(q.view.x)-coord(q.view.xlo))*p.sx,yw=(coord(q.view.hi)-coord(q.view.lo))*p.sy;
- const anchorX=blend(coord(q.view.xlo),coord(q.view.x),(q.mid.x-X)/W),anchorY=blend(coord(q.view.hi),coord(q.view.lo),(q.mid.y-Y)/H);
+ const xw=(coord(q.view.x,"x")-coord(q.view.xlo,"x"))*p.sx,yw=(coord(q.view.hi,"y")-coord(q.view.lo,"y"))*p.sy;
+ const anchorX=blend(coord(q.view.xlo,"x"),coord(q.view.x,"x"),(q.mid.x-X)/W),anchorY=blend(coord(q.view.hi,"y"),coord(q.view.lo,"y"),(q.mid.y-Y)/H);
  const xlo=Math.max(0,anchorX-(mid.x-X)/W*xw),hi=anchorY+(mid.y-Y)/H*yw;
- changeView({xlo:hz(xlo),x:hz(xlo+xw),lo:hz(hi-yw),hi:hz(hi)});
+ const keepX=p.sx===1&&mid.x===q.mid.x,keepY=p.sy===1&&mid.y===q.mid.y;
+ changeView({xlo:keepX?q.view.xlo:hz(xlo,"x"),x:keepX?q.view.x:hz(xlo+xw,"x"),lo:keepY?q.view.lo:hz(hi-yw,"y"),hi:keepY?q.view.hi:hz(hi,"y")});
 }
 function graphMove(e){
  if(!graphPointers.has(e.pointerId)||!graphGesture)return;
@@ -403,8 +413,8 @@ function graphMove(e){
  if(q.index===2){workbench.dispatch({type:"edit",key:"move",value:g.move+dy},"graph",g);}
  else if(g.linked&&g.goalExact){
   const mx=p.x-q.start.x,my=q.start.y-p.y;
-  const sx=mx&&dx?mx/dx:graphLog===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);
-  const sy=my&&dy?my/dy:graphLog===0?H/(q.view.hi-q.view.lo):1/(fromY(py(y,q.view)-1,q.view)-y);
+  const sx=mx&&dx?mx/dx:graphLogX===0?W/(q.view.x-q.view.xlo):1/(fromX(px(f,q.view)+1,q.view)-f);
+  const sy=my&&dy?my/dy:graphLogY===0?H/(q.view.hi-q.view.lo):1/(fromY(py(y,q.view)-1,q.view)-y);
   if(sx>0&&sy>0)workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx,sy}),"graph",g);
  }
  else workbench.dispatch({type:"edit",key:"s",value:g.s+dy/(2*g.f-g.anchor||g.f)},"graph",g);
@@ -464,7 +474,7 @@ async function boot(){
  $("undo").onclick=()=>history(true);$("redo").onclick=()=>history(false);$("reset").onclick=()=>reset();
  $("goal-link").onchange=e=>{if(!workbench.dispatch({type:"link",value:e.target.checked}))render();};
  $("spacing-link").onclick=()=>{if(!workbench.dispatch({type:"spacing",value:!state().keep}))render();};
- $("graph-log").oninput=e=>{if(graphGesture)graphAbort();graphLog=Number(e.target.value)/100;renderGraph();save();};
+ for(const [id,axis] of [["graph-log","x"],["graph-log-y","y"]])$(id).oninput=e=>{if(graphGesture)graphAbort();if(axis==="x")graphLogX=Number(e.target.value)/100;else graphLogY=Number(e.target.value)/100;renderGraph();save();};
  for(const key of ["mapping","goal"])$("fold-"+key).onclick=()=>{setFold(key,!$(""+key+"-content").hidden);discardHiddenDrafts();save();};
  const strip=$("harmonic-plot");
  function moveStrip(value){harmonicFirst=clamp(value,1,Math.max(1,Math.min(Number.MAX_SAFE_INTEGER-16,Math.floor(Number.MAX_VALUE/state().f)-STRIP_INTERVALS)));renderHarmonics(state());}

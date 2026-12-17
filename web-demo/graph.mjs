@@ -1,3 +1,4 @@
+import {signedPitchCoordinate,signedPitchInverse,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "./parameter-units.mjs";
 import {DISPLAY_MIN,DISPLAY_MAX,graphSegments} from "./harmonics.mjs";
 import {sampleHoldImage} from "./crusher-visual.mjs";
 // Geometry only. Live mapping is supplied by the SAME compiled Rust/WASM
@@ -25,6 +26,62 @@ export function graphAxisInverse(z,max,amount){
   if(!Number.isFinite(hi))hi=Number.MAX_VALUE;
   for(let j=0;j<72;j++){const mid=lo+(hi-lo)/2;if(graphAxisCoordinate(mid,max,amount)<v)lo=mid;else hi=mid;}
   return s*(lo+(hi-lo)/2);
+}
+/** Independent view-axis projection. Legacy graphAxisCoordinate uses log1p,
+ * which is intentionally retained for its existing consumers. The pitch
+ * endpoint here uses the canonical signed musical coordinate (not log1p).
+ * The fixed reference makes the blend independent of pan/zoom extents. */
+export function graphPitchAxisCoordinate(f,amount,reference=2000){
+ const linear=f/reference;
+ if(amount===0)return linear;
+ const pitch=signedPitchCoordinate(f)/signedPitchCoordinate(reference);
+ return amount===1?pitch:(1-amount)*linear+amount*pitch;
+}
+export function graphPitchAxisInverse(z,amount,reference=2000){
+ if(z===0)return 0;
+ if(amount===0)return z*reference;
+ const sign=Math.sign(z),v=Math.abs(z),norm=signedPitchCoordinate(reference);
+ const edge=.001,edgeCoord=graphPitchAxisCoordinate(edge,amount,reference);
+ if(v<=edgeCoord)return sign*(v/edgeCoord)*edge;
+ if(amount===1)return signedPitchInverse(z*norm);
+ // Search in the existing pitch coordinate, not an enormous linear-Hz
+ // interval; this remains well conditioned over the finite Hz range.
+ let lo=signedPitchCoordinate(edge),hi=signedPitchCoordinate(Number.MAX_VALUE);
+ if(v>graphPitchAxisCoordinate(Number.MAX_VALUE,amount,reference))return sign*Infinity;
+ const hz=p=>Math.min(Number.MAX_VALUE,signedPitchInverse(p));
+ for(let i=0;i<64;i++){
+  const mid=lo+(hi-lo)/2;
+  if(graphPitchAxisCoordinate(hz(mid),amount,reference)<v)lo=mid;else hi=mid;
+ }
+ return sign*hz(lo+(hi-lo)/2);
+}
+/** Semitone-aligned tick candidates on a pure pitch axis. Negative labels
+ * remain signed Hz; positive labels can use the same pitch codec in the UI.
+ * Choose one readable lattice (1/2/3/6/12 or multiple octaves). */
+export function graphPitchTicks(low,high,pixels,spacing,project,reference=440){
+ const ranges=[];
+ for(const sign of [-1,1]){
+  const min=Math.max(.001,sign<0?-high:low),max=sign<0?-low:high;
+  if(max>=min&&Number.isFinite(max))ranges.push({sign,lo:hzToMidi(min,reference),hi:hzToMidi(max,reference)});
+ }
+ const steps=[1,2,3,6,12];
+ for(let step=24;step<=49152;step*=2)steps.push(step);
+ const zero=low<=0&&high>=0?[{value:0,label:"0"}]:[];
+ const budget=Math.ceil(pixels/spacing)+2;
+ for(const step of steps){
+  if(ranges.reduce((n,r)=>n+Math.max(0,Math.floor(r.hi/step)-Math.ceil(r.lo/step)+1),zero.length)>budget)continue;
+  const ticks=[...zero];
+  for(const r of ranges)for(let i=Math.ceil(r.lo/step);i<=Math.floor(r.hi/step);i++){
+   const value=r.sign*midiToHz(i*step,reference);
+   if(Number.isFinite(value)&&value>=low&&value<=high)ticks.push({value,label:compactNumber(value)});
+  }
+  ticks.sort((a,b)=>a.value-b.value);
+  if(ticks.some((t,i)=>i&&Math.abs(project(t.value)-project(ticks[i-1].value))<spacing))continue;
+  const near=niceHzTicks(Math.max(low,-.001),Math.min(high,.001),pixels,spacing);
+  for(const t of near)if(ticks.every(x=>Math.abs(project(x.value)-project(t.value))>=spacing))ticks.push(t);
+  return ticks.sort((a,b)=>a.value-b.value);
+ }
+ return zero;
 }
 export function drawFrequencyGraph(canvas,settings,warp,translate,maxHz=DISPLAY_MAX,logAmount=0) {
   const ratio=Math.min(globalThis.devicePixelRatio||1,2);
