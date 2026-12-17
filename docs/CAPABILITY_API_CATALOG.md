@@ -37,6 +37,8 @@ This is a **routing ledger**. Follow the linked current specification, actual so
 - No change to Rust/WASM or VST3 host parameter IDs/ABI is authorized by this catalog.
 
 ### v2 shared control extension candidate (#392)
+
+- Geometry reference/validation: `core/src/mapping_v2.rs::Geometry` owns prepared endpoints, hinge and I(A). `v2/mapping/src/lib.rs::fw_v2_anchor_before_shift` reads I(A) from the same prepared geometry used by `fw_v2_general_raw` / `fw_v2_batch_evaluate`. `v2/web/workbench-model.mjs` validates semantic input domains and the actual anchor, not a duplicate endpoint traversal or a hypothetical zero-shift geometry. FX-only edits reuse the validated mapping projection. Native/ABI and model call-count regression tests cover this boundary.
 - `web-demo/parameter-control.mjs::mountParameterControl`: one validated multi-view binding, fixed-width readonly presentation, ATF-derived direct activation/draft lifecycle, common codec/snap/context menu/digit wheel, external transaction owner, canonical fine steps. No legacy behavior changed. `web-demo/shared-control/UPSTREAM.md` records exact ATF press-repeat/range-stepper pin (no fork). Representative v2 browser tests and #79/#355; future central migration via devflow #702, editor-platform #5/#8. This is a candidate until acceptance, not universal migration.
 
 - #392 purpose workbench: common multi-view numeric adapter moved to root owner and consumed via `../parameter-control.mjs`. Common tokens in `web-demo/parameter-ui-tokens.css`, exact ATF pins in `web-demo/shared-control/`. Joint dependency staging follows actual v2 parent imports; guard covers the v2 consumer and exact pin blobs. No independent v2 copies remain. Central SDK distribution/migration across repositories remains separate.
