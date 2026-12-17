@@ -368,6 +368,17 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#a-percent","100");assert.match(await page.$eval("#engine-auto-result",e=>e.textContent),/A ·/);
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready",{polling:100});
  assert.equal(await page.$eval("#processing-engine",e=>e.value),"auto");assert.equal(await page.$eval("#harmonic-count",e=>e.value),"24");assert.equal(await page.$eval("#decimal-digits",e=>e.value),"3");assert.equal(await val("#f-hz"),400.12345);
+ // Fit the exact off-grid extremum, not a fixed 129-point estimate.
+ await page.evaluate(()=>{
+  localStorage.clear();sessionStorage.clear();
+  localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({geometryDetails:true,state:{f:350,m:4,n:4,virtual:null,follow:false,s:-10,geometry:{low:100,high:2000,anchor:100,p:1,a:.4,mode:3,q:1,u:0,reflection:1,decay:0,outside:1}}}));
+ });
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ await page.click("#fit");
+ const fitted=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.view);
+ const j=100**.6*2000**.4,c=1260,peak=c**.6*(2100-c)**.4,min=j-10*(peak-j),max=2800,pad=(max-min)*.05;
+ assert.equal(fitted.x,2800);assert.equal(fitted.xlo,0);
+ assert.ok(Math.abs(fitted.lo-(min-pad))<1e-8&&Math.abs(fitted.hi-(max+pad))<1e-8,JSON.stringify(fitted));
  // Restore a large ordinal window through the real saved-work entry.
  await page.evaluate(()=>{
   const m=4294967295;localStorage.clear();sessionStorage.clear();
