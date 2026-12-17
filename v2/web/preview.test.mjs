@@ -372,6 +372,26 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#high-hz","50");assert.equal(await val("#high-hz"),50);assert.ok(await val("#low-hz")<50);assert.equal(await val("#anchor-hz"),40000);
  await page.click("#reset");
  assert.equal(await page.$$("#b-control,#Q-control,#u-control,#harmonic-range,#offscreen").then(x=>x.length),0);
+ // A and L have the same input frequency, but independent hit targets.
+ await type("#low-hz","100");await type("#high-hz","1000");await type("#anchor-hz","100");
+ const axisView=await grid(),beforeA=await val("#anchor-hz");
+ for(const key of ["low","high","anchor"]){
+  const handle=await center("#handle-"+key+" rect");
+  assert.ok(await page.evaluate(({x,y,key})=>document.elementFromPoint(x,y)?.closest("[data-axis-key]")?.dataset.axisKey===key,{...handle,key}),"independent horizontal handle "+key);
+ }
+ const la=await center("#handle-low rect");
+ await page.mouse.move(la.x,la.y);await page.mouse.down();await page.mouse.move(la.x+12,la.y+8,{steps:5});await page.mouse.up();
+ assert.ok(await val("#low-hz")>100);assert.equal(await val("#anchor-hz"),beforeA);assert.equal(await val("#high-hz"),1000);assert.equal(await grid(),axisView);
+ await page.click("#undo");assert.equal(await val("#low-hz"),100);
+ const aa=await center("#handle-anchor rect");
+ await page.mouse.move(aa.x,aa.y);await page.mouse.down();await page.mouse.move(aa.x,aa.y+12,{steps:4});await page.mouse.up();
+ assert.equal(await val("#anchor-hz"),beforeA);
+ await page.$eval("#handle-anchor",e=>e.focus());await page.keyboard.press("ArrowRight");
+ assert.ok(await val("#anchor-hz")>beforeA);assert.equal(await val("#low-hz"),100);
+ await page.click("#undo");assert.equal(await val("#anchor-hz"),beforeA);
+ await page.$eval("#handle-high",e=>e.focus());await page.keyboard.press("ArrowRight");assert.ok(await val("#high-hz")>1000);
+ await page.click("#undo");assert.equal(await val("#high-hz"),1000);
+ await page.click("#reset");
  const move=await page.$("#move-hz");
  await type("#slope","2");await type("#q-percent","0");await type("#move-hz","-700");
  assert.ok(await page.$eval("#move-control",e=>e.dataset.limited==="true"&&e.querySelector(".param-label").title.includes("実値")));
