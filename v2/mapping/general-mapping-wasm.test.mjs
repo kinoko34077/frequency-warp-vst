@@ -102,6 +102,21 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
   const killed=[...outside];killed[9]=0;
   assert.ok(Math.hypot(...component(process(killed,[[512,.25]],false,model).left,512))<.001);
  }
+ // Pure pitch through the exact origin: no additive offset. A low
+ // fundamental and its third harmonic must retain the same frequency ratio.
+ // Both expected targets are analytical, not FFT-bin-rounded.
+ for(const slope of [.75,1.25]){
+  const config=[.001,3000,1,0,3,512,slope,1,slope-1,0,1,0];
+  for(const model of [0,1]){
+   const tones=[[24,.18],[72,.12]],{left,right}=process(config,tones,false,model);
+   for(const [f,amplitude] of tones){
+    const target=f*slope,[lr,li]=component(left,target),[rr,ri]=component(right,target);
+    const l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);
+    console.log("origin pitch PCM",JSON.stringify({model,slope,f,target,l,r,relative}));
+    assert.ok(Math.abs(l-amplitude)<.035&&Math.abs(r-amplitude)<.035&&relative>.90,JSON.stringify({model,slope,f,target,l,r,relative}));
+   }
+  }
+ }
  const {left,reference}=process(args(0,1),[[512,.25]],true,1);
  assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
  // Non-affine, two simultaneous off-grid output partials. Expected targets
