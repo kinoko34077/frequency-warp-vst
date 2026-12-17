@@ -50,7 +50,7 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
       const mode=options.mode==="blend"?1:options.mode==="fold-l"?2:options.mode==="reciprocal"?3:0;
       const channels=data.channels;
       this.v2Affine=data.geometry==="v2-affine"||data.geometry==="v2-geometry";
-      if(this.v2Affine&&!["warp_stream_create_affine_v2","warp_stream_set_affine_v2","warp_stream_v2_high"].every(name=>typeof e[name]==="function"))throw Error("Missing v2 affine ABI");
+      if(this.v2Affine&&!["warp_stream_create_affine_v2","warp_stream_set_affine_v2_snapshot","warp_stream_set_v2_snapshot","warp_stream_v2_high"].every(name=>typeof e[name]==="function"))throw Error("Missing v2 affine ABI");
       const stream=this.v2Affine?(options.general?e.warp_stream_create_v2(sampleRate,channels,options.qualityIndex,...options.general):e.warp_stream_create_affine_v2(sampleRate,channels,options.qualityIndex,options.slope,options.offset)):e.warp_stream_create_ext(
         sampleRate,channels,options.low,options.high,options.curvature,
         options.invert,mode,options.qualityIndex,options.outside==="pass"?1:0,
@@ -128,12 +128,10 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
     const e=this.exports,stream=this.stream;
     if(this.v2Affine){
       const model=p.engine??0;if(model!==0&&model!==1)return -2;
-      const code=p.general?e.warp_stream_set_v2(stream,...p.general):e.warp_stream_set_affine_v2(stream,p.slope,p.offset);
-      if(code!==0)return code;
-      const changed=model!==(this.lastGoodSettings?.engine??0);
-      const result=e.warp_stream_set_v2_engine(stream,model);
-      if(result===0&&changed){for(const buffer of this.delay)buffer.fill(0);this.position=0;}
-      return result===0?this.applyV2Effects(e,stream,p):result;
+      const fx=[model,p.ringEnabled?1:0,p.carrierHz??0,p.crusherBits??0,Math.min(sampleRate,p.crusherRateHz??sampleRate)];
+      const result=p.general?e.warp_stream_set_v2_snapshot(stream,...p.general,...fx):e.warp_stream_set_affine_v2_snapshot(stream,p.slope,p.offset,...fx);
+      if(result===0&&model!==(this.lastGoodSettings?.engine??0)){for(const buffer of this.delay)buffer.fill(0);this.position=0;}
+      return result;
     }
     const mode=p.mode==="blend"?1:p.mode==="fold-l"?2:p.mode==="reciprocal"?3:0;
     const code=e.warp_stream_set_ext(stream,p.low,p.high,p.curvature,p.invert,
@@ -184,7 +182,14 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
         this.port.postMessage({type:"parameters-applied",revision:data.revision,...(this.v2Affine?{processingHigh:e.warp_stream_v2_high(this.stream),appliedGeneral:p.general,appliedEngine:p.engine,appliedEffects:{ringEnabled:p.ringEnabled,carrierHz:p.carrierHz,crusherBits:p.crusherBits,crusherRateHz:Math.min(sampleRate,p.crusherRateHz??sampleRate)}}:{})});
         return;
       }
-      // A later setter can fail after earlier setters changed the stream.
+      if(this.v2Affine&&code===-2){
+        // Native snapshot rejection precedes every mutation; re-applying
+        // the previous settings would only introduce unnecessary work.
+        this.port.postMessage({type:"error",revision:data.revision,recovered:true,
+          message:"Rust DSP parameter status "+code+" · 前回の正常設定・再生状態を維持"});
+        return;
+      }
+      // Legacy setters remain sequential. A later setter can fail after earlier setters changed the stream.
       // Reapply the last complete ACKed numeric snapshot rather than leave
       // partly mutated parameters sounding as though they were accepted.
       // DSP history (e.g. reverb/FFT buffers) may have reset, and is NOT a
