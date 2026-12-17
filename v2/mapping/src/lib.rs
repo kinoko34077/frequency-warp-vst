@@ -56,12 +56,17 @@ impl HarmonicGoal {
         if self.interval == 0 || !(-(u32::MAX as i64)..=u32::MAX as i64).contains(&self.first) {
             return Err(MappingError::InvalidHarmonicNumber);
         }
-        let step_hz = f64::from(self.interval) * v;
-        let first_hz = (self.first as f64) * v;
-        let slope = step_hz / f;
-        let offset_hz = ((self.first as f64) - f64::from(self.interval)) * v;
-        if !positive(step_hz) || !first_hz.is_finite() ||
-            !positive(slope) || !offset_hz.is_finite() {
+        let m = f64::from(self.interval);
+        let step_hz = m * v;
+        // The product may overflow although its quotient is finite.
+        // Preserve the ordinary path; in the overflow case v > MAX/m,
+        // so v/f cannot underflow for finite positive f and this m range.
+        let slope = if step_hz.is_finite() { step_hz / f } else { (v / f) * m };
+        let offset_hz = ((self.first as f64) - m) * v;
+        // Coefficient representability is not the representability of
+        // every possible target. target_hz checks the actual input;
+        // a finite-band Geometry validates the actual band endpoints.
+        if !positive(slope) || !offset_hz.is_finite() {
             return Err(MappingError::NumericRange);
         }
         Ok(AffineMapping { slope, offset_hz })
@@ -126,6 +131,25 @@ mod tests {
         assert_eq!(g.target_hz(100.).unwrap(), -162.5);
         assert_eq!(g.target_hz(262.5).unwrap(), 0.);
         approx(g.target_hz(262.501).unwrap()-g.target_hz(262.499).unwrap(), 0.002);
+    }
+
+    #[test]
+    fn finite_affine_coefficients_do_not_require_a_finite_intermediate_step_or_unused_target() {
+        let g = goal(1e308, 1e308, 2, 1).solve_affine().unwrap();
+        assert_eq!(g.slope(), 2.);
+        assert_eq!(g.offset_hz(), -1e308);
+        // FMA evaluates the finite first target even when s*F alone
+        // cannot be represented. The next large input remains rejected.
+        assert_eq!(g.target_hz(1e308).unwrap(), 1e308);
+        assert_eq!(g.target_hz(f64::MAX), Err(MappingError::NumericRange));
+        let g = goal(1e308, 1e308, 2, 2).solve_affine().unwrap();
+        assert_eq!(g.slope(), 2.);
+        assert_eq!(g.offset_hz(), 0.);
+        assert_eq!(g.target_hz(1e307).unwrap(), 2e307);
+        assert_eq!(g.target_hz(1e308), Err(MappingError::NumericRange));
+        assert_eq!(fw_v2_goal_slope(1e308, 1e308, 2, 1.), 2.);
+        assert_eq!(fw_v2_goal_offset(1e308, 1e308, 2, 1.), -1e308);
+        assert_eq!(fw_v2_goal_target(1e308, 1e308, 2, 1., 1e308), 1e308);
     }
 
     #[test]
