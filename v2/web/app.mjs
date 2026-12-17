@@ -154,7 +154,15 @@ function projectionTicks(lo,hi,pixels,spacing,project,axis){
  }
  return selected;
 }
-function fit(){const g=state(),x=g.linear?8*g.f:Math.max(g.high,8*g.f),ys=(g.linear?[g.b,g.target(g.f),g.target(x)]:Array.from({length:129},(_,i)=>g.raw(g.low+(g.high-g.low)*i/128))).filter(Number.isFinite),lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05;const next={xlo:0,x,lo:lo-pad,hi:hi+pad};if(validView(next)){view=next;renderGraph();save();}}
+const criticalFrequency=args=>engine.fw_v2_critical_frequency(...args.slice(0,9));
+function fit(){
+ const g=state(),x=g.linear?8*g.f:Math.max(g.high,8*g.f);
+ // The prepared monotonic intervals determine the image range. No
+ // fixed frequency grid is needed, and an off-grid extremum is not lost.
+ const ys=(g.linear?[g.b,g.target(g.f),g.target(x)]:g.sample([...new Set([g.low,criticalFrequency(g.geometryArgs),g.high].filter(Number.isFinite))]).map(p=>p.raw)).filter(Number.isFinite);
+ const lo=Math.min(0,...ys),hi=Math.max(x,0,...ys),pad=(hi-lo)*.05,next={xlo:0,x,lo:lo-pad,hi:hi+pad};
+ if(validView(next)){view=next;renderGraph();save();}
+}
 function zoom(scale,axis){const [xlo,x]=axisExtent(view,"x",scale),[lo,hi]=axisExtent(view,"y",scale);const next=axis==="x"?{...view,xlo,x}:axis==="y"?{...view,lo,hi}:{xlo,x,lo,hi};if(validView(next)){view=next;renderGraph();save();}}
 /** Density-dependent sample indices; no fixed harmonic count. Include every
  * visible harmonic when legible, otherwise sample at an integer stride. */
@@ -208,7 +216,7 @@ function renderGraph(){
  const cssScale=Math.max(Number.EPSILON,Math.abs(scale));
  let evaluations=0,incomplete=false,boundaryGaps=0;
  const adaptive=(a,b,args,fs,sample)=>{
-  const critical=engine.fw_v2_critical_frequency(...args.slice(0,9));
+  const critical=criticalFrequency(args);
   const result=adaptiveCurveSegments({start:a,end:b,breaks:[critical,.001,fs>0?fs/2:NaN],sample,
    projectX:f=>x(f)*cssScale,unprojectX:v=>fromX(v/cssScale),
    describe:p=>({category:[Math.sign(p.raw),p.distance>0,fs>0?p.kind:null].join(":"),
