@@ -257,7 +257,27 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#high-hz","100");assert.ok(await val("#low-hz")<await val("#high-hz"));
  assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
  await type("#low-hz","100");await type("#high-hz","2000");await type("#anchor-hz","512");await type("#move-hz","0");await type("#a-percent","100");
- assert.equal(await val("#a-percent"),1);assert.ok(await page.$eval("#curve",e=>e.getAttribute("d").split("L").length>10));
+ assert.equal(await val("#a-percent"),1);
+ // The restored view is the default linear viewport. Full p=1
+ // inversion is exactly 2100-f, not an arbitrary minimum line count.
+ const checkInversionCurve=async amount=>{
+  const evidence=await page.evaluate(amount=>{
+   const graph=document.querySelector("#graph"),d=document.querySelector("#curve").getAttribute("d"),H=graph.viewBox.baseVal.height-49,scale=Math.abs(graph.getScreenCTM().a);
+   const segments=[...d.matchAll(/M([^ML]+)L([^ML]+)/g)].map(m=>[m[1],m[2]].map(v=>v.trim().split(/\s+/).map(Number)));
+   const hz=x=>(x-57)*2400/291,py=f=>10+H*(2400-f)/3000;
+   const expected=f=>amount===1?2100-f:Math.sqrt(f*(2100-f));
+   let error=0;
+   for(const [a,b] of segments)for(let i=0;i<=16;i++){
+    const t=i/16,x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;
+    error=Math.max(error,Math.abs(y-py(expected(hz(x))))*scale);
+   }
+   return {n:segments.length,error,first:segments.length?hz(segments[0][0][0]):null,last:segments.length?hz(segments.at(-1)[1][0]):null,incomplete:graph.dataset.curveIncomplete};
+  },amount);
+  assert.ok(evidence.n>0&&evidence.incomplete==="false"&&Math.abs(evidence.first-100)<1e-6&&Math.abs(evidence.last-2000)<1e-6&&evidence.error<=.51,JSON.stringify(evidence));
+ };
+ await checkInversionCurve(1);
+ await type("#a-percent","50");await checkInversionCurve(.5);
+ await type("#a-percent","100");
  const curveBeforeFold=await page.$eval("#curve",e=>e.getAttribute("d"));assert.equal(await page.$eval("#general-toggle",e=>e.textContent),"一般");await page.click("#general-toggle");assert.equal(await page.$eval("#general-toggle",e=>e.textContent),"詳細");assert.equal(await page.$eval("#general-fields",e=>e.hidden),true);assert.equal(await val("#a-percent"),1);assert.equal(await page.$eval("#curve",e=>e.getAttribute("d")),curveBeforeFold);await page.click("#general-toggle");
  await page.click("#fit");
  const g0=await center("#handle-move"),u0=await val("#move-hz");
