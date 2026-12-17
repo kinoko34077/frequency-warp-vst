@@ -88,8 +88,8 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   }catch(e){field.setAttribute("aria-invalid","true");draft.error=e.message||"有効な値を指定してください";showDraftMessage();}
  }
  for(const unit of views){
-  const field=doc.createElement("input");field.type="text";field.id=(unit==="note"||unit==="signedNote")?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":key+"-"+unit;field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=(unit==="note"||unit==="signedNote")?"text":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",signedNote:"符号付き音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数"}[unit]||unit));
-  field.title="ダブルタップ／クリックで編集。Enter確定、Esc取消";
+  const field=doc.createElement("input");field.type="text";field.id=(unit==="note"||unit==="signedNote")?key+"-note":unit==="hz"?(key==="b"?"offset":key+"-hz"):unit==="percent"?key+"-percent":key==="m"?"interval":key==="n"?"first":key==="s"?"slope":key+"-"+unit;field.className="inline-value";field.dataset.view=unit;field.readOnly=true;field.autocomplete="off";field.spellcheck=false;field.inputMode=(unit==="note"||unit==="signedNote")?"text":unit==="samples"?"numeric":"decimal";field.setAttribute("aria-label",label+" "+({note:"音高",signedNote:"符号付き音高",hz:"Hz",percent:"レール位置%",ratio:"倍率",integer:"整数",samples:"サンプル数"}[unit]||unit));
+  field.title=unit==="samples"?"≈は近似間隔。整数を編集、0は保持。Enter確定、Esc取消":"ダブルタップ／クリックで編集。Enter確定、Esc取消";
   main.append(field);if(unit!=="note"&&unit!=="signedNote"&&unit!=="integer"){const u=doc.createElement("span");u.className="view-unit";u.textContent=unit==="hz"?"Hz":unit==="percent"?"%":unit==="ratio"?"×":unit==="samples"?"smpl":"";main.append(u);}
   fields.push({field,unit});
   field.addEventListener("focus",()=>{selectUnit(unit);showDraftMessage();});
