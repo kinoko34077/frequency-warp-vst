@@ -293,3 +293,13 @@ test("actual WASM middle power inversion shares the finite-band distance and log
   assert.ok(Math.abs(y/expected-1)<5e-12);
  }
 });
+
+test("actual WASM rejects nonfinite interior extrema even if both endpoints are finite",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ for(const [mode,p,center] of [[3,1,50.5],[1,0,10]]){
+  const raw=(f,s)=>w.fw_v2_general_raw(f,1,100,p,.5,mode,1,s,1,0);
+  assert.ok(Number.isNaN(raw(1,1e307)));
+  assert.ok(Number.isNaN(raw(100,1e307)));
+  for(const f of [1,center,100])assert.ok(Number.isFinite(raw(f,1e305)));
+ }
+});
