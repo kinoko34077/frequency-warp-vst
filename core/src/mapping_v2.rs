@@ -269,7 +269,16 @@ mod tests{
   for expected in [(101.-6601_f64.sqrt())/2.,(101.+6601_f64.sqrt())/2.]{
    assert!(roots.iter().any(|f|(f-expected).abs()<1e-10));
   }
-  assert!(roots.len()>=4&&roots.len()<=6);
+  // A rounded equality plateau may span several input floats. Each
+  // of the two crossings can therefore require four distinct endpoints.
+  assert!((4..=8).contains(&roots.len()),"{roots:?}");
+  for expected in [(101.-6601_f64.sqrt())/2.,(101.+6601_f64.sqrt())/2.]{
+   for inclusive in [false,true]{
+    let side=|y:f64|if inclusive{y<=30.}else{y<30.};
+    assert!(roots.windows(2).any(|w|(w[0]-expected).abs()<1e-10&&
+     w[1].to_bits()-w[0].to_bits()==1&&side(curved.raw_hz(w[0]).unwrap())!=side(curved.raw_hz(w[1]).unwrap())), "{expected} {inclusive} {roots:?}");
+   }
+  }
  }
  #[test]fn signed_shift_independent_coordinate_oracle(){
   for y in [-1000.0_f64,-25.,-0.001,0.,0.001,25.,1000.]{
