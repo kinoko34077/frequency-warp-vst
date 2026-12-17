@@ -441,7 +441,9 @@ function graphKeys(e,index){
 }
 async function boot(){
  const r=await fetch(new URL("./dsp_core.wasm",import.meta.url));if(!r.ok)throw Error("WASM "+r.status);const dspBytes=await r.arrayBuffer();engine=(await WebAssembly.instantiate(dspBytes,{})).instance.exports;
- const raw=storage.load();let initial=initialState(),restored=false;try{if(raw?.state){initial=migrate(raw.state,engine);resolve(engine,initial);restored=true}}catch{initial=initialState();}
+ const raw=storage.load();let initial=initialState(),restored=false,recoveryNotice="";
+ try{if(raw!==null){initial=migrate(raw?.state,engine);resolve(engine,initial);restored=true}}
+ catch{initial=initialState();recoveryNotice=storage.rejectLoaded()?"保存設定を復元できません · 原記録は「保存した作業」に保持":"保存設定を復元できません · 原記録はこのタブ内のみ保持";}
  loadView(restored?raw:null);
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:()=>{for(const k of keys){const c=configs[k];if(!c[4].some(u=>u==="note"||u==="signedNote"))continue;const before=spans[k],next=extendFrequencySpan(before,state()[k],c[2],c[3]);if(next!==before){spans[k]=next;controls[k]?.refresh();}}save();}});
  for(const key of keys){
@@ -501,7 +503,7 @@ async function boot(){
   audioVisual=visual;audioVisualRevision++;renderGraph();
  }});
  window.addEventListener("pagehide",e=>{if(!e.persisted)audition.dispose({documentClosing:true})});
- $("status").textContent=restored?"設定を復元 · 音源を選択":"周波数写像・音源試聴";render();if(restored&&!("geometry" in raw.state))save();document.documentElement.dataset.v2Boot="ready";
+ $("status").textContent=recoveryNotice||(restored?"設定を復元 · 音源を選択":"周波数写像・音源試聴");render();if(restored&&!("geometry" in raw.state))save();document.documentElement.dataset.v2Boot="ready";
 }
 export const bootResult=boot().then(()=>({ok:true})).catch(err=>{
  const reason=err?.message||String(err);

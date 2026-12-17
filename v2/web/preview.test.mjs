@@ -58,6 +58,22 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.equal(await isolated.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),432);
  assert.equal(await isolated.$eval("#graph-log",e=>e.value),"50");assert.equal(await isolated.$eval("#graph-log-y",e=>e.value),"50");
  await isolated.close();
+ // A semantically invalid saved model is not a fresh start. Keep its
+ // record visible alongside valid prior work and do not replace it on boot.
+ await page.evaluate(()=>{
+  localStorage.clear();sessionStorage.clear();
+  const prefix="fw-v2-workspace:2:",bad={id:"rejected-test",rev:1,time:1,data:{state:{f:-1}}},good={id:"valid-test",rev:1,time:2,data:{state:{f:432,m:4,n:4,virtual:null,manual:null,follow:true}}};
+  localStorage.setItem(prefix+bad.id,JSON.stringify(bad));localStorage.setItem(prefix+good.id,JSON.stringify(good));localStorage.setItem(prefix+"latest",JSON.stringify(bad.id));
+ });
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ assert.match(await page.$eval("#status",e=>e.textContent),/保存設定を復元できません/);
+ assert.equal(await page.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),350);
+ await page.click("[aria-label=表示設定]");await page.click("#recoveries summary");
+ await page.waitForFunction(()=>document.querySelectorAll("#recovery-list button").length===2);
+ assert.ok(await page.evaluate(()=>Array.from(document.querySelectorAll("#recovery-list button")).some(e=>e.textContent.includes("F -1 Hz"))));
+ await page.evaluate(()=>Array.from(document.querySelectorAll("#recovery-list button")).find(e=>e.textContent.includes("F 432 Hz")).click());
+ await page.waitForFunction(()=>Number(document.querySelector("#f-hz").dataset.canonicalValue)===432);
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("fw-v2-workspace:2:rejected-test")).data.state.f),-1);
  const waitBoot=async p=>{
   try{
    await p.waitForFunction(()=>["ready","failed"].includes(document.documentElement.dataset.v2Boot),{polling:100,timeout:30000});
