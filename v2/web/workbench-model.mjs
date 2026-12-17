@@ -1,7 +1,7 @@
 /** One persisted geometry, independent goal intent, view and audio clock.
  * A null high is only the unresolved legacy-affine migration boundary.
  * b and Q are derived, never a second stored mapping. */
-import {reconcileFrequencyBounds} from "../../web-demo/frequency-bounds.mjs";
+import {reconcileFrequencyBounds,lastAcceptedFloat} from "../../web-demo/frequency-bounds.mjs";
 export const MIN_F_HZ=.001,MAX_HARMONIC=4294967295,MIN_V_HZ=Number.MIN_VALUE;
 export const MIN_FIRST=-MAX_HARMONIC,MAX_FIRST=MAX_HARMONIC;
 // Semantic domain, independent of viewport and physical sample rate.
@@ -155,24 +155,24 @@ function solveGoal(engine,model){
  * Try the actual inverse first; only a real numeric/domain boundary can
  * stop an operation. The resulting value is read from the accepted map. */
 function moveGeometry(engine,p,value){
- const g=p.geometry,target=p.J+value;
- if(Object.is(value,p.move)||!Number.isFinite(target))return p.model;
- const endpoint=g.q===0&&target<=0?Number.MIN_VALUE:target;
- const u=g.q===1?value/g.anchor:engine.fw_v2_shift_for_target(p.J,endpoint,g.anchor,g.q);
- const candidate=coord=>{
-  const next=setGeometry(p.model,{...g,u:coord});
+ const g=p.geometry;
+ if(Object.is(value,p.move))return p.model;
+ const candidate=move=>{
+  const target=p.J+move;
+  if(!Number.isFinite(target))return null;
+  // A logarithmic shift cannot cross zero. Use the nearest positive
+  // representable target; the actual value is always read from resolve.
+  const endpoint=g.q===0&&target<=0?Number.MIN_VALUE:target;
+  const u=g.q===1?move/g.anchor:engine.fw_v2_shift_for_target(p.J,endpoint,g.anchor,g.q);
+  if(!Number.isFinite(u))return null;
+  const next=setGeometry(p.model,{...g,u});
   try{resolve(engine,next);return next}catch{return null}
  };
- if(Number.isFinite(u)){
-  const exact=candidate(u);if(exact)return exact;
-  let lo=0,hi=1,best=p.model;
-  for(let i=0;i<54;i++){
-   const mid=(lo+hi)/2,next=candidate(g.u*(1-mid)+u*mid);
-   if(next){lo=mid;best=next;}else hi=mid;
-  }
-  return best;
- }
- return p.model;
+ const exact=candidate(value);
+ if(exact)return exact;
+ // Search in requested Hz, not fractions of a possibly infinite u.
+ // This also reaches a valid tiny move when the requested value is huge.
+ return lastAcceptedFloat(p.move,Math.max(-MAX,Math.min(MAX,value)),p.model,candidate);
 }
 export function command(engine,current,action){
  const p=current,model=p.model;
@@ -260,7 +260,7 @@ export function finalizeLegacyBand(model,engine,rate){
  return {...model,geometry:{...model.geometry,high}};
 }
 export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},onCommit=()=>{},limit=128}={}){
- let current=resolve(engine,initial),transaction=null,lastError="";const undo=[],redo=[];
+ let current=resolve(engine,initial),transaction=null,lastError="",lastMoveOutcome=null;const undo=[],redo=[];
  const push=(list,value)=>{list.push(value);if(list.length>limit)list.shift();};
  const render=()=>onRender(current);
  // One rollback boundary for model/history transitions. Validate the
@@ -280,13 +280,19 @@ export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},o
   }
  };
  return {
-  get current(){return current},get lastError(){return lastError},get owner(){return transaction?.owner??null},get canUndo(){return undo.length>0},get canRedo(){return redo.length>0},
+  get current(){return current},get lastError(){return lastError},get lastMoveOutcome(){return lastMoveOutcome},get owner(){return transaction?.owner??null},get canUndo(){return undo.length>0},get canRedo(){return redo.length>0},
   begin(owner){if(transaction)return false;transaction={owner,initial:current};return true},
   dispatch(action,owner=null,origin=current){
-   lastError="";
+   lastError="";lastMoveOutcome=null;
    if(transaction&&transaction.owner!==owner){lastError="別の操作を編集中";return false;}
-   try{const next=command(engine,origin,action);if(equal(current.model,next.model))return true;
-    const prior=current;return transaction?transition(next,undefined,false):transition(next,()=>{push(undo,prior);redo.length=0;});
+   try{
+    const next=command(engine,origin,action),prior=current;
+    const ok=equal(current.model,next.model)?true:transaction?transition(next,undefined,false):transition(next,()=>{push(undo,prior);redo.length=0;});
+    if(ok&&action.type==="edit"&&(action.key==="move"||action.key==="Q")){
+     const requested=action.key==="move"?action.value:action.value-origin.J,applied=current.move;
+     lastMoveOutcome={requested,applied,limited:!close(requested,applied)};
+    }
+    return ok;
    }catch(error){lastError=error?.message||"変換可能範囲外";return false;}
   },
   end(owner){if(!transaction||transaction.owner!==owner)return false;const prior=transaction.initial;transaction=null;return !equal(prior.model,current.model)?transition(current,()=>{push(undo,prior);redo.length=0;},true,prior):transition(current,undefined,false);},
