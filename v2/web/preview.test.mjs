@@ -357,6 +357,21 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.equal(target.exact,expected);assert.match(target.short,/^≈/);assert.ok(target.short.length<expected.length);
  const strip=await page.evaluate(()=>({first:document.querySelector("#harmonic-plot").dataset.first,goal:document.querySelector("#goal-status").textContent,unit:document.querySelector("#harmonic-plot").dataset.outputUnit,table:document.querySelector("#rows tr").textContent,labels:Array.from(document.querySelectorAll("#harmonic-lines .mapped-number"),e=>({short:e.textContent,exact:e.getAttribute("aria-label")})),html:document.querySelector("#harmonic-lines").innerHTML}));
  assert.ok(strip.labels.some(e=>e.exact===expected&&e.short===target.short),"same unreduced target ordinal in strip and table: "+JSON.stringify(strip));
+ assert.ok(await page.$eval("#harmonic-lines .harmonic-target-mark title",(nodes,exact)=>nodes.some(n=>n.textContent.includes(exact)),expected),"marker retains exact number even if its text is omitted");
+ // Collapse the mapped frequencies to one location. The markers must
+ // remain present; only overlapping labels may be omitted.
+ await page.click("#goal-link");await type("#slope","0");
+ assert.equal(await val("#slope"),0);
+ for(const [width,height] of [[320,568],[1365,900]]){
+  await page.setViewport({width,height});
+  const density=await page.evaluate(()=>{
+   const all=[...document.querySelectorAll("#harmonic-lines .mapped-number")];
+   const visible=all.filter(n=>n.getAttribute("visibility")!=="hidden").map(n=>n.getBBox()).sort((a,b)=>a.x-b.x);
+   const nonoverlap=visible.every((r,i)=>!i||r.x>=visible[i-1].x+visible[i-1].width+2-1e-6);
+   return {total:all.length,shown:visible.length,marks:document.querySelectorAll("#harmonic-lines .harmonic-target-mark title").length,nonoverlap};
+  });
+  assert.ok(density.total>1&&density.shown===1&&density.marks===density.total&&density.nonoverlap,JSON.stringify(density));
+ }
  // Exercise the actual shared adapter with an instrumented transaction
  // owner. A rejected keyboard/assistive click must never reach propose.
  const stepCalls=await page.evaluate(async()=>{
