@@ -55,6 +55,22 @@ export function graphPitchAxisInverse(z,amount,reference=2000){
  }
  return sign*hz(lo+(hi-lo)/2);
 }
+/** Select measured SVG text intervals without changing marker positions.
+ * Rows are laid out independently by the caller. Earliest ending interval
+ * first maximizes the number of labels that fit the available width. */
+export function layoutSvgLabels(labels,{min=-Infinity,max=Infinity,gap=2}={}){
+ const candidates=Array.from(labels,(node,i)=>{
+  node.removeAttribute("visibility");
+  const {x,width}=node.getBBox();return {node,i,left:x,right:x+width};
+ });
+ candidates.sort((a,b)=>a.right-b.right||a.i-b.i);
+ let right=min-gap,shown=0;
+ for(const item of candidates){
+  const fit=Number.isFinite(item.left)&&Number.isFinite(item.right)&&item.right>item.left&&item.left>=min&&item.right<=max&&item.left>=right+gap;
+  if(fit){right=item.right;shown++;}else item.node.setAttribute("visibility","hidden");
+ }
+ return shown;
+}
 /** Semitone-aligned tick candidates on a pure pitch axis. Negative labels
  * remain signed Hz; positive labels can use the same pitch codec in the UI.
  * Choose one readable lattice (1/2/3/6/12 or multiple octaves). */
