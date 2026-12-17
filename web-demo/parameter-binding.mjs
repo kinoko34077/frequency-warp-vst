@@ -4,7 +4,7 @@
  */
 import {
   compatibleUnits, parseView, formatView, ratioToSemitones,
-  semitonesToRatio, compactView, signedPitchCoordinate, signedPitchInverse, hzToMidi, midiToHz
+  semitonesToRatio, compactView, sampleInterval, signedPitchCoordinate, signedPitchInverse, hzToMidi, midiToHz
 } from "./parameter-units.mjs";
 
 const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -173,9 +173,12 @@ export function stepParameterValue(d,value,direction,{unit=d.units[0],snapEnable
   const note=unit==="note"||unit==="signedNote";
   if(unit==="samples"){
     const rate=d.sampleRate?.();if(!finite(rate)||rate<=0)return value;
-    const count=value===0?0:rate/value;
+    const {count}=sampleInterval(value,rate);
+    if(!finite(count)||count>Number.MAX_SAFE_INTEGER)return value;
     const next=direction>0?Math.floor(count)+1:Math.max(0,Math.ceil(count)-1);
-    return next===0?0:clamp(rate/next,d.min,d.max);
+    if(!Number.isSafeInteger(next))return value;
+    const hz=next===0?0:rate/next;
+    return finite(hz)&&hz>=d.min&&hz<=d.max?hz:value;
   }
   if(note&&value===0)return unit==="signedNote"||d.min===0?clamp(direction*.001,d.min,d.max):value;
   const axis=note?"note":unit;
