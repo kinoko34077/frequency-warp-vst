@@ -153,6 +153,38 @@ impl Geometry{
     pub fn anchor_before_shift(self)->f64{self.anchor_mapped}
     /// Prepared monotonic-interval boundary; no second inversion formula.
     pub fn critical_frequency(self)->Option<f64>{self.critical.map(|(f,_)|f)}
+    /// Bracket crossings of a raw output level on each prepared monotone
+    /// interval. Return adjacent representable positive inputs on opposite
+    /// sides of < and <= separately, so a rounded equality plateau has
+    /// both boundaries. No assumption of a representable exact real root.
+    pub fn level_boundaries(self,level:f64,start:f64,end:f64)->Result<Vec<f64>,Error>{
+        if !level.is_finite()||!positive(start)||!positive(end)||start<self.spec.low||end>self.spec.high||start>end{return Err(Error::Domain)}
+        let mut cuts=vec![start];
+        if let Some(f)=self.critical_frequency(){if f>start&&f<end{cuts.push(f)}}
+        cuts.push(end);
+        let mut result=Vec::with_capacity(8);
+        for pair in cuts.windows(2){
+            let (a,b)=(pair[0],pair[1]);
+            let (ya,yb)=(self.raw_hz(a)?,self.raw_hz(b)?);
+            for inclusive in [false,true]{
+                let side=|y:f64|if inclusive{y<=level}else{y<level};
+                let left=side(ya);
+                if left==side(yb){continue}
+                // Positive finite f64 bit patterns are ordered by value.
+                // Binary search across exponent boundaries as well as
+                // mantissas, without cancellation in a Hz midpoint.
+                let (mut lo,mut hi)=(a.to_bits(),b.to_bits());
+                while hi-lo>1{
+                    let mid=lo+(hi-lo)/2;
+                    if side(self.raw_hz(f64::from_bits(mid))?)==left{lo=mid}else{hi=mid}
+                }
+                result.extend([f64::from_bits(lo),f64::from_bits(hi)]);
+            }
+        }
+        result.sort_by(f64::total_cmp);
+        result.dedup();
+        Ok(result)
+    }
     pub fn is_identity(self)->bool{self.spec.invert==0.0&&self.spec.slope==1.0&&self.spec.shift==0.0}
     pub fn raw_hz(self,f:f64)->Result<f64,Error>{
         let mapped=if f==self.spec.anchor{self.anchor_mapped}else{finite(map_frequency(f,self.spec.settings()).map_err(|_|Error::Domain)?)?};
@@ -219,6 +251,25 @@ mod tests{
    assert!(valid.raw_hz(center).unwrap().is_finite());
    assert_eq!(valid.point(center).unwrap().fold_distance_hz,0.);
   }
+ }
+ #[test]fn level_boundaries_bracket_both_sides_and_both_monotone_intervals(){
+  let g=Geometry::new(Spec::affine(100.,1000.,350.,1.,-350.).unwrap()).unwrap();
+  let roots=g.level_boundaries(0.,100.,1000.).unwrap();
+  assert!(roots.contains(&350.));
+  assert_eq!(roots.len(),3);
+  assert!(g.raw_hz(roots[0]).unwrap()<0.&&g.raw_hz(roots[2]).unwrap()>0.);
+  assert_eq!(roots[1].to_bits()-roots[0].to_bits(),1);
+  assert_eq!(roots[2].to_bits()-roots[1].to_bits(),1);
+  assert!(g.level_boundaries(0.,500.,1000.).unwrap().is_empty());
+  assert!(g.level_boundaries(0.,10.,1000.).is_err());
+  let constant=Geometry::new(Spec::affine(100.,1000.,350.,0.,0.).unwrap()).unwrap();
+  assert!(constant.level_boundaries(0.,100.,1000.).unwrap().is_empty());
+  let curved=Geometry::new(Spec{low:1.,high:100.,anchor:1.,curvature:1.,invert:0.5,mode:Progression::Reciprocal,slope:1.,shift_curvature:1.,shift:0.}).unwrap();
+  let roots=curved.level_boundaries(30.,1.,100.).unwrap();
+  for expected in [(101.-6601_f64.sqrt())/2.,(101.+6601_f64.sqrt())/2.]{
+   assert!(roots.iter().any(|f|(f-expected).abs()<1e-10));
+  }
+  assert!(roots.len()>=4&&roots.len()<=6);
  }
  #[test]fn signed_shift_independent_coordinate_oracle(){
   for y in [-1000.0_f64,-25.,-0.001,0.,0.001,25.,1000.]{
