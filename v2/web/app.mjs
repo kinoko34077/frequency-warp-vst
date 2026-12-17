@@ -7,7 +7,7 @@ import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
 import {beginAxisPinch,advanceAxisPinch} from "./axis-pinch.mjs";
-import {graphPitchAxisCoordinate,graphPitchAxisInverse,graphPitchTicks,adaptiveCurveSegments} from "../graph.mjs";
+import {graphPitchAxisCoordinate,graphPitchAxisInverse,graphPitchTicks,adaptiveCurveSegments,layoutSvgLabels} from "../graph.mjs";
 const $=id=>document.getElementById(id);
 const defaultsSpans={f:[20,2000],v:[20,2000],m:[1,64],n:[-16,16],s:[-4,4],move:[-2000,2000],low:[.001,20000],high:[20,20000],anchor:[20,2000],p:[0,1],a:[0,1],q:[0,1],reflection:[0,1],decay:[0,1],carrier:[0,2000],bits:[2,16],rate:[0,48000]};
 const spans=Object.fromEntries(Object.entries(defaultsSpans).map(([k,v])=>[k,[...v]]));
@@ -322,6 +322,12 @@ function harmonicText(x,y,value,className){
  text.setAttribute("aria-label",ordinal.exact);
  const group=svg("g",{});group.append(svg("title",{},ordinal.exact),text);return group;
 }
+function harmonicMark(x,y1,y2,style,kind,k,label,hz){
+ const line=svg("line",{x1:x,x2:x,y1,y2,style,class:"harmonic-"+kind+"-mark"});
+ const detail=k+"倍音 · "+String(label)+" · "+fmt(hz)+" Hz";
+ line.setAttribute("aria-label",detail);line.append(svg("title",{},detail));
+ return line;
+}
 const STRIP_INTERVALS=8;
 let stripSamples=[],lastStrip=null;
 function renderHarmonics(g){
@@ -361,12 +367,23 @@ function renderHarmonics(g){
  $("harmonic-plot").setAttribute("aria-label","倍音列。元は "+fmt(sourceUnit)+" Hz単位、先は "+fmt(unit)+" Hz単位。符号付き理論値。点は適用写像の出力。左右ドラッグまたは矢印キーで移動");
  $("harmonic-plot").dataset.outputUnit=String(unit);$("ratio-unit").textContent=common?"共通単位 "+fmt(unit)+" Hz":"元：F　先："+fmt(unit)+" Hz/1";
  if(lo<=0&&hi>=0)children.push(svg("line",{x1:pos(0),x2:pos(0),y1:7,y2:61,class:"zero"}));
- for(const {k,f,y:hz,physical} of stripSamples){const a=pos(f),b=pos(hz);if(a>=X&&a<=X+W){children.push(svg("line",{x1:a,x2:a,y1:25,y2:12,style:"stroke:#9ba9bc;stroke-width:2"}),harmonicText(a,9,sourceLabel(k),"harmonic-number"));}if(b>=X&&b<=X+W){children.push(svg("line",{x1:b,x2:b,y1:51,y2:43,style:physical&&![POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)?"stroke:#a3a3a3;stroke-width:1;stroke-dasharray:2 2":"stroke:#79d7c4;stroke-width:2"}),harmonicText(b,64,ratioLabel(k,hz),"harmonic-number mapped-number"));if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));}
+ for(const {k,f,y:hz,physical} of stripSamples){
+  const a=pos(f),b=pos(hz);
+  if(a>=X&&a<=X+W){const label=sourceLabel(k);children.push(harmonicMark(a,25,12,"stroke:#9ba9bc;stroke-width:2","source",k,label,f),harmonicText(a,9,label,"harmonic-number"));}
+  if(b>=X&&b<=X+W){const label=ratioLabel(k,hz);
+   children.push(harmonicMark(b,51,43,physical&&![POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)?"stroke:#a3a3a3;stroke-width:1;stroke-dasharray:2 2":"stroke:#79d7c4;stroke-width:2","target",k,label,hz),harmonicText(b,64,label,"harmonic-number mapped-number"));
+   if(a>=X&&a<=X+W)children.push(svg("line",{x1:a,x2:b,y1:26,y2:42,style:"stroke:#758c90;stroke-dasharray:2 3"}));
+  }
   if(physical&&[POINT_KIND.pass,POINT_KIND.mapped].includes(physical.kind)&&Number.isFinite(physical.output)&&physical.output!==hz){
    const c=pos(physical.output);if(c>=X&&c<=X+W){const mark=svg("circle",{cx:c,cy:47,r:2.8,class:"applied-harmonic"});mark.append(svg("title",{},"適用写像 "+fmt(physical.output)+" Hz"));children.push(mark);}
   }
  }
  strip.replaceChildren(...children);
+ // Text is optional at dense positions; the exact marker titles and table
+ // remain available, and the frequency positions never move to fit text.
+ const bounds={min:16,max:$("harmonic-plot").viewBox.baseVal.width,gap:2};
+ layoutSvgLabels(strip.querySelectorAll(".harmonic-number:not(.mapped-number)"),bounds);
+ layoutSvgLabels(strip.querySelectorAll(".mapped-number"),bounds);
  if($("rows").closest("details").open)renderTable();
  lastStrip=stamp;
 }
