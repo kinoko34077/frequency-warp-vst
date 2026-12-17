@@ -297,6 +297,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.equal(await curveSegments(),1,"neutral linear graph must not generate redundant subdivisions");
  await type("#move-hz","100");assert.equal(await curveSegments(),1,"positive affine mapping is determined by endpoints");
  await axisScale("#graph-log",100);assert.ok(await curveSegments()>1,"unequal projection still needs subdivisions");
+ assert.equal(await page.$eval("#graph",e=>e.dataset.curveIncomplete),"false");
+ await axisScale("#graph-log",0);await page.click("#reset");
+ await type("#a-percent","50");
+ const curveEvidence=await page.$eval("#graph",e=>({n:Number(e.dataset.curveEvaluations),incomplete:e.dataset.curveIncomplete,segments:(e.querySelector("#curve").getAttribute("d").match(/L/g)||[]).length}));
+ assert.equal(curveEvidence.incomplete,"false");assert.ok(curveEvidence.segments>1);assert.ok(curveEvidence.n>5);
  await axisScale("#graph-log",0);await page.click("#reset");
  await type("#move-hz","-440");assert.ok(await page.$$eval("#reflection-curve path",e=>e.length)>0);assert.ok(await page.$eval("#signed-curve",e=>e.getAttribute("d").length)>0);
  await page.click("#reset");
