@@ -328,3 +328,17 @@ test("native level boundary seeds preserve adjacent input values around DC and b
  for(const x of [(101-Math.sqrt(6601))/2,(101+Math.sqrt(6601))/2])assert.ok(roots.some(f=>Math.abs(f-x)<1e-10));
  assert.equal(w.fw_v2_level_boundaries(0,500,1000,...args),0);
 });
+
+test("slope reference and inverse reuse prepared nonlinear geometry",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ for(const mode of [0,1,2,3])for(const q of [0,.5,1]){
+  const args=[100,1000,.5,.4,mode,1200,.5,q,.125];
+  const b=w.fw_v2_slope_reference(...args);assert.ok(Number.isFinite(b));
+  const next=args.slice();next[6]=.75;
+  const target=w.fw_v2_general_raw(b,...next),s=w.fw_v2_slope_for_target(b,target,...args);
+  assert.ok(Math.abs(s-.75)<1e-10,JSON.stringify({mode,q,b,target,s}));
+ }
+ const constant=[100,1000,1,.5,1,550,1,1,0];
+ assert.ok(Number.isNaN(w.fw_v2_slope_reference(...constant)));
+ assert.ok(Number.isNaN(w.fw_v2_slope_for_target(100,200,...constant)));
+});
