@@ -534,7 +534,13 @@ impl Stream {
             self.mag[k]=m.sqrt();
             greatest=greatest.max(self.mag[k]);
         }
-        let threshold=(greatest*self.floor).max(1e-10);
+        // V2 B's low-frequency safeguard must not depend on A-only controls.
+        let b_v2=self.engine==1&&self.v2_mapping.is_some();
+        let base=quality(self.settings.quality).expect("validated quality");
+        let peak_band=if b_v2{1}else{self.a_peak_band_bins};
+        let peak_limit=if b_v2{base.max_peaks}else{self.max_peaks};
+        let floor=if b_v2{base.floor}else{self.floor};
+        let threshold=(greatest*floor).max(1e-10);
         // At the bottom of the FFT, integer-bin relocation can erase or
         // substantially misplace a requested pitch change. Use the existing
         // phase-tracked oscillator for a selected low v2 peak, including
@@ -544,8 +550,8 @@ impl Stream {
                 let f=k as f64*step;
                 if f<self.settings.low||f>self.settings.high||f>3.0*step||
                     self.mag[k]<threshold||
-                    k<self.a_peak_band_bins||k+self.a_peak_band_bins>=half||
-                    !(1..=self.a_peak_band_bins).all(|d|
+                    k<peak_band||k+peak_band>=half||
+                    !(1..=peak_band).all(|d|
                         self.mag[k]>=self.mag[k-d]&&self.mag[k]>self.mag[k+d]){
                     return false;
                 }
@@ -645,17 +651,17 @@ impl Stream {
         // Bin 1 is the first positive-frequency partial. Excluding it creates
         // an accidental sample-rate-dependent floor above the shared L.
         for k in 1..half-1{
-            if k<self.a_peak_band_bins || k+self.a_peak_band_bins>=half {continue;}
+            if k<peak_band || k+peak_band>=half {continue;}
             // One stronger local maximum inside each adjustable FFT-bin band.
             // No FFT extra allocation or copy on the audio render thread.
-            if self.mag[k]>=threshold && (1..=self.a_peak_band_bins).all(|d|
+            if self.mag[k]>=threshold && (1..=peak_band).all(|d|
                 self.mag[k]>=self.mag[k-d] && self.mag[k]>self.mag[k+d]) {
                 self.candidates.push(k);
             }
         }
         self.candidates.sort_unstable_by(|a,b|self.mag[*b].total_cmp(&self.mag[*a]));
         self.peaks.clear();
-        for &k in self.candidates.iter().take(self.max_peaks){self.peaks.push(k);}
+        for &k in self.candidates.iter().take(peak_limit){self.peaks.push(k);}
         self.peaks.sort_unstable();
         self.synthesized_peak_mask.fill(false);
         self.used.fill(false);
@@ -1896,6 +1902,27 @@ mod tests{
         unsafe {assert_eq!(warp_stream_set_a_band(ptr,7),0);
             assert_eq!((*ptr).a_peak_band_bins,7);
             warp_stream_free(ptr);}
+    }
+    #[test]
+    fn v2_b_pcm_is_independent_of_a_controls(){
+        let render=|band,quality|{
+            let (g,b)=v2_fixture(0.01,1.0);
+            let mut st=Stream::new_v2(1,g,b,0).unwrap();
+            st.set_v2_engine(1).unwrap();
+            st.set_a_peak_band(band).unwrap();st.set_a_quality(quality).unwrap();
+            st.set_a_options(20.0,0.4).unwrap();
+            let mut result=Vec::new();let mut output=[0.0f32;128];
+            for block in 0..64{
+                let mut input=[0.0f32;128];
+                for i in 0..128{
+                    input[i]=(0.25*(TAU*20.0*(block*128+i) as f64/V2_RATE).cos()) as f32;
+                }
+                st.process(&input,&mut output,128).unwrap();
+                result.extend_from_slice(&output);
+            }
+            result
+        };
+        assert_eq!(render(1,0),render(4,100));
     }
     #[test]
     fn v2_a_options_are_atomic_and_reach_the_nonlinear_stream(){
