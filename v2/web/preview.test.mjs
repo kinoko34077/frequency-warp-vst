@@ -282,20 +282,21 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#a-percent","100");
  const curveBeforeFold=await page.$eval("#curve",e=>e.getAttribute("d"));assert.equal(await page.$eval("#general-toggle",e=>e.textContent),"一般");await page.click("#general-toggle");assert.equal(await page.$eval("#general-toggle",e=>e.textContent),"詳細");assert.equal(await page.$eval("#general-fields",e=>e.hidden),true);assert.equal(await val("#a-percent"),1);assert.equal(await page.$eval("#curve",e=>e.getAttribute("d")),curveBeforeFold);await page.click("#general-toggle");
  await page.click("#fit");
- const g0=await center("#handle-move"),u0=await val("#move-hz");
+ const svgPoint=id=>page.$eval("#"+id,e=>({x:Number(e.getAttribute("cx")),y:Number(e.getAttribute("cy")),scale:e.getScreenCTM().a}));
+ const g0=await center("#handle-move"),movePoint0=await svgPoint("handle-move"),u0=await val("#move-hz");
  await page.mouse.move(g0.x,g0.y);await page.mouse.down();await page.mouse.move(g0.x,g0.y-18,{steps:6});await page.mouse.up();
- const g1=await center("#handle-move");assert.ok(Math.abs(g1.x-g0.x)<1&&Math.abs(g1.y-(g0.y-18))<2,"anchor inverse drag");
+ const movePoint1=await svgPoint("handle-move");assert.ok(Math.abs(movePoint1.x-movePoint0.x)<1&&Math.abs((movePoint1.y-movePoint0.y)*movePoint0.scale+18)<2,"anchor inverse drag");
  assert.notEqual(await val("#move-hz"),u0);await page.click("#undo");assert.equal(await val("#move-hz"),u0);
  // Full reciprocal p=1 maps 100→2000, 2000→100. With A=512,
  // the farthest inversion value from J=1588 is B=2000.
  await page.click("#goal-link");
- const b0=await center("#handle-second"),s0=await val("#slope"),move0=await val("#move-hz");
+ const b0=await center("#handle-second"),slopePoint0=await svgPoint("handle-second"),s0=await val("#slope"),move0=await val("#move-hz");
  const bx=await page.$eval("#handle-second",e=>Number(e.getAttribute("cx")));
  const fittedView=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.view);
  assert.ok(Math.abs(bx-(57+291*2000/fittedView.x))<1e-8);
  await page.mouse.move(b0.x,b0.y);await page.mouse.down();await page.mouse.move(b0.x,b0.y-12,{steps:5});await page.mouse.up();
- const b1=await center("#handle-second");
- assert.ok(Math.abs(b1.x-b0.x)<1&&Math.abs(b1.y-(b0.y-12))<2,"nonlinear slope inverse drag");
+ const slopePoint1=await svgPoint("handle-second");
+ assert.ok(Math.abs(slopePoint1.x-slopePoint0.x)<1&&Math.abs((slopePoint1.y-slopePoint0.y)*slopePoint0.scale+12)<2,"nonlinear slope inverse drag");
  assert.ok(await val("#slope")<s0);assert.equal(await val("#move-hz"),move0);
  await page.click("#undo");assert.equal(await val("#slope"),s0);
  await page.click("#undo");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
