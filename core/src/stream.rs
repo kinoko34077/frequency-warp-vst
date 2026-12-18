@@ -197,7 +197,7 @@ impl Stream {
             None=>self.settings.invert==0.0&&self.axis_shift==0.0&&self.axis_slope==1.0,
         };
         (self.engine==0 || self.engine==1&&self.v2_mapping.is_some()) && neutral && self.outside==1 &&
-        !self.rational_enabled && self.a_reverb_amount==0.0 &&
+        !self.rational_enabled && (self.engine!=0 || self.a_reverb_amount==0.0) &&
         (self.v2_mapping.is_some() || !self.ring_enabled && self.crusher_bits==0)
     }
     pub fn latency(&self)->usize{self.n-1} // all engines now use the shared warp stage
@@ -277,8 +277,6 @@ impl Stream {
     /// budget and relative threshold change while playback continues.
     /// This does not promise full-band residual or transparent output.
     pub fn set_a_quality(&mut self,percent:u32)->Result<(),&'static str>{
-        // Residual bin relocation does not yet implement signed phase.
-        if self.v2_mapping.is_some()&&percent!=0{return Err("v2 residual is not validated");}
         if percent>100{return Err("invalid A quality");}
         let base=quality(self.settings.quality).ok_or("invalid quality profile")?;
         self.a_quality_percent=percent;
@@ -737,7 +735,7 @@ impl Stream {
         // ghost. This is a bounded experiment, not an accepted R2.2 engine:
         // the peak mask remains approximate and transients/formants are
         // not specially modelled.
-        let residual_gain=if self.a_quality_percent>0 {
+        let residual_gain=if self.engine==0 && self.a_quality_percent>0 {
             self.a_quality_percent as f64/100.0
         }else if engine_b_needs_low_peak_tracking {
             // Engine B was explicitly requested. When its low-bin safeguard
@@ -932,6 +930,36 @@ pub unsafe extern "C" fn warp_stream_set_v2_snapshot(ptr:*mut Stream,low:f64,hig
     let Some((geometry,boundary))=v2_configuration(stream.sample_rate,low,high,p,
         amount,mode,anchor,slope,q,shift,outside,reflection,decay)else{return -2;};
     match stream.configure_v2_snapshot(geometry,boundary,engine,ring,carrier,bits,hz){Ok(())=>0,Err(_)=>-2}
+}
+
+/// A options are validated together before any live state is changed.
+#[no_mangle]
+pub unsafe extern "C" fn warp_stream_set_v2_a_options(ptr:*mut Stream,band:u32,quality:u32,reverb:f64)->i32{
+    if ptr.is_null()||!(1..=8).contains(&band)||quality>100||
+        !reverb.is_finite()||!(0.0..=1.0).contains(&reverb){return -2;}
+    let stream=&mut *ptr;
+    if stream.v2_mapping.is_none()||super::quality(stream.settings.quality).is_none(){return -2;}
+    // The extraction floor is owned by the geometry's L.
+    if stream.set_a_options(super::DEFAULT_PROCESSING_LOW_HZ,reverb).is_err()||
+       stream.set_a_peak_band(band).is_err()||stream.set_a_quality(quality).is_err(){return -2;}
+    0
+}
+
+/// Complete geometry, effects and A settings snapshot. Invalid A settings
+/// must not alter the previous geometry or reset its audio history.
+#[no_mangle]
+pub unsafe extern "C" fn warp_stream_set_v2_snapshot_a(ptr:*mut Stream,low:f64,high:f64,
+    p:f64,amount:f64,mode:u32,anchor:f64,slope:f64,q:f64,shift:f64,
+    outside:u32,reflection:f64,decay:f64,engine:u32,ring:u32,carrier:f64,bits:u32,hz:f64,
+    band:u32,quality:u32,reverb:f64)->i32{
+    if ptr.is_null()||!(1..=8).contains(&band)||quality>100||
+        !reverb.is_finite()||!(0.0..=1.0).contains(&reverb){return -2;}
+    let stream=&mut *ptr;
+    let Some((geometry,boundary))=v2_configuration(stream.sample_rate,low,high,p,amount,mode,
+        anchor,slope,q,shift,outside,reflection,decay)else{return -2;};
+    if super::quality(stream.settings.quality).is_none(){return -2;}
+    if stream.configure_v2_snapshot(geometry,boundary,engine,ring,carrier,bits,hz).is_err(){return -2;}
+    warp_stream_set_v2_a_options(ptr,band,quality,reverb)
 }
 
 // Affine audition adapter: reuse the canonical geometry constructor; the
@@ -1868,6 +1896,24 @@ mod tests{
         unsafe {assert_eq!(warp_stream_set_a_band(ptr,7),0);
             assert_eq!((*ptr).a_peak_band_bins,7);
             warp_stream_free(ptr);}
+    }
+    #[test]
+    fn v2_a_options_are_atomic_and_reach_the_nonlinear_stream(){
+        let (g,b)=v2_fixture(0.25,1.0);
+        let ptr=Box::into_raw(Box::new(Stream::new_v2(1,g,b,0).unwrap()));
+        unsafe{
+            assert_eq!(warp_stream_set_v2_a_options(ptr,4,75,0.3),0);
+            assert_eq!((*ptr).a_peak_band_bins,4);
+            assert_eq!((*ptr).a_quality_percent,75);
+            assert!(((*ptr).a_reverb_amount-0.3).abs()<1e-6);
+            assert_eq!(warp_stream_set_v2_snapshot_a(ptr,20.0,3000.0,1.0,0.0,3,
+                512.0,1.0,1.0,0.25,1,1.0,0.0,1,0,0.0,0,8192.0,9,20,0.0),-2);
+            assert_eq!((*ptr).engine,0);
+            assert_eq!((*ptr).a_peak_band_bins,4);
+            assert_eq!((*ptr).a_quality_percent,75);
+            assert_eq!(warp_stream_set_v2_a_options(ptr,1,0,0.0),0);
+            warp_stream_free(ptr);
+        }
     }
     #[test]
     fn a_quality_budget_is_live_bounded_and_no_audio_callback_allocation_needed(){
