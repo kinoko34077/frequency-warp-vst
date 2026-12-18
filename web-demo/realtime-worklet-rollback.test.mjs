@@ -149,7 +149,7 @@ test("v2 rejected snapshot is neither reapplied nor allowed to reset the dry del
  p.v2Affine=true;p.position=123;p.delay=[new Float32Array(256).fill(.25)];
  const base={qualityIndex:0,engine:0,general:[20,16000,1,0,3,350,1,1,0,1,1,0],ringEnabled:false,carrierHz:350,crusherBits:0,crusherRateHz:48000};
  p.lastGoodSettings={...base};const calls=[];
- p.exports.warp_stream_set_v2_snapshot=(...args)=>{calls.push(args);return args.at(-2)===1?-2:0};
+ p.exports.warp_stream_set_v2_snapshot_a=(...args)=>{calls.push(args);return args.at(-5)===1?-2:0};
  p.exports.warp_stream_v2_high=()=>16000;
  p.command({type:"params",settings:{...base,engine:1,crusherBits:1},activeQualityIndex:0,revision:12});
  assert.equal(calls.length,1);assert.equal(p.position,123);assert.ok(p.delay[0].every(x=>x===.25));
@@ -157,4 +157,6 @@ test("v2 rejected snapshot is neither reapplied nor allowed to reset the dry del
  p.command({type:"params",settings:{...base,engine:1,crusherBits:8},activeQualityIndex:0,revision:13});
  assert.equal(calls.length,2);assert.equal(p.position,0);assert.ok(p.delay[0].every(x=>x===0));
  assert.equal(f.messages.at(-1).type,"parameters-applied");assert.equal(p.lastGoodSettings.engine,1);
+ p.command({type:"params",settings:{...base,aOptions:{band:4,quality:65,reverb:.25}},activeQualityIndex:0,revision:14});
+ assert.deepEqual(calls.at(-1).slice(-3),[4,65,.25]);
 });
