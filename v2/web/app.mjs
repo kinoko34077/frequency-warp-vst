@@ -2,7 +2,7 @@ import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../para
 import {defineParameter,createParameterBinding,validFrequencySpan,extendFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,geometryLevelBoundaries,POINT_KIND,harmonicTargetIndex,processingBoundsRange} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,geometryLevelBoundaries,POINT_KIND,harmonicTargetIndex,processingBoundsRange,DEFAULT_PROCESSING_HIGH_HZ} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
@@ -490,23 +490,18 @@ function renderProcessingBounds(g){
  const bounds=g.model.processingBounds??{low:MIN_F_HZ,high:null},signature=JSON.stringify(bounds);
  if(signature===renderedBounds)return;
  renderedBounds=signature;
- const full=bounds.low===MIN_F_HZ&&bounds.high===null;
+ const full=bounds.low===MIN_F_HZ&&(bounds.high??DEFAULT_PROCESSING_HIGH_HZ)===DEFAULT_PROCESSING_HIGH_HZ;
  $("processing-full").checked=full;
  $("processing-low").value=String(bounds.low);
- $("processing-high").value=String(bounds.high??20000);
+ $("processing-high").value=String(bounds.high??DEFAULT_PROCESSING_HIGH_HZ);
  $("processing-low").disabled=full;$("processing-high").disabled=full;
  $("processing-bound-status").textContent="";
 }
 function controlSpan(k){
- const span=spans[k];
- if(k!=="low"&&k!=="high")return span;
- const [min,cap]=processingBoundsRange(state().model.processingBounds);
- const limit=x=>Math.max(min,Math.min(cap,x));
- let lo=limit(span[0]),hi=limit(span[1]);
- if(lo<hi)return [lo,hi];
- const value=state()[k],center=limit(value);
- lo=limit(center/10);hi=limit(center<=Number.MAX_VALUE/10?center*10:Number.MAX_VALUE);
- return lo<hi?[lo,hi]:span;
+ // L and H share the entire configured interval, regardless of saved
+ // display spans or previously selected presets.
+ if(k==="low"||k==="high")return processingBoundsRange(state().model.processingBounds);
+ return spans[k];
 }
 function render(){
  const g=state();renderProcessingBounds(g);const carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;
@@ -633,14 +628,14 @@ async function boot(){
   catch{cancel(key);controls[key].editUnit(unit);}
  };
  for(const k of keys){const c=configs[k];
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],orientation:"vertical",binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>controlSpan(k),setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],orientation:"vertical",binding:bindings[k],views:c[4],spans:c[5],fixedSpan:k==="low"||k==="high",getSpan:()=>controlSpan(k),setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
  }
  for(const k of ["ring","carrierLink","crusher"]){const el=$(k==="carrierLink"?"carrier-link":k+"-enabled");el.onchange=()=>{if(!propose(k,Number(el.checked)))render();};}
  const updateBoundInputs=()=>{const full=$("processing-full").checked;$("processing-low").disabled=full;$("processing-high").disabled=full;$("processing-bound-status").textContent="";};
  $("processing-full").onchange=updateBoundInputs;
  $("processing-bounds").onsubmit=e=>{
   e.preventDefault();
-  const full=$("processing-full").checked,low=full?MIN_F_HZ:Number($("processing-low").value),high=full?null:Number($("processing-high").value);
+  const full=$("processing-full").checked,low=full?MIN_F_HZ:Number($("processing-low").value),high=full?DEFAULT_PROCESSING_HIGH_HZ:Number($("processing-high").value);
   if(!full&&(!$("processing-low").value.trim()||!$("processing-high").value.trim())){$("processing-bound-status").textContent="上下限を入力してください";return;}
   try{processingBoundsRange({low,high});}catch(error){$("processing-bound-status").textContent=error.message;return;}
   if(!workbench.dispatch({type:"processing-bounds",low,high})){$("processing-bound-status").textContent=workbench.lastError;return;}
