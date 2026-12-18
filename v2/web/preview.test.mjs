@@ -406,6 +406,13 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  assert.ok(await page.evaluate(el=>el===document.querySelector("#move-hz"),move));
  await type("#q-percent","1");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);await type("#move-hz","-700");assert.ok(Math.abs(await val("#move-hz")+700)<1e-6);
  await page.click("#reset");
+ // A slope-only change from the origin keeps a zero intercept. The
+ // reference displacement changes to represent the same pure ratio.
+ await page.click("#reset");await type("#slope","1.5");
+ assert.ok(Math.abs(await val("#move-hz")-175)<1e-8);
+ await type("#slope","0.75");
+ assert.ok(Math.abs(await val("#move-hz")+87.5)<1e-8);
+ await page.click("#reset");
  // Each restored rail must actually edit its value through the shared
  // control owner, keep one undo, and not just exist in the DOM.
  if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");
