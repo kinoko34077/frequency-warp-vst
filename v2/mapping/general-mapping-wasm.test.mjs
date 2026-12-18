@@ -357,3 +357,16 @@ test("slope reference and inverse reuse prepared nonlinear geometry",async()=>{
  assert.ok(Number.isNaN(w.fw_v2_slope_reference(...constant)));
  assert.ok(Number.isNaN(w.fw_v2_slope_for_target(100,200,...constant)));
 });
+
+test("origin-crossing slope edit preserves ratios in the actual WASM geometry",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const {initialState,resolve,command}=await import("../web/workbench-model.mjs");
+ for(const s of [.5,.75,1.25,2]){
+  let p=resolve(w,initialState());
+  p=command(w,p,{type:"edit",key:"s",value:s});
+  assert.equal(p.b,0);
+  for(const f of [0.001,24,72,350,1000])approx(p.raw(f),s*f);
+  p=command(w,p,{type:"edit",key:"s",value:1});
+  assert.equal(p.b,0);approx(p.raw(24),24);
+ }
+});
