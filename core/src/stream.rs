@@ -503,6 +503,16 @@ impl Stream {
         }else{self.carrier_hz};
         (TAU*((frame as f64*(carrier.rem_euclid(self.sample_rate)/self.sample_rate)).rem_euclid(1.0))).cos()
     }
+    // Keep a window's neighboring bins attached to the same peak in B.
+    fn relocation_anchor(&self,k:usize,step:f64,half:usize)->usize{
+        let mut anchor=k;
+        for neighbor in k.saturating_sub(2).max(1)..=(k+2).min(half-1){
+            let f=neighbor as f64*step;
+            if f<self.settings.low||f>self.settings.high{continue;}
+            if self.mag[neighbor]>self.mag[anchor]{anchor=neighbor;}
+        }
+        if anchor!=k&&self.mag[anchor]<self.mag[k]*1.1{k}else{anchor}
+    }
     fn process_frame(&mut self,start:usize){
         let half=self.n/2;
         let step=self.sample_rate/self.n as f64;
@@ -571,19 +581,7 @@ impl Stream {
                     // Stereo peak strength is shared across channels, and no
                     // audio-thread heap buffer or unrelated processing path
                     // is introduced.
-                    let mut anchor=k;
-                    let first=k.saturating_sub(2).max(1);
-                    let last=(k+2).min(half-1);
-                    for neighbor in first..=last{
-                        let near_f=neighbor as f64*step;
-                        if near_f<self.settings.low||near_f>self.settings.high{continue;}
-                        if self.mag[neighbor]>self.mag[anchor]{
-                            anchor=neighbor;
-                        }
-                    }
-                    if anchor!=k && self.mag[anchor]<self.mag[k]*1.1{
-                        anchor=k;
-                    }
+                    let anchor=self.relocation_anchor(k,step,half);
                     let anchor_f=anchor as f64*step;
                     let (target,_gain)=match self.resolve_component(anchor_f,step,source_anchor){
                         Some(v)=>v,None=>continue
@@ -762,8 +760,15 @@ impl Stream {
                     // Match the signed relocation and conjugation of the
                     // normal B path when low-peak tracking borrows this path.
                     let reflected=self.v2_mapping.is_some()&&target<0.0;
-                    let signed_dest=if reflected{((target/step).round() as isize).min(-1)}
-                        else{((target/step).round() as isize).max(1)};
+                    let signed_dest=if reflected{
+                        let anchor=self.relocation_anchor(k,step,half);
+                        let (mapped,_)=match self.resolve_component(anchor as f64*step,step,source_anchor){
+                            Some(v)=>v,None=>continue
+                        };
+                        let mapped_anchor=((mapped/step).round() as isize).min(-1);
+                        k as isize+mapped_anchor-anchor as isize
+                    }else{((target/step).round() as isize).max(1)};
+                    if reflected!=(signed_dest<0){continue;}
                     let dest=signed_dest.unsigned_abs();
                     if dest>=half{continue;}
                     let phase=TAU*(signed_dest as f64-k as f64)
@@ -1431,9 +1436,7 @@ mod tests{
         let (lr,li)=v2_component(&result[0],512.0);
         let (rr,ri)=v2_component(&result[1],512.0);
         let (a,b)=(lr.hypot(li),rr.hypot(ri));
-        // The bounded residual uses bin relocation and may lose window lobes.
-        // Require a substantial recovered component and correct phase.
-        assert!((0.005..0.012).contains(&a)&&(0.005..0.012).contains(&b),"residual {a} {b}");
+        assert!((a-0.01).abs()<0.002&&(b-0.01).abs()<0.002,"residual {a} {b}");
         assert!((lr*ri-li*rr)/(a*b)< -0.95,"negative target conjugates stereo phase");
         let (r,i)=v2_component(&result[0],8.0);assert!(r.hypot(i)<0.002);
     }
