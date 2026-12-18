@@ -97,7 +97,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   assert.ok(await page.$eval("#v-control",e=>{const r=[...e.querySelectorAll(".inline-value")].map(x=>x.getBoundingClientRect());return r.length===3&&r.every((x,i)=>x.width>20&&(i===0||x.y>r[i-1].y))&&r.every(x=>x.left>=e.getBoundingClientRect().left-1&&x.right<=e.getBoundingClientRect().right+1)}),"numeric row "+width);
   assert.ok(await page.$eval("#v-control",e=>{const rail=e.querySelector("input[type=range]"),b=rail.getBoundingClientRect(),name=e.querySelector(".param-label").getBoundingClientRect(),values=e.querySelector(".param-values").getBoundingClientRect();return rail.getAttribute("aria-orientation")==="vertical"&&b.height>b.width&&name.bottom<=b.top&&values.top>=b.bottom&&e.getBoundingClientRect().width<=60;}),"compact vertical strip "+width);
   assert.ok(await page.$eval("#goal-content",e=>{const a=e.querySelector("#f-control").getBoundingClientRect(),b=e.querySelector("#v-control").getBoundingClientRect(),c=e.querySelector("#m-control").getBoundingClientRect(),link=e.querySelector("#spacing-link");return a.top===b.top&&b.top===c.top&&Math.abs(b.left-a.right)<1&&getComputedStyle(link).position==="absolute"}),"floating link and one-row goal "+width);
-  assert.ok(await page.$eval("#mapping-content",e=>{const a=e.querySelector("#a-control").getBoundingClientRect(),b=e.querySelector("#move-control").getBoundingClientRect(),c=e.querySelector("#anchor-control").getBoundingClientRect();return a.top===b.top&&b.top===c.top&&a.height<=200}),"single row compact mapping "+width);
+  assert.ok(await page.$eval("#mapping-content",e=>{const a=e.querySelector("#a-control").getBoundingClientRect(),b=e.querySelector("#move-control").getBoundingClientRect(),c=e.querySelector("#anchor-control").getBoundingClientRect();return a.top===b.top&&b.top===c.top&&a.height>100&&a.height===b.height&&b.height===c.height}),"single row compact mapping "+width);
   assert.ok(await page.evaluate(()=>{const ids=["f","v","m","n","a","p","move","q","s","anchor","carrier","bits","rate"];const top=ids.map(k=>document.getElementById(k+"-rail").getBoundingClientRect().top),heights=ids.map(k=>document.getElementById(k+"-control").getBoundingClientRect().height);return Math.max(...top)-Math.min(...top)<1&&Math.max(...heights)-Math.min(...heights)<1&&!document.querySelector(".mixer-bank .formula")}),"all general and FX strips aligned "+width);
   assert.equal(await page.$eval("#carrier-control",e=>e.dataset.projection),"linear");assert.equal(await page.$eval("#rate-control",e=>e.dataset.projection),"linear");
   assert.ok(await page.$eval("#graph-log",e=>e.getBoundingClientRect().width<=115),"compact log rail");
@@ -214,7 +214,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.click("#spacing-link");assert.equal(await val("#v-hz"),110);assert.equal(await val("#slope"),1);
  await type("#slope","2");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);assert.equal(await val("#v-hz"),110);assert.equal(await page.$eval("#spacing-link",e=>e.getAttribute("aria-pressed")),"true");assert.equal(await page.$eval("#goal-status",e=>e.textContent),"目標と不一致");await page.click("#goal-link");await page.click(".harmonics summary");await page.waitForFunction(()=>document.querySelector("#target-col").hidden&&document.querySelector("#rows tr")?.cells.length===4);assert.equal(await page.$eval("#rows tr",e=>e.cells.length),4);
  await page.click("#reset");await type("#f-hz","100");assert.ok(await page.$$eval("#points circle",e=>e.length)>6);await page.click("#reset");
- await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await waitBoot(page);await page.$eval("#m-rail",e=>e.scrollIntoView({block:"center"}));const beforeError=await rect("#m-rail");await type("#v-hz","-1");const afterError=await rect("#m-rail");assert.ok(beforeError.every((v,i)=>Math.abs(v-afterError[i])<1),"error shifted controls");await page.keyboard.press("Escape");
+ await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await waitBoot(page);const layoutRect=()=>page.$eval("#m-rail",e=>{const r=e.getBoundingClientRect(),bank=e.closest(".mixer-bank");return [r.x+scrollX+(bank?.scrollLeft??0),r.y+scrollY,r.width,r.height]});const beforeError=await layoutRect();await type("#v-hz","-1");const afterError=await layoutRect();assert.ok(beforeError.every((v,i)=>Math.abs(v-afterError[i])<1),"error shifted controls");await page.keyboard.press("Escape");
  // A background tab may not receive requestAnimationFrame callbacks.
  // Poll actual boot state independently of painting, without reloading
  // again or accepting a failed boot. Report the real failure if present.
@@ -250,8 +250,8 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // An independent FX edit must not regenerate a geometrically identical scene.
  await page.evaluate(()=>{window.__guideBefore=document.querySelector("#guides").firstChild;window.__stripBefore=document.querySelector("#harmonic-lines").firstChild;});
  await page.click("#ring-enabled");assert.ok(await page.evaluate(()=>window.__guideBefore===document.querySelector("#guides").firstChild&&window.__stripBefore===document.querySelector("#harmonic-lines").firstChild));await page.click("#undo");
- await type("#high-hz","100000");assert.equal(await val("#high-hz"),100000);
- assert.ok(await page.$eval("#high-rail",e=>Number(e.value)<1&&e.dataset.outside==="false"));
+ await type("#high-hz","100000");assert.equal(await val("#high-hz"),24000);
+ assert.ok(await page.$eval("#high-rail",e=>Number(e.value)===1&&e.dataset.outside==="false"));
  await type("#anchor-hz","200000");assert.equal(await val("#anchor-hz"),200000);
  await type("#low-hz","150000");assert.ok(await val("#high-hz")>await val("#low-hz"));
  await type("#high-hz","100");assert.ok(await val("#low-hz")<await val("#high-hz"));
@@ -368,7 +368,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.click("#fold-goal");assert.equal(await page.$eval("#goal-content",e=>e.hidden),true);await page.click("#fold-goal");assert.equal(await page.$eval("#goal-content",e=>e.hidden),false);
  await page.click("#fold-mapping");assert.equal(await page.$eval("#mapping-content",e=>e.hidden),true);await page.click("#fold-mapping");
  if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");await type("#anchor-hz","40000");assert.equal(await val("#anchor-hz"),40000);
- await type("#high-hz","30000");await type("#low-hz","40000");assert.equal(await val("#low-hz"),40000);assert.ok(await val("#high-hz")>40000);assert.equal(await val("#anchor-hz"),40000);
+ await type("#high-hz","18000");await type("#low-hz","20000");assert.equal(await val("#low-hz"),20000);assert.ok(await val("#high-hz")>20000);assert.equal(await val("#anchor-hz"),40000);
  await type("#high-hz","50");assert.equal(await val("#high-hz"),50);assert.ok(await val("#low-hz")<50);assert.equal(await val("#anchor-hz"),40000);
  await page.click("#reset");
  assert.equal(await page.$$("#b-control,#Q-control,#u-control,#harmonic-range,#offscreen").then(x=>x.length),0);
@@ -451,7 +451,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Restore a large ordinal window through the real saved-work entry.
  await page.evaluate(()=>{
   const m=4294967295;localStorage.clear();sessionStorage.clear();
-  localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({harmonicFirst:9007199,state:{f:350,m,n:1,virtual:null,follow:true,s:1,geometry:{low:.001,high:1e11,anchor:350,p:1,a:0,mode:3,q:1,u:(350/m-350)/350,reflection:1,decay:0,outside:1}}}));
+  localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({harmonicFirst:9007199,state:{processingBounds:{low:.001,high:1e11},f:350,m,n:1,virtual:null,follow:true,s:1,geometry:{low:.001,high:1e11,anchor:350,p:1,a:0,mode:3,q:1,u:(350/m-350)/350,reflection:1,decay:0,outside:1}}}));
  });
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
  assert.equal(await val("#interval"),4294967295);
@@ -477,6 +477,18 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   });
   assert.ok(density.total>1&&density.shown===1&&density.marks===density.total&&density.nonoverlap,JSON.stringify(density));
  }
+ // Restore the default processing interval after the wide-interval fixture.
+ if(!await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open))await page.click("[aria-label=表示設定]");
+ if(!await page.$eval("#processing-full",e=>e.checked))await page.click("#processing-full");
+ await page.click("#processing-bounds button[type=submit]");
+ await page.click("[aria-label=表示設定]");
+ if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");
+ // Default processing ceiling and full-span rails, regardless of saved display spans.
+ assert.equal(await page.$eval("#processing-high",e=>e.value),"24000");
+ await page.focus("#high-rail");await page.keyboard.press("End");
+ assert.equal(await val("#high-hz"),24000);
+ await page.focus("#low-rail");await page.keyboard.press("Home");
+ assert.equal(await val("#low-hz"),0.001);
  // Processing settings constrain both numeric input and the actual rails.
  if(!await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open))await page.click("[aria-label=表示設定]");
  await page.click("#processing-full");
@@ -488,6 +500,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#low-hz","1");assert.ok(await val("#low-hz")>=100);
  await type("#high-hz","5000");assert.ok(await val("#high-hz")<=1000);
  // The displayed interval and the rail's coordinate adapter must agree.
+ await page.$eval("#low-rail",e=>e.scrollIntoView({block:"center",inline:"center"}));
  const railBox=await (await page.$("#low-rail")).boundingBox();assert.ok(railBox);
  await page.mouse.click(railBox.x+railBox.width/2,railBox.y+railBox.height/2);
  assert.ok(await val("#low-hz")>500&&await val("#low-hz")<600);
