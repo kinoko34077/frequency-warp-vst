@@ -264,3 +264,11 @@ test("legacy manual bands are fitted to the default processing limits",()=>{
  assert.equal(restored.geometry.high,24000);
  assert.equal(resolve(engine,restored).high,24000);
 });
+
+test("legacy unrestricted bounds above the default ceiling remain recoverable",()=>{
+ const original=initialState();
+ const saved={...original,processingBounds:{low:30000,high:null},geometry:{...original.geometry,low:30000,high:60000}};
+ const restored=migrate(saved,engine);
+ assert.deepEqual(restored.processingBounds,{low:30000,high:60000});
+ assert.equal(resolve(engine,restored).high,60000);
+});
