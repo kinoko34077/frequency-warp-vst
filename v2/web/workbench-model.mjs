@@ -19,7 +19,7 @@ export function validParameter(key,value){
 }
 const first=x=>validParameter("n",x);
 const LEGACY_BAND_HIGH_HZ=16000;
-export const geometryDefaults=()=>({low:MIN_F_HZ,high:24000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
+export const geometryDefaults=()=>({low:MIN_F_HZ,high:LEGACY_BAND_HIGH_HZ,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
 export const effectsDefaults=()=>({ring:0,carrier:350,carrierLink:0,crusher:0,bits:8,rate:12000});
 const effectKeys=Object.keys(effectsDefaults());
 function effectValues(model){
@@ -218,8 +218,7 @@ export function command(engine,current,action){
  switch(action.type){
  case "reset":{
   const bounds=boundsOf(model),defaults=initialState();
-  const [low,high]=processingBoundsRange(bounds);
-  next={...defaults,processingBounds:bounds,geometry:{...defaults.geometry,low,high}};break;
+  next={...defaults,processingBounds:bounds,geometry:fitProcessingBand(defaults.geometry,bounds)};break;
  }
  case "processing-bounds":{
   const bounds={low:action.low,high:action.high===null?DEFAULT_PROCESSING_HIGH_HZ:action.high};
