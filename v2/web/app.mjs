@@ -2,7 +2,7 @@ import {hzToNoteCents,hzToMidi,midiToHz,compactNumber,niceHzTicks} from "../para
 import {defineParameter,createParameterBinding,validFrequencySpan,extendFrequencySpan,createUnitAwareRail,stepParameterValue} from "../parameter-binding.mjs";
 import {createDigitWheelPicker,parameterWheelModel} from "../digit-wheel-picker.mjs";
 import {mountParameterControl} from "../parameter-control.mjs";
-import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,geometryLevelBoundaries,POINT_KIND,harmonicTargetIndex} from "./workbench-model.mjs";
+import {initialState,resolve,createWorkbench,migrate,MIN_F_HZ,PARAMETER_DOMAINS,linkedGraphDrag,evaluateGeometry,geometryLevelBoundaries,POINT_KIND,harmonicTargetIndex,processingBoundsRange} from "./workbench-model.mjs";
 import {createWorkspaceStorage} from "./workspace-storage.mjs";
 import {mountFileAudition} from "../file-audition.mjs";
 import {engineForInbandCurve} from "../engine-policy.mjs";
@@ -99,7 +99,7 @@ function draftBasis(key){
  else if(g.keep&&["f","v","m"].includes(key))related.push("f","v","m");
  if(key==="low"||key==="high")related.push("low","high");
  if(key==="move")related.push(...mapping);
- return JSON.stringify([g.linked,...related.map(k=>g[k])]);
+ return JSON.stringify([g.linked,...related.map(k=>g[k]),...(key==="low"||key==="high"?[g.model.processingBounds]:[])]);
 }
 function setGeometryDetails(open){
  $("general-fields").hidden=!open;const tab=$("general-toggle");
@@ -468,8 +468,31 @@ function renderTable(){
   return tr;
  }));
 }
+let renderedBounds="";
+function renderProcessingBounds(g){
+ const bounds=g.model.processingBounds??{low:MIN_F_HZ,high:null},signature=JSON.stringify(bounds);
+ if(signature===renderedBounds)return;
+ renderedBounds=signature;
+ const full=bounds.low===MIN_F_HZ&&bounds.high===null;
+ $("processing-full").checked=full;
+ $("processing-low").value=String(bounds.low);
+ $("processing-high").value=String(bounds.high??20000);
+ $("processing-low").disabled=full;$("processing-high").disabled=full;
+ $("processing-bound-status").textContent="";
+}
+function controlSpan(k){
+ const span=spans[k];
+ if(k!=="low"&&k!=="high")return span;
+ const [min,cap]=processingBoundsRange(state().model.processingBounds);
+ const limit=x=>Math.max(min,Math.min(cap,x));
+ let lo=limit(span[0]),hi=limit(span[1]);
+ if(lo<hi)return [lo,hi];
+ const value=state()[k],center=limit(value);
+ lo=limit(center/10);hi=limit(center<=Number.MAX_VALUE/10?center*10:Number.MAX_VALUE);
+ return lo<hi?[lo,hi]:span;
+}
 function render(){
- const g=state(),carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;
+ const g=state();renderProcessingBounds(g);const carrierLocked=!!g.carrierLink&&Number.isFinite(g.linkedCarrier)&&g.effectiveCarrier>=0;
  for(const k of keys){bindings[k].setCanonical(k==="carrier"&&carrierLocked?g.effectiveCarrier:g[k],{notify:false,overflow:"reject"});controls[k]?.refresh();}
  if($("equation").closest("details").open)$("equation").textContent=!g.linear?"I → I(A)+s(I−I(A)) → Tq(u,A)":"f′ = "+compactNumber(g.s,{fixed:true})+"f "+(g.b<0?"− ":"+ ")+fmt(Math.abs(g.b));
  discardHiddenDrafts();showMoveOutcome();
@@ -578,7 +601,7 @@ async function boot(){
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:()=>{for(const k of keys){const c=configs[k];if(!c[4].some(u=>u==="note"||u==="signedNote"))continue;const before=spans[k],next=extendFrequencySpan(before,state()[k],c[2],c[3]);if(next!==before){spans[k]=next;controls[k]?.refresh();}}save();}});
  for(const key of keys){
   const [id,,min,max,units]=configs[key];
-  const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key),sampleRate:key==="rate"?()=>contextRate??NaN:null});
+  const rail=createUnitAwareRail(()=>controlSpan(key),{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key),sampleRate:key==="rate"?()=>contextRate??NaN:null});
   bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,sampleRate:key==="rate"?()=>contextRate??NaN:null,defaultValue:state()[key]}),{initialUnit:savedUnit(restored?raw:null,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
@@ -593,9 +616,21 @@ async function boot(){
   catch{cancel(key);controls[key].editUnit(unit);}
  };
  for(const k of keys){const c=configs[k];
-  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],orientation:"vertical",binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>spans[k],setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
+  controls[k]=mountParameterControl({root:$(k+"-control"),key:k,label:c[1],orientation:"vertical",binding:bindings[k],views:c[4],spans:c[5],getSpan:()=>controlSpan(k),setSpan:s=>{spans[k]=s;},spanLabel:s=>s.map(v=>fmt(v)).join(" … "),propose,errorMessage:()=>workbench.lastError||"変換可能範囲外",begin:()=>begin(k),end:()=>end(k),cancel:()=>cancel(k),reset,openWheel,onViewChange:save,getSnap:()=>!!snaps[k],setSnap:v=>{snaps[k]=v;save();},getDraftBasis:()=>draftBasis(k),getDisplayDigits:()=>displayDigits});
  }
  for(const k of ["ring","carrierLink","crusher"]){const el=$(k==="carrierLink"?"carrier-link":k+"-enabled");el.onchange=()=>{if(!propose(k,Number(el.checked)))render();};}
+ const updateBoundInputs=()=>{const full=$("processing-full").checked;$("processing-low").disabled=full;$("processing-high").disabled=full;$("processing-bound-status").textContent="";};
+ $("processing-full").onchange=updateBoundInputs;
+ $("processing-bounds").onsubmit=e=>{
+  e.preventDefault();
+  const full=$("processing-full").checked,low=full?MIN_F_HZ:Number($("processing-low").value),high=full?null:Number($("processing-high").value);
+  if(!full&&(!$("processing-low").value.trim()||!$("processing-high").value.trim())){$("processing-bound-status").textContent="上下限を入力してください";return;}
+  try{processingBoundsRange({low,high});}catch(error){$("processing-bound-status").textContent=error.message;return;}
+  if(!workbench.dispatch({type:"processing-bounds",low,high})){$("processing-bound-status").textContent=workbench.lastError;return;}
+  // Also synchronize when the submitted bounds equal the current values.
+  renderedBounds="";renderProcessingBounds(state());
+  $("processing-bound-status").textContent="適用済み";
+ };
  $("processing-engine").onchange=e=>{processingEngine=e.target.value==="auto"?"auto":Number(e.target.value)===0?0:1;renderEngineChoice();audition?.update();save();};
  $("harmonic-count").onchange=e=>{tableCount=Number(e.target.value);if($("rows").closest("details").open)renderTable();save();};
  $("decimal-digits").onchange=e=>{displayDigits=Number(e.target.value);for(const c of Object.values(controls))c.refresh();gridKey="";lastStrip=null;renderGraph();if($("rows").closest("details").open)renderTable();save();};

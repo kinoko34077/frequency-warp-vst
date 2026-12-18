@@ -477,6 +477,32 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   });
   assert.ok(density.total>1&&density.shown===1&&density.marks===density.total&&density.nonoverlap,JSON.stringify(density));
  }
+ // Processing settings constrain both numeric input and the actual rails.
+ if(!await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open))await page.click("[aria-label=表示設定]");
+ await page.click("#processing-full");
+ await page.$eval("#processing-low",e=>{e.value="100"});await page.$eval("#processing-high",e=>{e.value="1000"});
+ await page.click("#processing-bounds button[type=submit]");
+ assert.equal(await page.$eval("#processing-bound-status",e=>e.textContent),"適用済み");
+ await page.click("[aria-label=表示設定]");
+ if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");
+ await type("#low-hz","1");assert.ok(await val("#low-hz")>=100);
+ await type("#high-hz","5000");assert.ok(await val("#high-hz")<=1000);
+ // The displayed interval and the rail's coordinate adapter must agree.
+ const railBox=await (await page.$("#low-rail")).boundingBox();assert.ok(railBox);
+ await page.mouse.click(railBox.x+railBox.width/2,railBox.y+railBox.height/2);
+ assert.ok(await val("#low-hz")>500&&await val("#low-hz")<600);
+ await page.focus("#low-rail");await page.keyboard.press("End");
+ assert.ok(await val("#low-hz")>=100&&await val("#low-hz")<await val("#high-hz"));
+ await page.focus("#high-rail");await page.keyboard.press("Home");
+ assert.ok(await val("#low-hz")>=100&&await val("#low-hz")<await val("#high-hz"));
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ await page.click("[aria-label=表示設定]");
+ assert.equal(await page.$eval("#processing-full",e=>e.checked),false);
+ assert.equal(await page.$eval("#processing-low",e=>e.value),"100");
+ assert.equal(await page.$eval("#processing-high",e=>e.value),"1000");
+ await page.click("#processing-full");await page.click("#processing-bounds button[type=submit]");
+ assert.equal(await page.$eval("#processing-full",e=>e.checked),true);
+ await page.click("[aria-label=表示設定]");
  // Exercise the actual shared adapter with an instrumented transaction
  // owner. A rejected keyboard/assistive click must never reach propose.
  const stepCalls=await page.evaluate(async()=>{

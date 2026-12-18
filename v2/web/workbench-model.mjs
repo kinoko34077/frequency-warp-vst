@@ -26,7 +26,26 @@ function effectValues(model){
  if(!effectKeys.every(k=>validParameter(k,e[k])))throw RangeError("有効なFX設定を指定してください");
  return e;
 }
-export const initialState=()=>({f:350,m:4,n:4,virtual:null,follow:true,s:1,geometry:geometryDefaults(),effects:effectsDefaults()});
+// A null upper bound means the entire representable frequency domain.
+export const processingBoundsDefaults=()=>({low:MIN_F_HZ,high:null});
+const boundsOf=model=>model.processingBounds??processingBoundsDefaults();
+export function processingBoundsRange(bounds=processingBoundsDefaults()){
+ const {low,high}=bounds;
+ if(!validParameter("low",low)||high!==null&&!validParameter("high",high))
+  throw RangeError("処理上下限には有限の正の Hz を指定してください");
+ const cap=high??MAX;
+ try{reconcileFrequencyBounds({low,high:cap,min:low,cap});}
+ catch{throw RangeError("処理上限は下限より十分大きい値を指定してください");}
+ return [low,cap];
+}
+function fitProcessingBand(g,bounds,changed="high"){
+ const [min,cap]=processingBoundsRange(bounds);
+ const low=Math.max(min,g.low),high=Math.min(cap,g.high??geometryDefaults().high);
+ const fallback= bounds.high===null?Math.min(cap,Math.max(geometryDefaults().high,min<=MAX/2?min*2:MAX)):cap;
+ const band=low<high?{low,high}:reconcileFrequencyBounds({low:min,high:fallback,min,cap:fallback,changed});
+ return {...g,...band};
+}
+export const initialState=()=>({f:350,m:4,n:4,virtual:null,follow:true,s:1,geometry:geometryDefaults(),effects:effectsDefaults(),processingBounds:processingBoundsDefaults()});
 const geometryKeys=Object.keys(geometryDefaults());
 const sameGeometry=(a,b)=>geometryKeys.every(k=>Object.is(a[k],b[k]));
 export const geometryArgs=(g,s)=>[g.low,g.high,g.p,g.a,g.mode,g.anchor,s,g.q,g.u,g.outside,g.reflection,g.decay];
@@ -101,6 +120,8 @@ export function resolve(engine,model){
  if(typeof model.follow!=="boolean")throw RangeError("連動状態が不正です");
  const {f,m,n,v}=goalValues(model),g=effectiveGeometry(model),s=model.s;
  validateGeometryDomain(g,s);
+ const [boundLow,boundHigh]=processingBoundsRange(boundsOf(model));
+ if(g.low<boundLow||g.high>boundHigh)throw RangeError("処理帯域が設定範囲外です");
  const args=Object.freeze(geometryArgs(g,s)),rawArgs=args.slice(0,9),raw=x=>engine.fw_v2_general_raw(x,...rawArgs);
  // Geometry::new validates both endpoints and the hinge. One actual
  // anchor evaluation also checks its independent, possibly outside, value.
@@ -120,11 +141,12 @@ export function resolve(engine,model){
 /** Keep endpoints ordered without coupling either to the reference.
  * On a crossing the edited endpoint wins, with only the minimum
  * floating-point separation needed by the inversion coordinate. */
-export function editBand(g,key,value){
+export function editBand(g,key,value,bounds=processingBoundsDefaults()){
  if(key!=="low"&&key!=="high")return {...g,[key]:value};
  if(!validParameter(key,value))throw RangeError("帯域は0.001 Hz以上の有限値を指定してください");
  // Reuse the existing ordered-pair owner, with the theoretical domain.
- return {...g,...reconcileFrequencyBounds({low:key==="low"?value:g.low,high:key==="high"?value:g.high,cap:PARAMETER_DOMAINS.high[1],min:MIN_F_HZ,changed:key})};
+ const [min,cap]=processingBoundsRange(bounds);
+ return {...g,...reconcileFrequencyBounds({low:key==="low"?value:g.low,high:key==="high"?value:g.high,cap,min,changed:key})};
 }
 
 function setGeometry(model,g,s=model.s){
@@ -185,7 +207,16 @@ export function command(engine,current,action){
  const p=current,model=p.model;
  let next=model,goalEdit=false,direct=false;
  switch(action.type){
- case "reset":next=initialState();break;
+ case "reset":{
+  const bounds=boundsOf(model),defaults=initialState();
+  next={...defaults,processingBounds:bounds,geometry:fitProcessingBand(defaults.geometry,bounds)};break;
+ }
+ case "processing-bounds":{
+  const bounds={low:action.low,high:action.high};
+  processingBoundsRange(bounds);
+  next={...model,processingBounds:bounds,geometry:fitProcessingBand(p.geometry,bounds)};
+  break;
+ }
  case "link":if(action.value===p.linked)return p;next={...model,follow:action.value};goalEdit=action.value;break;
  case "spacing":if(action.value===p.keep)return p;next={...model,virtual:action.value?null:p.v};goalEdit=action.value;break;
  case "edit":{
@@ -198,7 +229,7 @@ export function command(engine,current,action){
    return {...p,model:next,...effectProjection(engine,next,g,p)};
   }
   else if(geometryKeys.includes(key)){
-   const edited=editBand(g,key,value);
+   const edited=editBand(g,key,value,boundsOf(model));
    next=setGeometry(model,edited);
    // Once a shape/band is explicitly edited, it uses the displayed
    // provisional bound as its definite bound rather than changing later.
@@ -249,11 +280,11 @@ export function command(engine,current,action){
  }
  return equal(model,next)?p:resolve(engine,next);
 }
-export function equal(a,b){return ["f","m","n","virtual","follow","s"].every(k=>Object.is(a[k],b[k]))&&sameGeometry(a.geometry,b.geometry)&&effectKeys.every(k=>Object.is((a.effects??effectsDefaults())[k],(b.effects??effectsDefaults())[k]));}
+export function equal(a,b){return ["f","m","n","virtual","follow","s"].every(k=>Object.is(a[k],b[k]))&&sameGeometry(a.geometry,b.geometry)&&effectKeys.every(k=>Object.is((a.effects??effectsDefaults())[k],(b.effects??effectsDefaults())[k]))&&["low","high"].every(k=>Object.is(boundsOf(a)[k],boundsOf(b)[k]));}
 export function migrate(raw,engine,rate){
  if(!raw||typeof raw!=="object")throw RangeError("保存値がありません");
  if("geometry" in raw&&"s" in raw){
-  const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,effects:effectValues(raw),geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
+  const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,effects:effectValues(raw),processingBounds:raw.processingBounds??processingBoundsDefaults(),geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
   return rate?finalizeLegacyBand(model,engine,rate):model;
  }
  const v2="virtual" in raw&&"manual" in raw;
@@ -271,7 +302,7 @@ export function finalizeLegacyBand(model,engine,rate){
  if(model.geometry.high!==null)return model;
  const high=engine.fw_v2_legacy_high(rate);
  if(!(Number.isFinite(high)&&high>model.geometry.low))throw RangeError("旧帯域を復元できません");
- return {...model,geometry:{...model.geometry,high}};
+ return {...model,geometry:fitProcessingBand({...model.geometry,high},boundsOf(model))};
 }
 export function createWorkbench(engine,{initial=initialState(),onRender=()=>{},onCommit=()=>{},limit=128}={}){
  let current=resolve(engine,initial),transaction=null,lastError="",lastMoveOutcome=null;const undo=[],redo=[];
