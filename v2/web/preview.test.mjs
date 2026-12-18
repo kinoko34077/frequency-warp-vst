@@ -221,10 +221,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.setViewport({width:1365,height:900,isMobile:false,hasTouch:false});await waitBoot(page);await page.click("#reset");const tab=await browser.newPage();await tab.goto(url);await waitBoot(tab);await page.bringToFront();await type("#v-hz","100");await tab.bringToFront();await type("#f-hz","440",tab);await page.reload();await waitBoot(page);assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);await tab.reload();await waitBoot(tab);assert.equal(await tab.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),440);await tab.close();await page.bringToFront();
  // Keep-spacing drag stays on its visible constraint, without silently changing mode.
  await page.click("#reset");const pt0=await center("#handle-first"),track=await page.$eval("#goal-track",e=>e.getAttribute("visibility"));assert.equal(track,"visible");
- const hitBefore=await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.outerHTML.slice(0,180),pt0);
+ const graphPoint=()=>page.$eval("#handle-first",e=>[Number(e.getAttribute("cx")),Number(e.getAttribute("cy"))]);
+ const graphPt0=await graphPoint();
  await page.mouse.move(pt0.x,pt0.y);await page.mouse.down();await page.mouse.move(pt0.x+30,pt0.y,{steps:8});await page.mouse.up();
  assert.equal(await page.$eval("#spacing-link",e=>e.getAttribute("aria-pressed")),"true");assert.ok(Math.abs(await val("#v-hz")-await val("#f-hz")/4)<1e-10);assert.ok(Math.abs(await val("#slope")-1)<1e-12);
- const pt1=await center("#handle-first");assert.ok(pt1.x>pt0.x&&pt1.y<pt0.y,JSON.stringify({pt0,pt1,hitBefore,f:await val("#f-hz")}));await page.click("#undo");assert.equal(await val("#f-hz"),350);
+ const graphPt1=await graphPoint();assert.ok(graphPt1[0]>graphPt0[0]&&graphPt1[1]<graphPt0[1],JSON.stringify({graphPt0,graphPt1,f:await val("#f-hz")}));await page.click("#undo");assert.equal(await val("#f-hz"),350);
  // Virtual reference is not the physical input floor.
  await type("#f-hz","0.001");assert.equal(await val("#f-hz"),.001);assert.equal(await val("#v-hz"),.00025);assert.equal(await page.$eval("#f-hz",e=>e.getAttribute("aria-invalid")),null);
  await page.click("#reset");
