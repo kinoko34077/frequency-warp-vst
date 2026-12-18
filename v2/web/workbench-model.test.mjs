@@ -247,6 +247,23 @@ test("processing limits constrain every band edit and survive history and restor
  const old=initialState();delete old.processingBounds;
  assert.deepEqual(migrate(old,engine).processingBounds,{low:MIN_F_HZ,high:24000});
 });
+test("full-range band follows both configured edges without replacing interior edits",()=>{
+ const w=createWorkbench(engine);
+ assert.deepEqual([w.current.low,w.current.high],[MIN_F_HZ,16000]);
+ const bounds=(low,high)=>assert.ok(w.dispatch({type:"processing-bounds",low,high}));
+ const edit=(key,value)=>assert.ok(w.dispatch({type:"edit",key,value}));
+ edit("high",24000);bounds(100,1000);
+ assert.deepEqual([w.current.low,w.current.high],[100,1000]);
+ bounds(10,40000);
+ assert.deepEqual([w.current.low,w.current.high],[10,40000]);
+ edit("low",200);edit("high",800);
+ bounds(20,30000);
+ assert.deepEqual([w.current.low,w.current.high],[200,800]);
+ assert.ok(w.dispatch({type:"reset"}));
+ assert.deepEqual([w.current.low,w.current.high],[20,16000]);
+ assert.ok(w.history(true));
+ assert.deepEqual([w.current.low,w.current.high],[200,800]);
+});
 test("disjoint bounds retain a usable band and reject invalid limits",()=>{
  const w=createWorkbench(engine);
  assert.ok(w.dispatch({type:"processing-bounds",low:30000,high:40000}));

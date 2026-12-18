@@ -221,9 +221,11 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.setViewport({width:1365,height:900,isMobile:false,hasTouch:false});await waitBoot(page);await page.click("#reset");const tab=await browser.newPage();await tab.goto(url);await waitBoot(tab);await page.bringToFront();await type("#v-hz","100");await tab.bringToFront();await type("#f-hz","440",tab);await page.reload();await waitBoot(page);assert.equal(await val("#v-hz"),100);assert.equal(await val("#f-hz"),400);await tab.reload();await waitBoot(tab);assert.equal(await tab.$eval("#f-hz",e=>Number(e.dataset.canonicalValue)),440);await tab.close();await page.bringToFront();
  // Keep-spacing drag stays on its visible constraint, without silently changing mode.
  await page.click("#reset");const pt0=await center("#handle-first"),track=await page.$eval("#goal-track",e=>e.getAttribute("visibility"));assert.equal(track,"visible");
+ const graphPoint=()=>page.$eval("#handle-first",e=>[Number(e.getAttribute("cx")),Number(e.getAttribute("cy"))]);
+ const graphPt0=await graphPoint();
  await page.mouse.move(pt0.x,pt0.y);await page.mouse.down();await page.mouse.move(pt0.x+30,pt0.y,{steps:8});await page.mouse.up();
  assert.equal(await page.$eval("#spacing-link",e=>e.getAttribute("aria-pressed")),"true");assert.ok(Math.abs(await val("#v-hz")-await val("#f-hz")/4)<1e-10);assert.ok(Math.abs(await val("#slope")-1)<1e-12);
- const pt1=await center("#handle-first");assert.ok(pt1.x>pt0.x&&pt1.y<pt0.y);await page.click("#undo");assert.equal(await val("#f-hz"),350);
+ const graphPt1=await graphPoint();assert.ok(graphPt1[0]>graphPt0[0]&&graphPt1[1]<graphPt0[1],JSON.stringify({graphPt0,graphPt1,f:await val("#f-hz")}));await page.click("#undo");assert.equal(await val("#f-hz"),350);
  // Virtual reference is not the physical input floor.
  await type("#f-hz","0.001");assert.equal(await val("#f-hz"),.001);assert.equal(await val("#v-hz"),.00025);assert.equal(await page.$eval("#f-hz",e=>e.getAttribute("aria-invalid")),null);
  await page.click("#reset");
@@ -280,20 +282,21 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#a-percent","100");
  const curveBeforeFold=await page.$eval("#curve",e=>e.getAttribute("d"));assert.equal(await page.$eval("#general-toggle",e=>e.textContent),"一般");await page.click("#general-toggle");assert.equal(await page.$eval("#general-toggle",e=>e.textContent),"詳細");assert.equal(await page.$eval("#general-fields",e=>e.hidden),true);assert.equal(await val("#a-percent"),1);assert.equal(await page.$eval("#curve",e=>e.getAttribute("d")),curveBeforeFold);await page.click("#general-toggle");
  await page.click("#fit");
- const g0=await center("#handle-move"),u0=await val("#move-hz");
+ const svgPoint=id=>page.$eval("#"+id,e=>({x:Number(e.getAttribute("cx")),y:Number(e.getAttribute("cy")),scale:e.getScreenCTM().a}));
+ const g0=await center("#handle-move"),movePoint0=await svgPoint("handle-move"),u0=await val("#move-hz");
  await page.mouse.move(g0.x,g0.y);await page.mouse.down();await page.mouse.move(g0.x,g0.y-18,{steps:6});await page.mouse.up();
- const g1=await center("#handle-move");assert.ok(Math.abs(g1.x-g0.x)<1&&Math.abs(g1.y-(g0.y-18))<2,"anchor inverse drag");
+ const movePoint1=await svgPoint("handle-move");assert.ok(Math.abs(movePoint1.x-movePoint0.x)<1&&Math.abs((movePoint1.y-movePoint0.y)*movePoint0.scale+18)<2,"anchor inverse drag");
  assert.notEqual(await val("#move-hz"),u0);await page.click("#undo");assert.equal(await val("#move-hz"),u0);
  // Full reciprocal p=1 maps 100→2000, 2000→100. With A=512,
  // the farthest inversion value from J=1588 is B=2000.
  await page.click("#goal-link");
- const b0=await center("#handle-second"),s0=await val("#slope"),move0=await val("#move-hz");
+ const b0=await center("#handle-second"),slopePoint0=await svgPoint("handle-second"),s0=await val("#slope"),move0=await val("#move-hz");
  const bx=await page.$eval("#handle-second",e=>Number(e.getAttribute("cx")));
  const fittedView=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("fw-v2-workspace:2:tab")).data.view);
  assert.ok(Math.abs(bx-(57+291*2000/fittedView.x))<1e-8);
  await page.mouse.move(b0.x,b0.y);await page.mouse.down();await page.mouse.move(b0.x,b0.y-12,{steps:5});await page.mouse.up();
- const b1=await center("#handle-second");
- assert.ok(Math.abs(b1.x-b0.x)<1&&Math.abs(b1.y-(b0.y-12))<2,"nonlinear slope inverse drag");
+ const slopePoint1=await svgPoint("handle-second");
+ assert.ok(Math.abs(slopePoint1.x-slopePoint0.x)<1&&Math.abs((slopePoint1.y-slopePoint0.y)*slopePoint0.scale+12)<2,"nonlinear slope inverse drag");
  assert.ok(await val("#slope")<s0);assert.equal(await val("#move-hz"),move0);
  await page.click("#undo");assert.equal(await val("#slope"),s0);
  await page.click("#undo");assert.equal(await page.$eval("#goal-link",e=>e.checked),true);
@@ -504,6 +507,23 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const railBox=await (await page.$("#low-rail")).boundingBox();assert.ok(railBox);
  await page.mouse.click(railBox.x+railBox.width/2,railBox.y+railBox.height/2);
  assert.ok(await val("#low-hz")>500&&await val("#low-hz")<600);
+ // Sweep both rails through the whole configured span in both directions.
+ // Crossing the peer may adjust it, but must never stop the pointer.
+ for(const key of ["low","high"]){
+  const selector="#"+key+"-rail";
+  assert.equal(await page.$eval(selector,e=>e.step),"any");
+  await page.$eval(selector,e=>e.scrollIntoView({block:"center",inline:"center"}));
+  const box=await (await page.$(selector)).boundingBox(),x=box.x+box.width/2;
+  const y=p=>box.y+box.height-7-p*(box.height-14);
+  await page.mouse.move(x,y(0));await page.mouse.down();
+  const values=[];
+  for(const p of [.2,.4,.6,.8,1,.8,.6,.4,.2,0]){
+   await page.mouse.move(x,y(p));values.push(await val("#"+key+"-hz"));
+  }
+  await page.mouse.up();
+  assert.ok(values[3]>values[1]&&values[4]>990,key+" must reach the top: "+values);
+  assert.ok(values[8]<values[6]&&values[9]<110,key+" must return to the bottom: "+values);
+ }
  await page.focus("#low-rail");await page.keyboard.press("End");
  assert.ok(await val("#low-hz")>=100&&await val("#low-hz")<await val("#high-hz"));
  await page.focus("#high-rail");await page.keyboard.press("Home");

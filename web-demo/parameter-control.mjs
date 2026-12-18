@@ -29,7 +29,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  head.append(name,main);root.append(head);
  const outsideHint=doc.createElement("span");outsideHint.className="range-outside";outsideHint.textContent="範囲外";outsideHint.hidden=true;head.append(outsideHint);
  const message=doc.createElement("div");message.className="param-message";message.setAttribute("role","status");
- const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";slider.setAttribute("aria-label",label);slider.setAttribute("aria-orientation",orientation);if(compact){slider.tabIndex=-1;slider.setAttribute("aria-hidden","true");}
+ const slider=doc.createElement("input");slider.type="range";slider.id=key+"-rail";slider.min="0";slider.max="1";slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):orientation==="vertical"?"any":"0.0001";slider.setAttribute("aria-label",label);slider.setAttribute("aria-orientation",orientation);if(compact){slider.tabIndex=-1;slider.setAttribute("aria-hidden","true");}
  root.append(slider,message);
  const fields=[],drafts=new Map();let pointer=null,keys=false,stepPointer=null;
  function viewValue(unit,exact=false){
@@ -104,7 +104,7 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  function refresh(){
   const pos=rail.toPosition(binding.value),outside=pos<0||pos>1;
   slider.dataset.outside=String(outside);outsideHint.hidden=!outside||views.includes("percent");slider.value=String(clamp(pos,0,1));
-  slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):"0.0001";
+  slider.step=d.units.includes("integer")?String(1/(getSpan()[1]-getSpan()[0])):orientation==="vertical"?"any":"0.0001";
   slider.setAttribute("aria-valuetext",viewValue(binding.unit)+ (outside?"（レール範囲外）":""));
   snapButton.disabled=!snapPolicyForUnit(d,binding.unit)?.enabled;
   snapButton.setAttribute("aria-pressed",String(!snapButton.disabled&&getSnap()));
@@ -118,8 +118,8 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   if(drafts.size)showDraftMessage();
  }
  const start=()=>{if(!begin())return false;discard();return true;};
- const changeRail=e=>{
-  const p=Number(slider.value);let v=rail.fromPosition(p);
+ const changeRail=(e,p=Number(slider.value))=>{
+  let v=rail.fromPosition(p);
   if(d.units.includes("integer"))v=Math.round(v);
   else if(snapPolicyForUnit(d,binding.unit)?.enabled&&getSnap()&&!parameterSnapBypassed(e)&&p>0&&p<1)v=snappedValue({...d,min:getSpan()[0],max:getSpan()[1]},v,{origin:"slider",railPixels:Math.max(1,slider.getBoundingClientRect()[orientation==="vertical"?"height":"width"]),unit:binding.unit});
   if(!propose(key,v))message.textContent=errorMessage();else message.textContent="";
@@ -130,7 +130,8 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
  // vertical strips; horizontal consumers retain their native behavior.
  const verticalPointer=e=>{
   const b=slider.getBoundingClientRect(),inset=Math.min(7,b.height/4);
-  slider.value=String(clamp((b.bottom-inset-e.clientY)/Math.max(1,b.height-2*inset),0,1));changeRail(e);
+  const position=clamp((b.bottom-inset-e.clientY)/Math.max(1,b.height-2*inset),0,1);
+  slider.value=String(position);changeRail(e,position);
  };
  slider.addEventListener("pointerdown",e=>{if(e.button!==0||pointer!==null)return;if(!start()){e.preventDefault();return;}pointer=e.pointerId;
   if(orientation==="vertical"){e.preventDefault();slider.focus({preventScroll:true});slider.setPointerCapture(e.pointerId);verticalPointer(e);}

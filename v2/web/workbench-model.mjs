@@ -18,7 +18,8 @@ export function validParameter(key,value){
  return !!range&&Number.isFinite(value)&&value>=range[0]&&value<=range[1]&&(!integers.has(key)||Number.isInteger(value));
 }
 const first=x=>validParameter("n",x);
-export const geometryDefaults=()=>({low:MIN_F_HZ,high:16000,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
+const LEGACY_BAND_HIGH_HZ=16000;
+export const geometryDefaults=()=>({low:MIN_F_HZ,high:LEGACY_BAND_HIGH_HZ,anchor:350,p:1,a:0,mode:3,q:1,u:0,reflection:1,decay:0,outside:1});
 export const effectsDefaults=()=>({ring:0,carrier:350,carrierLink:0,crusher:0,bits:8,rate:12000});
 const effectKeys=Object.keys(effectsDefaults());
 function effectValues(model){
@@ -41,10 +42,17 @@ export function processingBoundsRange(bounds=processingBoundsDefaults()){
 }
 function fitProcessingBand(g,bounds,changed="high"){
  const [min,cap]=processingBoundsRange(bounds);
- const low=Math.max(min,g.low),high=Math.min(cap,g.high??geometryDefaults().high);
- const fallback= bounds.high===null?Math.min(cap,Math.max(geometryDefaults().high,min<=MAX/2?min*2:MAX)):cap;
+ const low=Math.max(min,g.low),high=Math.min(cap,g.high??LEGACY_BAND_HIGH_HZ);
+ const fallback= bounds.high===null?Math.min(cap,Math.max(LEGACY_BAND_HIGH_HZ,min<=MAX/2?min*2:MAX)):cap;
  const band=low<high?{low,high}:reconcileFrequencyBounds({low:min,high:fallback,min,cap:fallback,changed});
  return {...g,...band};
+}
+// A band at a configured edge follows that edge when settings change.
+// Preserve independently edited interior values where the new bounds permit.
+function followProcessingBounds(g,previous,bounds){
+ const [oldLow,oldHigh]=processingBoundsRange(previous);
+ const [low,high]=processingBoundsRange(bounds);
+ return fitProcessingBand({...g,low:g.low===oldLow?low:g.low,high:g.high===oldHigh?high:g.high},bounds);
 }
 export const initialState=()=>({f:350,m:4,n:4,virtual:null,follow:true,s:1,geometry:geometryDefaults(),effects:effectsDefaults(),processingBounds:processingBoundsDefaults()});
 const geometryKeys=Object.keys(geometryDefaults());
@@ -98,7 +106,7 @@ function goalValues(model){
  if(!validParameter("v",v))throw RangeError("仮想基音が正の表現可能範囲外");
  return {f,m,n,v};
 }
-function effectiveGeometry(model){return model.geometry.high===null?{...model.geometry,high:geometryDefaults().high}:model.geometry;}
+function effectiveGeometry(model){return model.geometry.high===null?{...model.geometry,high:LEGACY_BAND_HIGH_HZ}:model.geometry;}
 function targetRange(g,f){
  // Avoid enumerating an unbounded number of harmonics. Boundary index
  // arithmetic is only used for the zero/one cases if exactly representable.
@@ -151,7 +159,7 @@ export function editBand(g,key,value,bounds=processingBoundsDefaults()){
 }
 
 function setGeometry(model,g,s=model.s){
- return {...model,s,geometry:{...g,high:model.geometry.high===null&&g.high===geometryDefaults().high?null:g.high}};
+ return {...model,s,geometry:{...g,high:model.geometry.high===null&&g.high===LEGACY_BAND_HIGH_HZ?null:g.high}};
 }
 function solveGoal(engine,model){
  const goal=goalValues(model),g=effectiveGeometry(model),range=targetRange(g,goal.f);
@@ -215,7 +223,7 @@ export function command(engine,current,action){
  case "processing-bounds":{
   const bounds={low:action.low,high:action.high===null?DEFAULT_PROCESSING_HIGH_HZ:action.high};
   processingBoundsRange(bounds);
-  next={...model,processingBounds:bounds,geometry:fitProcessingBand(p.geometry,bounds)};
+  next={...model,processingBounds:bounds,geometry:followProcessingBounds(p.geometry,boundsOf(model),bounds)};
   break;
  }
  case "link":if(action.value===p.linked)return p;next={...model,follow:action.value};goalEdit=action.value;break;
