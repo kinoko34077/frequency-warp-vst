@@ -223,3 +223,36 @@ test("slope-only edit keeps an origin-crossing affine map a pitch ratio",()=>{
  assert.ok(w.dispatch({type:"edit",key:"s",value:2}));
  assert.equal(w.current.move,before);
 });
+
+test("processing limits constrain every band edit and survive history and restoration",()=>{
+ const w=createWorkbench(engine);
+ assert.deepEqual(w.current.model.processingBounds,{low:MIN_F_HZ,high:null});
+ assert.ok(w.dispatch({type:"processing-bounds",low:100,high:1000}));
+ assert.equal(w.current.low,100);assert.equal(w.current.high,1000);
+ assert.ok(w.dispatch({type:"edit",key:"low",value:1}));assert.equal(w.current.low,100);
+ assert.ok(w.dispatch({type:"edit",key:"high",value:5000}));assert.equal(w.current.high,1000);
+ assert.ok(w.dispatch({type:"edit",key:"low",value:5000}));
+ assert.ok(w.current.low<w.current.high&&w.current.high<=1000);
+ assert.ok(w.dispatch({type:"edit",key:"high",value:1}));
+ assert.ok(w.current.low>=100&&w.current.low<w.current.high);
+ const saved=JSON.parse(JSON.stringify(w.current.model));
+ assert.deepEqual(resolve(engine,migrate(saved,engine)).model,saved);
+ assert.equal(w.dispatch({type:"processing-bounds",low:1000,high:100}),false);
+ assert.deepEqual(w.current.model,saved);
+ assert.ok(w.history(true));assert.ok(w.history(false));assert.deepEqual(w.current.model,saved);
+ assert.ok(w.dispatch({type:"reset"}));assert.deepEqual(w.current.model.processingBounds,{low:100,high:1000});
+ assert.ok(w.current.low>=100&&w.current.high<=1000);
+ assert.ok(w.dispatch({type:"processing-bounds",low:MIN_F_HZ,high:null}));
+ assert.ok(w.dispatch({type:"edit",key:"high",value:50000}));assert.equal(w.current.high,50000);
+ const old=initialState();delete old.processingBounds;
+ assert.deepEqual(migrate(old,engine).processingBounds,{low:MIN_F_HZ,high:null});
+});
+test("disjoint bounds retain a usable band and reject invalid limits",()=>{
+ const w=createWorkbench(engine);
+ assert.ok(w.dispatch({type:"processing-bounds",low:30000,high:null}));
+ assert.ok(w.current.low>=30000&&w.current.high>w.current.low&&Number.isFinite(w.current.high));
+ for(const [low,high] of [[0,10],[10,10],[10,NaN],[10,Infinity],[10,undefined]])
+  assert.equal(w.dispatch({type:"processing-bounds",low,high}),false);
+ assert.ok(w.dispatch({type:"processing-bounds",low:1,high:10}));
+ assert.equal(w.current.low,1);assert.equal(w.current.high,10);
+});
