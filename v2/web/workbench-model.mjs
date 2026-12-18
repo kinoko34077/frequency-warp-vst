@@ -26,14 +26,15 @@ function effectValues(model){
  if(!effectKeys.every(k=>validParameter(k,e[k])))throw RangeError("有効なFX設定を指定してください");
  return e;
 }
-// A null upper bound means the entire representable frequency domain.
-export const processingBoundsDefaults=()=>({low:MIN_F_HZ,high:null});
+// Default processing limits; individual settings may select a different interval.
+export const DEFAULT_PROCESSING_HIGH_HZ=24000;
+export const processingBoundsDefaults=()=>({low:MIN_F_HZ,high:DEFAULT_PROCESSING_HIGH_HZ});
 const boundsOf=model=>model.processingBounds??processingBoundsDefaults();
 export function processingBoundsRange(bounds=processingBoundsDefaults()){
  const {low,high}=bounds;
  if(!validParameter("low",low)||high!==null&&!validParameter("high",high))
   throw RangeError("処理上下限には有限の正の Hz を指定してください");
- const cap=high??MAX;
+ const cap=high??DEFAULT_PROCESSING_HIGH_HZ;
  try{reconcileFrequencyBounds({low,high:cap,min:low,cap});}
  catch{throw RangeError("処理上限は下限より十分大きい値を指定してください");}
  return [low,cap];
@@ -212,7 +213,7 @@ export function command(engine,current,action){
   next={...defaults,processingBounds:bounds,geometry:fitProcessingBand(defaults.geometry,bounds)};break;
  }
  case "processing-bounds":{
-  const bounds={low:action.low,high:action.high};
+  const bounds={low:action.low,high:action.high===null?DEFAULT_PROCESSING_HIGH_HZ:action.high};
   processingBoundsRange(bounds);
   next={...model,processingBounds:bounds,geometry:fitProcessingBand(p.geometry,bounds)};
   break;
@@ -284,7 +285,13 @@ export function equal(a,b){return ["f","m","n","virtual","follow","s"].every(k=>
 export function migrate(raw,engine,rate){
  if(!raw||typeof raw!=="object")throw RangeError("保存値がありません");
  if("geometry" in raw&&"s" in raw){
-  const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,effects:effectValues(raw),processingBounds:raw.processingBounds??processingBoundsDefaults(),geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
+  const savedBounds=raw.processingBounds??processingBoundsDefaults();
+  const bounds={low:savedBounds.low,high:savedBounds.high??DEFAULT_PROCESSING_HIGH_HZ};
+  const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,effects:effectValues(raw),processingBounds:bounds,geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
+  processingBoundsRange(bounds);
+  // Older unrestricted snapshots may have a band outside the new default.
+  if(Number.isFinite(model.geometry.low)&&Number.isFinite(model.geometry.high)&&model.geometry.low<model.geometry.high)
+   model.geometry=fitProcessingBand(model.geometry,bounds);
   return rate?finalizeLegacyBand(model,engine,rate):model;
  }
  const v2="virtual" in raw&&"manual" in raw;
