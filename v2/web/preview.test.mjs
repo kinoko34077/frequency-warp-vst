@@ -487,6 +487,10 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");
  await type("#low-hz","1");assert.ok(await val("#low-hz")>=100);
  await type("#high-hz","5000");assert.ok(await val("#high-hz")<=1000);
+ // The displayed interval and the rail's coordinate adapter must agree.
+ const railBox=await (await page.$("#low-rail")).boundingBox();assert.ok(railBox);
+ await page.mouse.click(railBox.x+railBox.width/2,railBox.y+railBox.height/2);
+ assert.ok(await val("#low-hz")>500&&await val("#low-hz")<600);
  await page.focus("#low-rail");await page.keyboard.press("End");
  assert.ok(await val("#low-hz")>=100&&await val("#low-hz")<await val("#high-hz"));
  await page.focus("#high-rail");await page.keyboard.press("Home");
