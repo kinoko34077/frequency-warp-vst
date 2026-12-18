@@ -36,6 +36,7 @@ const keys=Object.keys(configs),bindings={},controls={};
 const snaps=Object.fromEntries(keys.filter(k=>configs[k][4].includes("percent")).map(k=>[k,true]));
 const defaultView=Object.freeze({xlo:0,x:2400,lo:-600,hi:2400});
 let audition=null,engine,workbench,view={...defaultView},wheel=null,graphGesture=null;
+let aOptions={band:1,quality:0,reverb:0},playSpeed=1;
 let tuning=440,processingEngine=1,tableCount=9,displayDigits=2,graphLogX=0,graphLogY=0,harmonicFirst=1,stripGesture=null,contextRate=null;
 let audioVisual={rate:0,applied:null,mode:"wet",phase:"idle",directDry:false},audioVisualRevision=0;
 const fmt=x=>compactNumber(x,{digits:displayDigits}),pitch=x=>hzToNoteCents(x,0,tuning).replace(/c$/,"¢"),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -52,7 +53,7 @@ const state=()=>workbench.current;
   }));
   autoEngineMemo={key,value};return value;
  }
- function renderEngineChoice(){$("engine-auto-result").hidden=processingEngine!=="auto";$("engine-auto-result").textContent=processingEngine==="auto"?"自動選択："+(selectedEngine()===0?"A · 部分音再合成":"B · STFT変換"):"";}
+ function renderEngineChoice(){$("a-options").hidden=selectedEngine()!==0;$("engine-auto-result").hidden=processingEngine!=="auto";$("engine-auto-result").textContent=processingEngine==="auto"?"自動選択："+(selectedEngine()===0?"A · 部分音再合成":"B · STFT変換"):"";}
 const storage=createWorkspaceStorage({onStatus:status=>{
  $("save-status").textContent=status==="saved"?"":status==="session"?"端末保存に失敗。このタブ内で保持中":status==="recovery"?"作業は端末に保存済み・自動復元不可。保存した作業から復元できます":status==="latest"?"このタブに保存済み・新規タブへの引継ぎに失敗":"保存できません。現在の作業は保持中";
  $("save-status").hidden=status==="saved";
@@ -60,9 +61,25 @@ const storage=createWorkspaceStorage({onStatus:status=>{
 function validView(v){return v&&Number.isFinite(v.xlo)&&v.xlo>=0&&Number.isFinite(v.x)&&v.x>v.xlo&&Number.isFinite(v.x-v.xlo)&&Number.isFinite(v.lo)&&Number.isFinite(v.hi)&&v.lo<v.hi&&Number.isFinite(v.hi-v.lo);}
 function savedUnit(raw,k){const units=configs[k][4],unit=raw?.units?.[k]??(k==="move"?raw?.units?.b:undefined);return units.includes(unit)?unit:k!=="f"&&k!=="v"&&units.includes("hz")?"hz":units[0];}
 function savedProjection(raw,k){const p=raw?.railProjections?.[k]??(k==="move"?raw?.railProjections?.b:undefined);return p==="pitch"||p==="linear"||p==="samples"&&k==="rate"?p:savedUnit(raw,k)==="samples"?"samples":savedUnit(raw,k)==="note"||savedUnit(raw,k)==="signedNote"?"pitch":"linear";}
-function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),railProjections:Object.fromEntries(keys.filter(k=>bindings[k]?.descriptor.rail.getProjection).map(k=>[k,bindings[k].descriptor.rail.getProjection()])),tuning,processingEngine,tableCount,displayDigits,graphLogX,graphLogY,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden},geometryDetails:!$("general-fields").hidden};}
+function viewSnapshot(){return {view:{...view},spans:Object.fromEntries(keys.map(k=>[k,[...spans[k]]])),snaps:{...snaps},units:Object.fromEntries(keys.map(k=>[k,bindings[k]?.unit??configs[k][4][0]])),railProjections:Object.fromEntries(keys.filter(k=>bindings[k]?.descriptor.rail.getProjection).map(k=>[k,bindings[k].descriptor.rail.getProjection()])),tuning,processingEngine,aOptions:{...aOptions},playSpeed,tableCount,displayDigits,graphLogX,graphLogY,harmonicFirst,folded:{mapping:$("mapping-content").hidden,goal:$("goal-content").hidden},geometryDetails:!$("general-fields").hidden};}
 function save(){if(workbench.owner!==null)return;storage.save({state:state().model,...viewSnapshot()});}
+function syncAudioControls(){
+ for(const [id,value,out,suffix] of [["a-band",aOptions.band,"a-band-out"," bin"],["a-quality",aOptions.quality,"a-quality-out","%"],["a-reverb",aOptions.reverb*100,"a-reverb-out","%"]]){
+  $(id).value=String(value);$(out).textContent=compactNumber(value,{digits:1})+suffix;
+ }
+ $("play-speed").value=String(Math.round(100*Math.log2(playSpeed)));
+ $("play-speed-value").value=String(playSpeed);
+}
 function loadView(raw){
+ const a=raw?.aOptions;
+ aOptions={band:Number.isInteger(a?.band)&&a.band>=1&&a.band<=8?a.band:1,
+  quality:Number.isInteger(a?.quality)&&a.quality>=0&&a.quality<=100?a.quality:0,
+  reverb:Number.isFinite(a?.reverb)&&a.reverb>=0&&a.reverb<=1?a.reverb:0};
+ const canStretch="preservesPitch" in HTMLMediaElement.prototype||"webkitPreservesPitch" in HTMLMediaElement.prototype;
+ playSpeed=canStretch&&Number.isFinite(raw?.playSpeed)&&raw.playSpeed>=.25&&raw.playSpeed<=4?raw.playSpeed:1;
+ syncAudioControls();audition?.setSpeed(playSpeed);
+ $("play-speed").disabled=$("play-speed-value").disabled=!canStretch;
+ $("speed-status").textContent=canStretch?"":"このブラウザは音程保持速度変更に非対応";
  tuning=Number.isFinite(raw?.tuning)&&raw.tuning>0?raw.tuning:440;
  $("tuning").value=compactNumber(tuning,{digits:3});
  const axisScale=value=>Number.isFinite(value)?clamp(value,0,1):0;
@@ -631,6 +648,17 @@ async function boot(){
   renderedBounds="";renderProcessingBounds(state());
   $("processing-bound-status").textContent="適用済み";
  };
+ for(const [id,key,scale] of [["a-band","band",1],["a-quality","quality",1],["a-reverb","reverb",100]]){
+  $(id).oninput=e=>{aOptions={...aOptions,[key]:Number(e.target.value)/scale};syncAudioControls();audition?.update();save();};
+ }
+ function changeSpeed(value){
+  if(!Number.isFinite(value)||value<.25||value>4||audition&&!audition.setSpeed(value)){
+   syncAudioControls();$("speed-status").textContent="速度を変更できません";return;
+  }
+  playSpeed=value;syncAudioControls();$("speed-status").textContent="";save();
+ }
+ $("play-speed").oninput=e=>changeSpeed(2**(Number(e.target.value)/100));
+ $("play-speed-value").onchange=e=>changeSpeed(Number(e.target.value));
  $("processing-engine").onchange=e=>{processingEngine=e.target.value==="auto"?"auto":Number(e.target.value)===0?0:1;renderEngineChoice();audition?.update();save();};
  $("harmonic-count").onchange=e=>{tableCount=Number(e.target.value);if($("rows").closest("details").open)renderTable();save();};
  $("decimal-digits").onchange=e=>{displayDigits=Number(e.target.value);for(const c of Object.values(controls))c.refresh();gridKey="";lastStrip=null;renderGraph();if($("rows").closest("details").open)renderTable();save();};
@@ -662,7 +690,7 @@ async function boot(){
  for(const [id,index] of [["handle-first",0],["handle-second",1],["handle-move",2],...axisKeys.map(key=>["handle-"+key,key])])$(id).addEventListener("keydown",e=>graphKeys(e,index));
  document.addEventListener("keydown",e=>{if(e.target.matches("input:not([readonly]),textarea")||wheel.isOpen())return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();history(!e.shiftKey);}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();history(false);}});
  new ResizeObserver(()=>{if(!graphGesture)renderGraph()}).observe(graph);
- audition=mountFileAudition({root:$("audition"),dspBytes,getMapping:state,getEngine:selectedEngine,onContextRate:rate=>{if(spans.rate[0]===0&&(spans.rate[1]===defaultsSpans.rate[1]||spans.rate[1]===contextRate))spans.rate=[0,rate];contextRate=rate;workbench.adoptLegacyRate(rate);render();},onStatus:next=>{
+ audition=mountFileAudition({root:$("audition"),dspBytes,getMapping:state,getEngine:selectedEngine,getAOptions:()=>({...aOptions}),getSpeed:()=>playSpeed,onContextRate:rate=>{if(spans.rate[0]===0&&(spans.rate[1]===defaultsSpans.rate[1]||spans.rate[1]===contextRate))spans.rate=[0,rate];contextRate=rate;workbench.adoptLegacyRate(rate);render();},onStatus:next=>{
   const visual={rate:next.rate??0,applied:next.applied??null,mode:next.mode??"wet",phase:next.phase,directDry:!!next.directDry};
   if(Object.keys(visual).every(k=>visual[k]===audioVisual[k]))return;
   audioVisual=visual;audioVisualRevision++;renderGraph();
