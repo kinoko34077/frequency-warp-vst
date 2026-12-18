@@ -758,16 +758,21 @@ impl Stream {
                     let (target,fade_gain)=match self.resolve_component(f,step,source_anchor){
                         Some(v)=>v,None=>continue
                     };
-                    if target>=self.sample_rate/2.0{continue;}
-                    let dest=((target/step).round() as usize).max(1);
+                    if target.abs()>=self.sample_rate/2.0{continue;}
+                    // Match the signed relocation and conjugation of the
+                    // normal B path when low-peak tracking borrows this path.
+                    let reflected=self.v2_mapping.is_some()&&target<0.0;
+                    let signed_dest=if reflected{((target/step).round() as isize).min(-1)}
+                        else{((target/step).round() as isize).max(1)};
+                    let dest=signed_dest.unsigned_abs();
                     if dest>=half{continue;}
-                    let phase=TAU*(dest as f64-k as f64)
+                    let phase=TAU*(signed_dest as f64-k as f64)
                         *(start%self.n) as f64/self.n as f64;
                     let (sin,cos)=phase.sin_cos();
                     let z=self.spectrum[c][k];
                     let gain=fade_gain*residual_gain;
                     self.relocated[dest].r+=(z.r*cos-z.i*sin)*gain;
-                    self.relocated[dest].i+=(z.r*sin+z.i*cos)*gain;
+                    self.relocated[dest].i+=(z.r*sin+z.i*cos)*gain*if reflected{-1.0}else{1.0};
                 }
                 fft(&mut self.relocated,true);
                 for i in 0..self.n{
