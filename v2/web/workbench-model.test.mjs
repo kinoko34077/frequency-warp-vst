@@ -210,3 +210,16 @@ test("move boundary uses actual finite candidate even when target or inverse ove
  assert.ok(w.dispatch({type:"edit",key:"move",value:w.current.move}));
  assert.equal(w.current.model,stable);assert.equal(w.lastMoveOutcome.limited,false);
 });
+
+test("slope-only edit keeps an origin-crossing affine map a pitch ratio",()=>{
+ const w=createWorkbench(engine);
+ assert.ok(w.dispatch({type:"edit",key:"s",value:1.5}));
+ assert.equal(w.current.b,0);
+ for(const f of [24,72,350,1000])approx(w.current.raw(f),1.5*f);
+ assert.ok(w.history(true));assert.equal(w.current.s,1);
+ assert.ok(w.history(false));assert.equal(w.current.b,0);
+ assert.ok(w.dispatch({type:"edit",key:"move",value:100}));
+ const before=w.current.move;
+ assert.ok(w.dispatch({type:"edit",key:"s",value:2}));
+ assert.equal(w.current.move,before);
+});
