@@ -17,11 +17,11 @@ const waitMedia=(media,signal)=>new Promise((resolve,reject)=>{
  timeout=setTimeout(()=>done(reject,Error("音源の読込が時間切れです")),10000);
  if(signal.aborted)abort();else if(media.error)fail();else ready();
 });
-export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>{},onContextRate=()=>{},dspBytes=null}){
+export function mountFileAudition({root,getMapping,getEngine=()=>1,getAOptions=()=>({band:1,quality:0,reverb:0}),getSpeed=()=>1,onStatus=()=>{},onContextRate=()=>{},dspBytes=null}){
  const q=id=>root.querySelector("#"+id),file=q("audio-file"),choose=q("audio-open"),play=q("audio-play"),dry=q("audio-dry"),wet=q("audio-wet"),seek=q("audio-seek"),clock=q("audio-clock"),name=q("audio-name"),status=q("audio-status"),band=q("audio-band");
  let ctx=null,core=dspBytes?Promise.resolve(dspBytes):null,workletSource=null,active=null,pending=null,mode="wet",notice="",frame=0,dragging=false,closed=false;
  const modules=new WeakMap();let recoveryTimer=0;
- const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),general:g.geometryArgs,ringEnabled:!!g.ring,carrierHz:g.effectiveCarrier??0,crusherBits:g.crusher?g.bits:0,crusherRateHz:g.rate??ctx?.sampleRate??48000}};
+ const settings=()=>{const g=getMapping();return {qualityIndex:0,engine:getEngine(),aOptions:getAOptions(),general:g.geometryArgs,ringEnabled:!!g.ring,carrierHz:g.effectiveCarrier??0,crusherBits:g.crusher?g.bits:0,crusherRateHz:g.rate??ctx?.sampleRate??48000}};
  const view=()=>{
   const p=active,media=p?.media;
   const playing=!!p&&(p.playIntent||p.tail),interrupted=!!p?.playIntent&&!p.tail&&(p.context.state!=="running"||p.media.paused&&!p.media.seeking);
@@ -31,7 +31,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   name.textContent=p?p.name:"音源なし";name.title=p?.name??"";
   if(p){
    seek.max=String(Number.isFinite(media.duration)?media.duration:0);
-   const position=!media.paused&&!p.tail?Math.max(p.start,media.currentTime-(p.directDry?0:p.latency/p.context.sampleRate)):media.currentTime;
+   const position=!media.paused&&!p.tail?Math.max(p.start,media.currentTime-(p.directDry?0:p.latency/p.context.sampleRate*p.media.playbackRate)):media.currentTime;
    if(!dragging)seek.value=String(Math.min(media.duration,position));
    clock.textContent=format(dragging?Number(seek.value):position)+" / "+format(media.duration);
    const low=p.applied?.general?.[0]??.001;
@@ -149,6 +149,13 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
    if(p===active&&!p.disposed){notice="変換停止 · 原音を継続: "+p.dspError;gains(p);refresh();}
   }finally{p.preparing=false;}
  }
+ function applySpeed(media,value){
+  if(!Number.isFinite(value)||value<.25||value>4)return false;
+  if("preservesPitch" in media)media.preservesPitch=true;
+  else if("webkitPreservesPitch" in media)media.webkitPreservesPitch=true;
+  else if(value!==1)return false;
+  try{media.playbackRate=value;return media.playbackRate===value;}catch{return false;}
+ }
  function buildGraph(p){
   const {media,context:ctx}=p;
    p.source=ctx.createMediaElementSource(media);
@@ -169,7 +176,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   // gate (e.g. a native MP3/AAC decoder without WebCodecs support).
   if(signal.aborted)throw Error("読込取消");
   const media=document.createElement("audio"),url=URL.createObjectURL(blob);
-  media.hidden=true;media.preload="auto";media.src=url;document.body.append(media);
+  media.hidden=true;media.preload="auto";applySpeed(media,getSpeed());media.src=url;document.body.append(media);
   const p={media,url,blob,context:ctx,name:blob.name,latency:0,high:0,op:0,start:0,tail:false,playIntent:false,disposed:false,directDry:true,mode,feedback:createPlaybackFeedback(),dspAbort:new AbortController(),channels:2};
   try{
    await waitMedia(media,signal);
@@ -246,7 +253,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  }
  function stop(p){
   ++p.op;p.playIntent=false;clearTimeout(recoveryTimer);clearTimeout(p.tailTimer);gate(p,0);pauseBridge(p);mediaState();
-  const at=p.tail?p.media.duration:p.media.paused?p.media.currentTime:Math.max(p.start,p.media.currentTime-(p.directDry?0:p.latency/p.context.sampleRate));
+  const at=p.tail?p.media.duration:p.media.paused?p.media.currentTime:Math.max(p.start,p.media.currentTime-(p.directDry?0:p.latency/p.context.sampleRate*p.media.playbackRate));
   p.tail=false;p.media.pause();p.media.currentTime=at;p.node?.port.postMessage({type:"reset"});refresh();
  }
  function jump(position){
@@ -280,7 +287,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
   if(p!==active||p.disposed||pending)return;
   const old=p.context,position=Number.isFinite(p.media.currentTime)?p.media.currentTime:p.start;
   const media=document.createElement("audio"),url=URL.createObjectURL(p.blob);
-  media.hidden=true;media.preload="auto";media.src=url;document.body.append(media);
+  media.hidden=true;media.preload="auto";applySpeed(media,getSpeed());media.src=url;document.body.append(media);
   let next;
   try{
    // Build the replacement before disposing the previous source. The
@@ -339,5 +346,5 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,onStatus=()=>
  document.addEventListener("visibilitychange",restoreRoute);window.addEventListener("pageshow",restoreRoute);
  window.addEventListener("dragover",drop);window.addEventListener("drop",drop);
  refresh();
- return {update(){apply(active)},dispose({documentClosing=false}={}){closed=true;clearTimeout(recoveryTimer);pending?.abort();mediaControls.dispose({documentClosing});dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);detachAudioSession();void ctx?.close()}};
+ return {update(){apply(active)},setSpeed(value){return active?applySpeed(active.media,value):Number.isFinite(value)&&value>=.25&&value<=4;},dispose({documentClosing=false}={}){closed=true;clearTimeout(recoveryTimer);pending?.abort();mediaControls.dispose({documentClosing});dispose(active);active=null;if(frame)cancelAnimationFrame(frame);window.removeEventListener("dragover",drop);window.removeEventListener("drop",drop);document.removeEventListener("visibilitychange",restoreRoute);window.removeEventListener("pageshow",restoreRoute);detachAudioSession();void ctx?.close()}};
 }
