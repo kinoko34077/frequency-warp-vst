@@ -299,7 +299,11 @@ export function migrate(raw,engine,rate){
  const manual=v2?raw.manual:raw.linked?null:{s:raw.s,b:raw.b};
  const model={f:raw.f,m:raw.m,n:raw.n,virtual:v2?raw.virtual:raw.v,follow:v2?(raw.follow??manual===null):raw.linked,s:1,geometry:geometryDefaults(),effects:effectsDefaults()};
  if(manual?.geometry){
-  model.s=manual.s;model.geometry=Object.fromEntries(geometryKeys.map(k=>[k,manual.geometry[k]]));return model;
+  model.s=manual.s;model.geometry=Object.fromEntries(geometryKeys.map(k=>[k,manual.geometry[k]]));
+  const g=model.geometry;
+  if(Number.isFinite(g.low)&&Number.isFinite(g.high)&&g.low<g.high)
+   model.geometry=fitProcessingBand(g,boundsOf(model));
+  return rate?finalizeLegacyBand(model,engine,rate):model;
  }
  const {s,b}=manual??goalCoefficients(engine,goalValues(model));
  model.s=s;model.geometry={...setAffineOffset(engine,model.geometry,s,b),high:null};
