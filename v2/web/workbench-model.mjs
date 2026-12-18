@@ -286,7 +286,13 @@ export function migrate(raw,engine,rate){
  if(!raw||typeof raw!=="object")throw RangeError("保存値がありません");
  if("geometry" in raw&&"s" in raw){
   const savedBounds=raw.processingBounds??processingBoundsDefaults();
-  const bounds={low:savedBounds.low,high:savedBounds.high??DEFAULT_PROCESSING_HIGH_HZ};
+  // An older unrestricted interval may start above the new default cap.
+  // Preserve its usable band when choosing a finite ceiling for migration.
+  const legacyHigh=raw.geometry?.high;
+  const migratedHigh=savedBounds.low>=DEFAULT_PROCESSING_HIGH_HZ
+   ? Math.max(savedBounds.low<=MAX/2?savedBounds.low*2:MAX,Number.isFinite(legacyHigh)?legacyHigh:0)
+   : DEFAULT_PROCESSING_HIGH_HZ;
+  const bounds={low:savedBounds.low,high:savedBounds.high??migratedHigh};
   const model={f:raw.f,m:raw.m,n:raw.n,virtual:raw.virtual,follow:raw.follow,s:raw.s,effects:effectValues(raw),processingBounds:bounds,geometry:Object.fromEntries(geometryKeys.map(k=>[k,raw.geometry?.[k]]))};
   processingBoundsRange(bounds);
   // Older unrestricted snapshots may have a band outside the new default.
