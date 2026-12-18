@@ -250,8 +250,8 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // An independent FX edit must not regenerate a geometrically identical scene.
  await page.evaluate(()=>{window.__guideBefore=document.querySelector("#guides").firstChild;window.__stripBefore=document.querySelector("#harmonic-lines").firstChild;});
  await page.click("#ring-enabled");assert.ok(await page.evaluate(()=>window.__guideBefore===document.querySelector("#guides").firstChild&&window.__stripBefore===document.querySelector("#harmonic-lines").firstChild));await page.click("#undo");
- await type("#high-hz","100000");assert.equal(await val("#high-hz"),100000);
- assert.ok(await page.$eval("#high-rail",e=>Number(e.value)<1&&e.dataset.outside==="false"));
+ await type("#high-hz","100000");assert.equal(await val("#high-hz"),24000);
+ assert.ok(await page.$eval("#high-rail",e=>Number(e.value)===1&&e.dataset.outside==="false"));
  await type("#anchor-hz","200000");assert.equal(await val("#anchor-hz"),200000);
  await type("#low-hz","150000");assert.ok(await val("#high-hz")>await val("#low-hz"));
  await type("#high-hz","100");assert.ok(await val("#low-hz")<await val("#high-hz"));
@@ -368,7 +368,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.click("#fold-goal");assert.equal(await page.$eval("#goal-content",e=>e.hidden),true);await page.click("#fold-goal");assert.equal(await page.$eval("#goal-content",e=>e.hidden),false);
  await page.click("#fold-mapping");assert.equal(await page.$eval("#mapping-content",e=>e.hidden),true);await page.click("#fold-mapping");
  if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");await type("#anchor-hz","40000");assert.equal(await val("#anchor-hz"),40000);
- await type("#high-hz","30000");await type("#low-hz","40000");assert.equal(await val("#low-hz"),40000);assert.ok(await val("#high-hz")>40000);assert.equal(await val("#anchor-hz"),40000);
+ await type("#high-hz","18000");await type("#low-hz","20000");assert.equal(await val("#low-hz"),20000);assert.ok(await val("#high-hz")>20000);assert.equal(await val("#anchor-hz"),40000);
  await type("#high-hz","50");assert.equal(await val("#high-hz"),50);assert.ok(await val("#low-hz")<50);assert.equal(await val("#anchor-hz"),40000);
  await page.click("#reset");
  assert.equal(await page.$$("#b-control,#Q-control,#u-control,#harmonic-range,#offscreen").then(x=>x.length),0);
@@ -451,7 +451,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  // Restore a large ordinal window through the real saved-work entry.
  await page.evaluate(()=>{
   const m=4294967295;localStorage.clear();sessionStorage.clear();
-  localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({harmonicFirst:9007199,state:{f:350,m,n:1,virtual:null,follow:true,s:1,geometry:{low:.001,high:1e11,anchor:350,p:1,a:0,mode:3,q:1,u:(350/m-350)/350,reflection:1,decay:0,outside:1}}}));
+  localStorage.setItem("frequency-warp-v2-workbench:1",JSON.stringify({harmonicFirst:9007199,state:{processingBounds:{low:.001,high:1e11},f:350,m,n:1,virtual:null,follow:true,s:1,geometry:{low:.001,high:1e11,anchor:350,p:1,a:0,mode:3,q:1,u:(350/m-350)/350,reflection:1,decay:0,outside:1}}}));
  });
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
  assert.equal(await val("#interval"),4294967295);
@@ -477,6 +477,18 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
   });
   assert.ok(density.total>1&&density.shown===1&&density.marks===density.total&&density.nonoverlap,JSON.stringify(density));
  }
+ // Restore the default processing interval after the wide-interval fixture.
+ if(!await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open))await page.click("[aria-label=表示設定]");
+ if(!await page.$eval("#processing-full",e=>e.checked))await page.click("#processing-full");
+ await page.click("#processing-bounds button[type=submit]");
+ await page.click("[aria-label=表示設定]");
+ if(await page.$eval("#general-fields",e=>e.hidden))await page.click("#general-toggle");
+ // Default processing ceiling and full-span rails, regardless of saved display spans.
+ assert.equal(await page.$eval("#processing-high",e=>e.value),"24000");
+ await page.focus("#high-rail");await page.keyboard.press("End");
+ assert.equal(await val("#high-hz"),24000);
+ await page.focus("#low-rail");await page.keyboard.press("Home");
+ assert.equal(await val("#low-hz"),0.001);
  // Processing settings constrain both numeric input and the actual rails.
  if(!await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open))await page.click("[aria-label=表示設定]");
  await page.click("#processing-full");
@@ -488,6 +500,7 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await type("#low-hz","1");assert.ok(await val("#low-hz")>=100);
  await type("#high-hz","5000");assert.ok(await val("#high-hz")<=1000);
  // The displayed interval and the rail's coordinate adapter must agree.
+ await page.$eval("#low-rail",e=>e.scrollIntoView({block:"center",inline:"center"}));
  const railBox=await (await page.$("#low-rail")).boundingBox();assert.ok(railBox);
  await page.mouse.click(railBox.x+railBox.width/2,railBox.y+railBox.height/2);
  assert.ok(await val("#low-hz")>500&&await val("#low-hz")<600);
