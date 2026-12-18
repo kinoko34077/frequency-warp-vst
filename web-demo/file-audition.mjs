@@ -208,7 +208,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,getAOptions=(
   try{
    context();void ctx.resume().catch(()=>{});p=await stage(blob,controller.signal);
    if(closed||pending!==controller||controller.signal.aborted){dispose(p);return}
-   const old=active;active=p;pending=null;dispose(old);p.mode=mode;gains(p);apply(p);notice=p.directDry?"音源読込済 · "+p.dspError:"";mediaState();refresh();if(p.context.state==="running")void attachDSP(p);
+   applySpeed(p.media,getSpeed());const old=active;active=p;pending=null;dispose(old);p.mode=mode;gains(p);apply(p);notice=p.directDry?"音源読込済 · "+p.dspError:"";mediaState();refresh();if(p.context.state==="running")void attachDSP(p);
   }catch(e){
    if(p)dispose(p);
    if(pending===controller){pending=null;notice="読込失敗: "+e.message;refresh()}
@@ -294,7 +294,7 @@ export function mountFileAudition({root,getMapping,getEngine=()=>1,getAOptions=(
    // native play request is made synchronously on an explicit gesture.
    ctx=null;const c=context();
    next={media,url,blob:p.blob,context:c,name:p.name,channels:p.channels,sourceRate:p.sourceRate,latency:0,high:0,op:0,start:position,tail:false,playIntent:false,disposed:false,directDry:true,mode,feedback:createPlaybackFeedback(),dspAbort:new AbortController(),dspError:"音声処理を復旧中",recovered:true};
-   buildGraph(next);media.currentTime=position;gains(next);
+   applySpeed(media,getSpeed());buildGraph(next);media.currentTime=position;gains(next);
   }catch(e){
    const failedContext=ctx;if(next)dispose(next);else{media.remove();URL.revokeObjectURL(url)}
    if(failedContext&&failedContext!==old)void failedContext.close().catch(()=>{});
