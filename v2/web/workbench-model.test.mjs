@@ -256,3 +256,11 @@ test("disjoint bounds retain a usable band and reject invalid limits",()=>{
  assert.ok(w.dispatch({type:"processing-bounds",low:1,high:10}));
  assert.equal(w.current.low,1);assert.equal(w.current.high,10);
 });
+
+test("legacy manual bands are fitted to the default processing limits",()=>{
+ const original=initialState();
+ const old={f:original.f,m:original.m,n:original.n,virtual:null,follow:false,manual:{s:1,geometry:{...original.geometry,high:48000}}};
+ const restored=migrate(old,engine);
+ assert.equal(restored.geometry.high,24000);
+ assert.equal(resolve(engine,restored).high,24000);
+});
