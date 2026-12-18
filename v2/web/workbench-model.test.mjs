@@ -134,7 +134,7 @@ test("semantic limits have one authority; theoretical band crosses without audio
  for(const [k,[lo,hi]] of Object.entries(PARAMETER_DOMAINS)){assert.ok(validParameter(k,lo),k+" low");assert.ok(validParameter(k,hi),k+" high");assert.equal(validParameter(k,NaN),false);}
  assert.equal(validParameter("m",1.5),false);assert.equal(validParameter("mode",2.5),false);
  assert.equal(validParameter("v",Number.MIN_VALUE),true);assert.equal(validParameter("f",Number.MIN_VALUE),false);
- const g=editBand({low:100,high:1000,anchor:350},"low",Number.MAX_VALUE);
+ const g=editBand({low:100,high:1000,anchor:350},"low",Number.MAX_VALUE,{low:MIN_F_HZ,high:Number.MAX_VALUE});
  assert.equal(g.high,Number.MAX_VALUE);assert.ok(g.low<g.high);assert.equal(g.anchor,350);
  const h=editBand(g,"high",MIN_F_HZ);assert.equal(h.low,MIN_F_HZ);assert.ok(h.high>h.low);
  const w=createWorkbench(engine);const p=w.current;assert.equal(w.restore({...p.model,follow:"false"}),false);assert.equal(w.current,p);
@@ -226,7 +226,7 @@ test("slope-only edit keeps an origin-crossing affine map a pitch ratio",()=>{
 
 test("processing limits constrain every band edit and survive history and restoration",()=>{
  const w=createWorkbench(engine);
- assert.deepEqual(w.current.model.processingBounds,{low:MIN_F_HZ,high:null});
+ assert.deepEqual(w.current.model.processingBounds,{low:MIN_F_HZ,high:24000});
  assert.ok(w.dispatch({type:"processing-bounds",low:100,high:1000}));
  assert.equal(w.current.low,100);assert.equal(w.current.high,1000);
  assert.ok(w.dispatch({type:"edit",key:"low",value:1}));assert.equal(w.current.low,100);
@@ -243,13 +243,13 @@ test("processing limits constrain every band edit and survive history and restor
  assert.ok(w.dispatch({type:"reset"}));assert.deepEqual(w.current.model.processingBounds,{low:100,high:1000});
  assert.ok(w.current.low>=100&&w.current.high<=1000);
  assert.ok(w.dispatch({type:"processing-bounds",low:MIN_F_HZ,high:null}));
- assert.ok(w.dispatch({type:"edit",key:"high",value:50000}));assert.equal(w.current.high,50000);
+ assert.ok(w.dispatch({type:"edit",key:"high",value:50000}));assert.equal(w.current.high,24000);
  const old=initialState();delete old.processingBounds;
- assert.deepEqual(migrate(old,engine).processingBounds,{low:MIN_F_HZ,high:null});
+ assert.deepEqual(migrate(old,engine).processingBounds,{low:MIN_F_HZ,high:24000});
 });
 test("disjoint bounds retain a usable band and reject invalid limits",()=>{
  const w=createWorkbench(engine);
- assert.ok(w.dispatch({type:"processing-bounds",low:30000,high:null}));
+ assert.ok(w.dispatch({type:"processing-bounds",low:30000,high:40000}));
  assert.ok(w.current.low>=30000&&w.current.high>w.current.low&&Number.isFinite(w.current.high));
  for(const [low,high] of [[0,10],[10,10],[10,NaN],[10,Infinity],[10,undefined]])
   assert.equal(w.dispatch({type:"processing-bounds",low,high}),false);
