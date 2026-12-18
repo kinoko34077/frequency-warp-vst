@@ -504,6 +504,23 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  const railBox=await (await page.$("#low-rail")).boundingBox();assert.ok(railBox);
  await page.mouse.click(railBox.x+railBox.width/2,railBox.y+railBox.height/2);
  assert.ok(await val("#low-hz")>500&&await val("#low-hz")<600);
+ // Sweep both rails through the whole configured span in both directions.
+ // Crossing the peer may adjust it, but must never stop the pointer.
+ for(const key of ["low","high"]){
+  const selector="#"+key+"-rail";
+  assert.equal(await page.$eval(selector,e=>e.step),"any");
+  await page.$eval(selector,e=>e.scrollIntoView({block:"center",inline:"center"}));
+  const box=await (await page.$(selector)).boundingBox(),x=box.x+box.width/2;
+  const y=p=>box.y+box.height-7-p*(box.height-14);
+  await page.mouse.move(x,y(0));await page.mouse.down();
+  const values=[];
+  for(const p of [.2,.4,.6,.8,1,.8,.6,.4,.2,0]){
+   await page.mouse.move(x,y(p));values.push(await val("#"+key+"-hz"));
+  }
+  await page.mouse.up();
+  assert.ok(values[3]>values[1]&&values[4]>990,key+" must reach the top: "+values);
+  assert.ok(values[8]<values[6]&&values[9]<110,key+" must return to the bottom: "+values);
+ }
  await page.focus("#low-rail");await page.keyboard.press("End");
  assert.ok(await val("#low-hz")>=100&&await val("#low-hz")<await val("#high-hz"));
  await page.focus("#high-rail");await page.keyboard.press("Home");

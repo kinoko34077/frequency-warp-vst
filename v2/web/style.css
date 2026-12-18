@@ -139,6 +139,8 @@ main{--strip-width:60px;--fader-height:76px;display:grid;grid-template-columns:m
 #play-speed-value{width:6em;background:#1e252c;border:1px solid #52616d;padding:2px}
 #speed-status:empty{display:none}
 
-/* Use the available vertical space for continuous fader control. */
-main{--fader-height:clamp(160px,42dvh,480px)}
-@media(max-height:549px){main{--fader-height:clamp(120px,38dvh,220px)}}
+/* Give the mixer the remaining viewport height when it sits beside the plot.
+   Stacked layouts retain a long, scrollable rail. */
+main{--fader-height:clamp(220px,65dvh,800px)}
+@media(min-width:1051px){main{--fader-height:clamp(220px,calc(100dvh - 190px),1000px)}}
+@media(max-height:549px){main{--fader-height:clamp(150px,65dvh,350px)}}

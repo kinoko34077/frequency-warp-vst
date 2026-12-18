@@ -125,7 +125,7 @@ function setGeometryDetails(open){
 function setFold(key,closed){
  $(""+key+"-content").hidden=closed;$("fold-"+key).setAttribute("aria-expanded",String(!closed));
 }
-function reset(k){if(workbench.owner!==null)return;if(k){const d=resolve(engine,initialState());if(propose(k,d[k])){spans[k]=[...defaultsSpans[k]];if(k in snaps)snaps[k]=true;controls[k].refresh();save();}}else{for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});}}
+function reset(k){if(workbench.owner!==null)return;if(k){const d=resolve(engine,initialState()),value=k==="low"||k==="high"?processingBoundsRange(state().model.processingBounds)[k==="low"?0:1]:d[k];if(propose(k,value)){spans[k]=[...defaultsSpans[k]];if(k in snaps)snaps[k]=true;controls[k].refresh();save();}}else{for(const c of Object.values(controls))c.discard();workbench.dispatch({type:"reset"});}}
 function renderHistory(){$("undo").disabled=!workbench.canUndo;$("redo").disabled=!workbench.canRedo;}
 function discardHiddenDrafts(){for(const k of keys)if($(k+"-control").closest("[hidden]"))controls[k]?.discard();}
 function history(back){if(workbench.owner!==null)return;if(workbench.history(back))discardHiddenDrafts();}
