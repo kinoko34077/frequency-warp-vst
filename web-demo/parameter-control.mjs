@@ -19,7 +19,7 @@ function directActivation(node,activate){
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
-export function mountParameterControl({root,key,label,compact=false,orientation="horizontal",binding,views,spanLabel,spans=[],getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value,getDisplayDigits=()=>2}){
+export function mountParameterControl({root,key,label,compact=false,orientation="horizontal",binding,views,spanLabel,spans=[],fixedSpan=false,getSpan,setSpan,propose,errorMessage=()=>"変換可能範囲外",begin,end,cancel,reset,openWheel,onViewChange,getSnap,setSnap,getDraftBasis=()=>binding.value,getDisplayDigits=()=>2}){
  const d=binding.descriptor,rail=d.rail,doc=root.ownerDocument;
  root.className=compact?"parameter compact-parameter":"parameter";
  if(orientation==="vertical")root.classList.add("vertical-parameter");
@@ -180,8 +180,8 @@ export function mountParameterControl({root,key,label,compact=false,orientation=
   const chooseSpan=span=>{setSpan(span);refresh();onViewChange();};
   const [lo,hi]=getSpan();
   const extensions=d.units.some(u=>u==="note"||u==="signedNote")?[[Math.max(d.min,lo<0?lo*10:lo/10||lo),hi],[lo,Math.min(d.max,hi>0?hi*10:hi/10)]].map((span,i)=>({span,label:i===0?"低い方へ10倍拡張":"高い方へ10倍拡張"})).filter(({span})=>validFrequencySpan(span,d.min,d.max)&&(span[0]!==lo||span[1]!==hi)):[];
-  return [...(spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:lo===span[0]&&hi===span[1],onSelect:()=>chooseSpan(span)})),
-   ...extensions.map(({span,label})=>({label,onSelect:()=>chooseSpan(span)})),
+  return [...(!fixedSpan&&spans.length>1?spans:[]).map(span=>({label:spanLabel(span),role:"menuitemradio",checked:lo===span[0]&&hi===span[1],onSelect:()=>chooseSpan(span)})),
+   ...(!fixedSpan?extensions:[]).map(({span,label})=>({label,onSelect:()=>chooseSpan(span)})),
    ...(snapPolicyForUnit(d,binding.unit)?.enabled?[{label:"選択単位の吸着",role:"menuitemcheckbox",checked:getSnap(),onSelect:()=>{setSnap(!getSnap());refresh();}}]:[]),
    {label:"初期値へ",onSelect:()=>{discard();reset(key);}},
    {label:"桁ロール",onSelect:()=>{openWheel(key,fields.find(x=>x.unit===binding.unit).field);}}];
