@@ -1409,6 +1409,33 @@ mod tests{
         assert!(peak<0.001,"Nyquist-rejected tone leaks: {peak}");
     }
     #[test]
+    fn v2_low_peak_fallback_preserves_reflected_residual(){
+        let g=Geometry::new(Spec::affine(0.001,3000.0,512.0,-1.0,0.0).unwrap()).unwrap();
+        let b=Boundary{sample_rate:V2_RATE,outside:Outside::Kill,reflection:1.0,decay:0.0};
+        let mut stream=Stream::new_v2(2,g,b,0).unwrap();
+        stream.set_v2_engine(1).unwrap();
+        // Force the weaker tone into the residual rather than the peak list.
+        stream.max_peaks=1;
+        let mut result=[Vec::new(),Vec::new()];
+        let mut input=[0.0f32;256];let mut output=[0.0f32;256];
+        for block in 0..64{
+            for i in 0..128{
+                let t=(block*128+i) as f64/V2_RATE;
+                let low=TAU*24.0*t;let high=TAU*512.0*t;
+                input[i]=(0.2*low.cos()+0.01*high.cos()) as f32;
+                input[128+i]=(0.2*(low+PI/2.0).cos()+0.01*(high+PI/2.0).cos()) as f32;
+            }
+            stream.process(&input,&mut output,128).unwrap();
+            result[0].extend_from_slice(&output[..128]);result[1].extend_from_slice(&output[128..]);
+        }
+        let (lr,li)=v2_component(&result[0],512.0);
+        let (rr,ri)=v2_component(&result[1],512.0);
+        let (a,b)=(lr.hypot(li),rr.hypot(ri));
+        assert!((a-0.01).abs()<0.002&&(b-0.01).abs()<0.002,"residual {a} {b}");
+        assert!((lr*ri-li*rr)/(a*b)< -0.95,"negative target conjugates stereo phase");
+        let (r,i)=v2_component(&result[0],8.0);assert!(r.hypot(i)<0.002);
+    }
+    #[test]
     fn v2_post_effects_act_on_actual_pcm_and_keep_neutral_input(){
         let (g,b)=v2_fixture(0.0,1.0);
         let mut st=Stream::new_v2(1,g,b,0).unwrap();
