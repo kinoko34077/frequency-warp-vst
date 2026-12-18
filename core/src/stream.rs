@@ -503,6 +503,16 @@ impl Stream {
         }else{self.carrier_hz};
         (TAU*((frame as f64*(carrier.rem_euclid(self.sample_rate)/self.sample_rate)).rem_euclid(1.0))).cos()
     }
+    // Keep a window's neighboring bins attached to the same peak in B.
+    fn relocation_anchor(&self,k:usize,step:f64,half:usize)->usize{
+        let mut anchor=k;
+        for neighbor in k.saturating_sub(2).max(1)..=(k+2).min(half-1){
+            let f=neighbor as f64*step;
+            if f<self.settings.low||f>self.settings.high{continue;}
+            if self.mag[neighbor]>self.mag[anchor]{anchor=neighbor;}
+        }
+        if anchor!=k&&self.mag[anchor]<self.mag[k]*1.1{k}else{anchor}
+    }
     fn process_frame(&mut self,start:usize){
         let half=self.n/2;
         let step=self.sample_rate/self.n as f64;
@@ -527,11 +537,11 @@ impl Stream {
             greatest=greatest.max(self.mag[k]);
         }
         let threshold=(greatest*self.floor).max(1e-10);
-        // A low, selected peak can be inaudible as a transform when the
-        // requested destination rounds back to its source FFT bin. Reuse the
-        // existing peak tracker for that under-resolved case; leave Engine B's
-        // normal integer-bin path and neutral mappings unchanged.
-        let engine_b_would_round_low_peak_to_same_bin=self.engine==1 && self.v2_mapping.is_none() &&
+        // At the bottom of the FFT, integer-bin relocation can erase or
+        // substantially misplace a requested pitch change. Use the existing
+        // phase-tracked oscillator for a selected low v2 peak, including
+        // signed targets. Legacy B retains its same-bin safeguard.
+        let engine_b_needs_low_peak_tracking=self.engine==1 &&
             (1..half-1).any(|k|{
                 let f=k as f64*step;
                 if f<self.settings.low||f>self.settings.high||f>3.0*step||
@@ -542,12 +552,16 @@ impl Stream {
                     return false;
                 }
                 match self.resolve_component(f,step,source_anchor){
-                    Some((resolved,_))=>resolved>0.0&&(resolved-f).abs()>1e-9&&
-                        (resolved/step).round()==k as f64,
+                    Some((resolved,_))=>if self.v2_mapping.is_some(){
+                        (resolved-f).abs()>1e-9
+                    }else{
+                        resolved>0.0&&(resolved-f).abs()>1e-9&&
+                            (resolved/step).round()==k as f64
+                    },
                     None=>false
                 }
             });
-        if self.engine==1&&!engine_b_would_round_low_peak_to_same_bin {
+        if self.engine==1&&!engine_b_needs_low_peak_tracking {
             // FFT-bin spectral relocation. Distinct from partial/oscillator synthesis:
             // bin grid quantization and imperfect phase continuity are known limits.
             for c in 0..self.channels {
@@ -567,19 +581,7 @@ impl Stream {
                     // Stereo peak strength is shared across channels, and no
                     // audio-thread heap buffer or unrelated processing path
                     // is introduced.
-                    let mut anchor=k;
-                    let first=k.saturating_sub(2).max(1);
-                    let last=(k+2).min(half-1);
-                    for neighbor in first..=last{
-                        let near_f=neighbor as f64*step;
-                        if near_f<self.settings.low||near_f>self.settings.high{continue;}
-                        if self.mag[neighbor]>self.mag[anchor]{
-                            anchor=neighbor;
-                        }
-                    }
-                    if anchor!=k && self.mag[anchor]<self.mag[k]*1.1{
-                        anchor=k;
-                    }
+                    let anchor=self.relocation_anchor(k,step,half);
                     let anchor_f=anchor as f64*step;
                     let (target,_gain)=match self.resolve_component(anchor_f,step,source_anchor){
                         Some(v)=>v,None=>continue
@@ -737,7 +739,7 @@ impl Stream {
         // not specially modelled.
         let residual_gain=if self.a_quality_percent>0 {
             self.a_quality_percent as f64/100.0
-        }else if engine_b_would_round_low_peak_to_same_bin {
+        }else if engine_b_needs_low_peak_tracking {
             // Engine B was explicitly requested. When its low-bin safeguard
             // borrows Engine A peak synthesis, retain the untracked spectrum
             // through the existing mapped residual path instead of dropping
@@ -754,16 +756,28 @@ impl Stream {
                     let (target,fade_gain)=match self.resolve_component(f,step,source_anchor){
                         Some(v)=>v,None=>continue
                     };
-                    if target>=self.sample_rate/2.0{continue;}
-                    let dest=((target/step).round() as usize).max(1);
+                    if target.abs()>=self.sample_rate/2.0{continue;}
+                    // Match the signed relocation and conjugation of the
+                    // normal B path when low-peak tracking borrows this path.
+                    let reflected=self.v2_mapping.is_some()&&target<0.0;
+                    let signed_dest=if reflected{
+                        let anchor=self.relocation_anchor(k,step,half);
+                        let (mapped,_)=match self.resolve_component(anchor as f64*step,step,source_anchor){
+                            Some(v)=>v,None=>continue
+                        };
+                        let mapped_anchor=((mapped/step).round() as isize).min(-1);
+                        k as isize+mapped_anchor-anchor as isize
+                    }else{((target/step).round() as isize).max(1)};
+                    if reflected!=(signed_dest<0){continue;}
+                    let dest=signed_dest.unsigned_abs();
                     if dest>=half{continue;}
-                    let phase=TAU*(dest as f64-k as f64)
+                    let phase=TAU*(signed_dest as f64-k as f64)
                         *(start%self.n) as f64/self.n as f64;
                     let (sin,cos)=phase.sin_cos();
                     let z=self.spectrum[c][k];
                     let gain=fade_gain*residual_gain;
                     self.relocated[dest].r+=(z.r*cos-z.i*sin)*gain;
-                    self.relocated[dest].i+=(z.r*sin+z.i*cos)*gain;
+                    self.relocated[dest].i+=(z.r*sin+z.i*cos)*gain*if reflected{-1.0}else{1.0};
                 }
                 fft(&mut self.relocated,true);
                 for i in 0..self.n{
@@ -1398,6 +1412,33 @@ mod tests{
         let rejected=v2_audio(8.0,1.0);
         let peak=rejected[0][4096..].iter().fold(0.0f32,|a,b|a.max(b.abs()));
         assert!(peak<0.001,"Nyquist-rejected tone leaks: {peak}");
+    }
+    #[test]
+    fn v2_low_peak_fallback_preserves_reflected_residual(){
+        let g=Geometry::new(Spec::affine(0.001,3000.0,512.0,-1.0,0.0).unwrap()).unwrap();
+        let b=Boundary{sample_rate:V2_RATE,outside:Outside::Kill,reflection:1.0,decay:0.0};
+        let mut stream=Stream::new_v2(2,g,b,0).unwrap();
+        stream.set_v2_engine(1).unwrap();
+        // Force the weaker tone into the residual rather than the peak list.
+        stream.max_peaks=1;
+        let mut result=[Vec::new(),Vec::new()];
+        let mut input=[0.0f32;256];let mut output=[0.0f32;256];
+        for block in 0..64{
+            for i in 0..128{
+                let t=(block*128+i) as f64/V2_RATE;
+                let low=TAU*24.0*t;let high=TAU*512.0*t;
+                input[i]=(0.2*low.cos()+0.01*high.cos()) as f32;
+                input[128+i]=(0.2*(low+PI/2.0).cos()+0.01*(high+PI/2.0).cos()) as f32;
+            }
+            stream.process(&input,&mut output,128).unwrap();
+            result[0].extend_from_slice(&output[..128]);result[1].extend_from_slice(&output[128..]);
+        }
+        let (lr,li)=v2_component(&result[0],512.0);
+        let (rr,ri)=v2_component(&result[1],512.0);
+        let (a,b)=(lr.hypot(li),rr.hypot(ri));
+        assert!((a-0.01).abs()<0.002&&(b-0.01).abs()<0.002,"residual {a} {b}");
+        assert!((lr*ri-li*rr)/(a*b)< -0.95,"negative target conjugates stereo phase");
+        let (r,i)=v2_component(&result[0],8.0);assert!(r.hypot(i)<0.002);
     }
     #[test]
     fn v2_post_effects_act_on_actual_pcm_and_keep_neutral_input(){

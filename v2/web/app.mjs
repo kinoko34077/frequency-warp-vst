@@ -199,6 +199,9 @@ function projectionTicks(lo,hi,pixels,spacing,project,axis){
 }
 const criticalFrequency=args=>engine.fw_v2_critical_frequency(...args.slice(0,9));
 const slopeReference=g=>engine.fw_v2_slope_reference(...g.geometryArgs.slice(0,9));
+// Origin-crossing affine slope edits preserve the zero intercept.
+const slopeForTarget=(g,f,y)=>g.bEditable&&g.b===0
+ ?y/f:engine.fw_v2_slope_for_target(f,y,...g.geometryArgs.slice(0,9));
 function fit(){
  const g=state(),x=g.linear?8*g.f:Math.max(g.high,8*g.f);
  // The prepared monotonic intervals determine the image range. No
@@ -536,7 +539,7 @@ function graphMove(e){
   if(sx>0&&sy>0)workbench.dispatch(linkedGraphDrag(g,{dx:p.x-q.start.x,dy:q.start.y-p.y,sx,sy}),"graph",g);
  }
  else if(q.index===1&&Number.isFinite(f)){
-  const slope=engine.fw_v2_slope_for_target(f,y+dy,...g.geometryArgs.slice(0,9));
+  const slope=slopeForTarget(g,f,y+dy);
   if(Number.isFinite(slope))workbench.dispatch({type:"edit",key:"s",value:slope},"graph",g);
  }
 }
@@ -562,7 +565,7 @@ function graphKeys(e,index){
  }else if(index===1&&vertical){
   const f=slopeReference(g);
   if(!Number.isFinite(f))return;
-  const y=g.raw(f),next=engine.fw_v2_slope_for_target(f,fromY(py(y)-dir),...g.geometryArgs.slice(0,9));
+  const y=g.raw(f),next=slopeForTarget(g,f,fromY(py(y)-dir));
   if(Number.isFinite(next)&&next!==g.s)step("s",Math.sign(next-g.s));
  }
 }

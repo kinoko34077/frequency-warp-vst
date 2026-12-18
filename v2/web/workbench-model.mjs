@@ -210,7 +210,14 @@ export function command(engine,current,action){
     next=moveGeometry(engine,zero,p.move);
    }
    direct=!["reflection","decay","outside","low","high"].includes(key);
-  }else if(key==="s"){next={...model,s:value};direct=true;}
+  }else if(key==="s"){
+    // A slope-only edit of an origin-crossing affine line remains a
+    // frequency ratio. Keep the zero intercept while retaining the same
+    // canonical geometry and independent movement control.
+    next=p.bEditable&&p.b===0
+      ?setGeometry(model,setAffineOffset(engine,g,value,0),value)
+      :{...model,s:value};direct=true;
+   }
   else if(key==="b"){
    if(!p.bEditable)throw RangeError("この形状は基準点の変換先で編集してください");
    next=setGeometry(model,setAffineOffset(engine,g,p.s,value));direct=true;

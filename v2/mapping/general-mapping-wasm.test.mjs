@@ -102,6 +102,21 @@ test("actual core WASM uses shared geometry and signed phase in 128-frame PCM bl
   const killed=[...outside];killed[9]=0;
   assert.ok(Math.hypot(...component(process(killed,[[512,.25]],false,model).left,512))<.001);
  }
+ // Pure pitch through the exact origin: no additive offset. A low
+ // fundamental and its third harmonic must retain the same frequency ratio.
+ // Both expected targets are analytical, not FFT-bin-rounded.
+ for(const slope of [.75,1.25]){
+  const config=[.001,3000,1,0,3,512,slope,1,slope-1,0,1,0];
+  for(const model of [0,1]){
+   const tones=[[24,.18],[72,.12]],{left,right}=process(config,tones,false,model);
+   for(const [f,amplitude] of tones){
+    const target=f*slope,[lr,li]=component(left,target),[rr,ri]=component(right,target);
+    const l=Math.hypot(lr,li),r=Math.hypot(rr,ri),relative=(lr*ri-li*rr)/(l*r);
+    console.log("origin pitch PCM",JSON.stringify({model,slope,f,target,l,r,relative}));
+    assert.ok(Math.abs(l-amplitude)<.035&&Math.abs(r-amplitude)<.035&&relative>.90,JSON.stringify({model,slope,f,target,l,r,relative}));
+   }
+  }
+ }
  const {left,reference}=process(args(0,1),[[512,.25]],true,1);
  assert.deepEqual(left.slice(1023),reference.slice(0,left.length-1023));
  // Non-affine, two simultaneous off-grid output partials. Expected targets
@@ -341,4 +356,17 @@ test("slope reference and inverse reuse prepared nonlinear geometry",async()=>{
  const constant=[100,1000,1,.5,1,550,1,1,0];
  assert.ok(Number.isNaN(w.fw_v2_slope_reference(...constant)));
  assert.ok(Number.isNaN(w.fw_v2_slope_for_target(100,200,...constant)));
+});
+
+test("origin-crossing slope edit preserves ratios in the actual WASM geometry",async()=>{
+ const {instance}=await WebAssembly.instantiate(await readFile(path),{}),w=instance.exports;
+ const {initialState,resolve,command}=await import("../web/workbench-model.mjs");
+ for(const s of [.5,.75,1.25,2]){
+  let p=resolve(w,initialState());
+  p=command(w,p,{type:"edit",key:"s",value:s});
+  assert.equal(p.b,0);
+  for(const f of [0.001,24,72,350,1000])approx(p.raw(f),s*f);
+  p=command(w,p,{type:"edit",key:"s",value:1});
+  assert.equal(p.b,0);approx(p.raw(24),24);
+ }
 });
