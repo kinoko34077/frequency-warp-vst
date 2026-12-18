@@ -601,7 +601,7 @@ async function boot(){
  workbench=createWorkbench(engine,{initial,onRender:render,onCommit:()=>{for(const k of keys){const c=configs[k];if(!c[4].some(u=>u==="note"||u==="signedNote"))continue;const before=spans[k],next=extendFrequencySpan(before,state()[k],c[2],c[3]);if(next!==before){spans[k]=next;controls[k]?.refresh();}}save();}});
  for(const key of keys){
   const [id,,min,max,units]=configs[key];
-  const rail=createUnitAwareRail(()=>spans[key],{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key),sampleRate:key==="rate"?()=>contextRate??NaN:null});
+  const rail=createUnitAwareRail(()=>controlSpan(key),{positivePitch:units.includes("note")&&min>0,signedPitch:units.includes("signedNote")||units.includes("note")&&min===0,projection:savedProjection(restored?raw:null,key),sampleRate:key==="rate"?()=>contextRate??NaN:null});
   bindings[key]=createParameterBinding(defineParameter({id,min,max,units,rail,reference:()=>tuning,sampleRate:key==="rate"?()=>contextRate??NaN:null,defaultValue:state()[key]}),{initialUnit:savedUnit(restored?raw:null,key)});
  }
  wheel=createDigitWheelPicker({onValue:(k,value)=>propose(k,value),onClose:result=>result.cancel?cancel(result.key):end(result.key)});
