@@ -503,6 +503,22 @@ test("v2 workbench: actual pointer/touch/keyboard, atomic undo, stable viewport"
  await page.click("#processing-full");await page.click("#processing-bounds button[type=submit]");
  assert.equal(await page.$eval("#processing-full",e=>e.checked),true);
  await page.click("[aria-label=表示設定]");
+ // A options and independent transport speed persist through reload.
+ if(!await page.$eval("[aria-label=表示設定]",e=>e.closest("details").open))await page.click("[aria-label=表示設定]");
+ await page.$eval("#processing-engine",e=>{e.value="0";e.dispatchEvent(new Event("change",{bubbles:true}))});
+ assert.equal(await page.$eval("#a-options",e=>e.hidden),false);
+ for(const [id,value] of [["a-band","4"],["a-quality","65"],["a-reverb","25"]])
+  await page.$eval("#"+id,(e,value)=>{e.value=value;e.dispatchEvent(new Event("input",{bubbles:true}))},value);
+ await page.click("[aria-label=表示設定]");
+ if(await page.$eval("#play-speed-value",e=>!e.disabled)){
+  await page.$eval("#play-speed-value",e=>{e.value="0.75";e.dispatchEvent(new Event("change",{bubbles:true}))});
+  assert.equal(await page.$eval("#play-speed-value",e=>e.value),"0.75");
+ }
+ await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.v2Boot==="ready");
+ await page.click("[aria-label=表示設定]");
+ assert.equal(await page.$eval("#a-band",e=>e.value),"4");
+ assert.equal(await page.$eval("#a-quality",e=>e.value),"65");
+ assert.equal(await page.$eval("#a-reverb",e=>e.value),"25");
  // Exercise the actual shared adapter with an instrumented transaction
  // owner. A rejected keyboard/assistive click must never reach propose.
  const stepCalls=await page.evaluate(async()=>{
