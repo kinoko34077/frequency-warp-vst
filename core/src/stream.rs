@@ -527,11 +527,11 @@ impl Stream {
             greatest=greatest.max(self.mag[k]);
         }
         let threshold=(greatest*self.floor).max(1e-10);
-        // A low, selected peak can be inaudible as a transform when the
-        // requested destination rounds back to its source FFT bin. Reuse the
-        // existing peak tracker for that under-resolved case; leave Engine B's
-        // normal integer-bin path and neutral mappings unchanged.
-        let engine_b_would_round_low_peak_to_same_bin=self.engine==1 && self.v2_mapping.is_none() &&
+        // At the bottom of the FFT, integer-bin relocation can erase or
+        // substantially misplace a requested pitch change. Use the existing
+        // phase-tracked oscillator for a selected low v2 peak, including
+        // signed targets. Legacy B retains its same-bin safeguard.
+        let engine_b_needs_low_peak_tracking=self.engine==1 &&
             (1..half-1).any(|k|{
                 let f=k as f64*step;
                 if f<self.settings.low||f>self.settings.high||f>3.0*step||
@@ -542,12 +542,16 @@ impl Stream {
                     return false;
                 }
                 match self.resolve_component(f,step,source_anchor){
-                    Some((resolved,_))=>resolved>0.0&&(resolved-f).abs()>1e-9&&
-                        (resolved/step).round()==k as f64,
+                    Some((resolved,_))=>if self.v2_mapping.is_some(){
+                        (resolved-f).abs()>1e-9
+                    }else{
+                        resolved>0.0&&(resolved-f).abs()>1e-9&&
+                            (resolved/step).round()==k as f64
+                    },
                     None=>false
                 }
             });
-        if self.engine==1&&!engine_b_would_round_low_peak_to_same_bin {
+        if self.engine==1&&!engine_b_needs_low_peak_tracking {
             // FFT-bin spectral relocation. Distinct from partial/oscillator synthesis:
             // bin grid quantization and imperfect phase continuity are known limits.
             for c in 0..self.channels {
@@ -737,7 +741,7 @@ impl Stream {
         // not specially modelled.
         let residual_gain=if self.a_quality_percent>0 {
             self.a_quality_percent as f64/100.0
-        }else if engine_b_would_round_low_peak_to_same_bin {
+        }else if engine_b_needs_low_peak_tracking {
             // Engine B was explicitly requested. When its low-bin safeguard
             // borrows Engine A peak synthesis, retain the untracked spectrum
             // through the existing mapped residual path instead of dropping
