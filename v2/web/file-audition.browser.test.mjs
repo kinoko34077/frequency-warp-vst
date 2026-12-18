@@ -170,6 +170,12 @@ test("local WAV through actual shared Worklet: position, revision, dry/wet and s
   await page.click("#audio-play");
   // Previously this valid file failed to load when the stored logical H
   // exceeded the device Nyquist. Keep the reference outside as well.
+  // Extend the configured processing range before testing a logical H above Nyquist.
+  await page.click('summary[aria-label="表示設定"]');
+  await page.click("#processing-full");
+  await page.$eval("#processing-high",e=>{e.value="100000";e.dispatchEvent(new Event("input",{bubbles:true}))});
+  await page.click("#processing-bounds button[type=submit]");
+  await page.click('summary[aria-label="表示設定"]');
   await edit("#a-percent",0);await edit("#high-hz",100000);await edit("#anchor-hz",200000);await edit("#move-hz",0);
   await page.evaluate(bytes=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"wide-band.mp3",{type:"audio/mpeg"}));const e=document.querySelector("#audio-file");e.files=dt.files;e.dispatchEvent(new Event("change",{bubbles:true}))},encoded);
   await page.waitForFunction(()=>document.querySelector("#audio-name").textContent==="wide-band.mp3",{timeout:20000});
