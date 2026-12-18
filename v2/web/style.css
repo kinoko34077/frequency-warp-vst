@@ -132,3 +132,9 @@ main{--strip-width:60px;--fader-height:76px;display:grid;grid-template-columns:m
 #processing-bounds input[type=number]{min-width:0;width:100%;box-sizing:border-box}
 #processing-bounds input:disabled{opacity:.55}
 #processing-bound-status:empty{display:none}
+
+#a-options{grid-column:1/-1;min-width:0;border:1px solid #45525d;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px;margin:3px 0;padding:5px}
+#a-options label,#a-options small{grid-column:1/-1}
+#play-speed{flex:1;min-width:40px;accent-color:var(--fw-ui-range-accent)}
+#play-speed-value{width:6em;background:#1e252c;border:1px solid #52616d;padding:2px}
+#speed-status:empty{display:none}
