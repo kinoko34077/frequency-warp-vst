@@ -88,6 +88,8 @@ pub struct Spec {
 /// together so the editor, migration and streaming DSP use the same value.
 pub fn affine_shift_coordinate(anchor:f64,slope:f64,offset_hz:f64)->Result<f64,Error>{
     if !positive(anchor)||!slope.is_finite()||!offset_hz.is_finite(){return Err(Error::Domain)}
+    // Preserve the exact zero intercept without a multiply/divide round trip.
+    if offset_hz==0.0{return finite(slope-1.0)}
     let direct=(offset_hz-(1.0-slope)*anchor)/anchor;
     finite(if direct.is_finite(){direct}else{offset_hz/anchor-(1.0-slope)})
 }
