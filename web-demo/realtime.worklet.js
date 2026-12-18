@@ -121,6 +121,8 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
   // by the initial stream. Only call this on a params message, never in the
   // 128-frame rendering loop. Snapshot copies happen on parameter messages, never in the render loop.
   applyV2Effects(e,stream,p){
+    const a=p.aOptions??{band:1,quality:0,reverb:0};
+    const result=e.warp_stream_set_v2_a_options(stream,a.band,a.quality,a.reverb);if(result!==0)return result;
     const ring=e.warp_stream_set_v2_ring(stream,p.ringEnabled?1:0,p.carrierHz??0);if(ring!==0)return ring;
     return e.warp_stream_set_crusher_exact(stream,p.crusherBits??0,Math.min(sampleRate,p.crusherRateHz??sampleRate));
   }
@@ -129,7 +131,8 @@ class FrequencyWarpProcessor extends AudioWorkletProcessor {
     if(this.v2Affine){
       const model=p.engine??0;if(model!==0&&model!==1)return -2;
       const fx=[model,p.ringEnabled?1:0,p.carrierHz??0,p.crusherBits??0,Math.min(sampleRate,p.crusherRateHz??sampleRate)];
-      const result=p.general?e.warp_stream_set_v2_snapshot(stream,...p.general,...fx):e.warp_stream_set_affine_v2_snapshot(stream,p.slope,p.offset,...fx);
+      const a=p.aOptions??{band:1,quality:0,reverb:0};
+      const result=p.general?e.warp_stream_set_v2_snapshot_a(stream,...p.general,...fx,a.band,a.quality,a.reverb):e.warp_stream_set_affine_v2_snapshot(stream,p.slope,p.offset,...fx);
       if(result===0&&model!==(this.lastGoodSettings?.engine??0)){for(const buffer of this.delay)buffer.fill(0);this.position=0;}
       return result;
     }
